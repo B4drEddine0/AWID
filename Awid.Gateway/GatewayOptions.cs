@@ -1,0 +1,125 @@
+namespace Awid.Gateway;
+
+public sealed class GatewayOptions
+{
+    public const string SectionName = "Gateway";
+
+    /// <summary>Tunnels are served at <c>{subdomain}.{PublicDomain}</c>. "localhost" works for local development.</summary>
+    public string PublicDomain { get; set; } = "localhost";
+
+    /// <summary>Scheme visitors use; "https" in production where TLS terminates in front of or at the gateway.</summary>
+    public string PublicScheme { get; set; } = "http";
+
+    /// <summary>Port shown in public URLs; leave unset for the scheme's default port.</summary>
+    public int? PublicPort { get; set; }
+
+    public TimeSpan RegistrationTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>How long a visitor waits for the CLI to return response headers.</summary>
+    public TimeSpan ResponseHeadersTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    public long MaxRequestBodyBytes { get; set; } = 10 * 1024 * 1024;
+
+    public long MaxResponseBodyBytes { get; set; } = 100 * 1024 * 1024;
+
+    public int MaxConcurrentRequestsPerTunnel { get; set; } = 64;
+
+    public int MaxTunnelsPerUser { get; set; } = 5;
+
+    /// <summary>New tunnel WebSocket connections allowed per client IP per minute.</summary>
+    public int TunnelConnectionsPerMinutePerIp { get; set; } = 30;
+
+    /// <summary>Login, registration and password-change attempts allowed per client IP per minute.</summary>
+    public int AuthRequestsPerMinutePerIp { get; set; } = 10;
+
+    /// <summary>Public requests allowed per tunnel per minute.</summary>
+    public int RequestsPerMinutePerTunnel { get; set; } = 1200;
+
+    /// <summary>Directory containing the built dashboard (index.html). Defaults to wwwroot.</summary>
+    public string? DashboardPath { get; set; }
+
+    /// <summary>CIDR ranges of reverse proxies (e.g. the Docker network "172.18.0.0/16") whose forwarding headers are trusted.</summary>
+    public string[] TrustedNetworks { get; set; } = [];
+
+    /// <summary>IP addresses of reverse proxies whose X-Forwarded-For/Proto headers are trusted.</summary>
+    public string[] TrustedProxies { get; set; } = [];
+
+    public TimeSpan KeepAliveInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+    public TimeSpan KeepAliveTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Subdomains that can never be claimed by a tunnel and are served by the gateway itself.</summary>
+    public string[] ReservedSubdomains { get; set; } =
+        ["www", "api", "app", "admin", "dashboard", "gateway", "tunnel", "status", "docs", "mail", "static", "auth", "login"];
+
+    /// <summary>
+    /// Development only: lets a CLI register without a token as a shared "anonymous" user that may also choose a
+    /// subdomain. Rejected at startup outside Development. For public gateways use <see cref="AnonymousTunnels"/>.
+    /// </summary>
+    public bool AllowAnonymousTunnels { get; set; }
+
+    /// <summary>Temporary tunnels for clients without an account ("awid http 5173" without logging in).</summary>
+    public AnonymousTunnelOptions AnonymousTunnels { get; set; } = new();
+
+    /// <summary>
+    /// SHA-256 hex digest of the operator token that may stop any tunnel through
+    /// <c>DELETE /api/operator/tunnels/{subdomain}</c>. Unset disables that endpoint.
+    /// </summary>
+    public string? OperatorTokenSha256 { get; set; }
+
+    /// <summary>
+    /// Static credentials for development and tests, as SHA-256 hex digests of the token.
+    /// Production deployments authenticate with database-backed access tokens instead.
+    /// </summary>
+    public List<StaticTokenOptions> StaticTokens { get; set; } = [];
+
+    public string BuildPublicUrl(string subdomain) =>
+        PublicPort is { } port
+            ? $"{PublicScheme}://{subdomain}.{PublicDomain}:{port}"
+            : $"{PublicScheme}://{subdomain}.{PublicDomain}";
+}
+
+/// <summary>
+/// Limits for anonymous tunnels. "Source" is the client IP address as the gateway sees it after applying
+/// <see cref="GatewayOptions.TrustedProxies"/>/<see cref="GatewayOptions.TrustedNetworks"/>; IPv6 clients are
+/// grouped by /64 network, because one host usually controls a whole /64.
+/// </summary>
+public sealed class AnonymousTunnelOptions
+{
+    /// <summary>Off by default: an operator decides whether the gateway serves the public without accounts.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Concurrent anonymous tunnels per source.</summary>
+    public int MaxTunnelsPerIp { get; set; } = 3;
+
+    /// <summary>Concurrent anonymous tunnels on the whole gateway.</summary>
+    public int MaxTunnels { get; set; } = 200;
+
+    /// <summary>Anonymous tunnel registrations (including reconnects) per source per hour.</summary>
+    public int CreationsPerHourPerIp { get; set; } = 30;
+
+    /// <summary>An anonymous tunnel is closed this long after it was created; the client then stops.</summary>
+    public TimeSpan MaxDuration { get; set; } = TimeSpan.FromHours(2);
+
+    /// <summary>Public requests per anonymous tunnel per minute (authenticated tunnels use RequestsPerMinutePerTunnel).</summary>
+    public int RequestsPerMinutePerTunnel { get; set; } = 300;
+
+    /// <summary>Requests one anonymous tunnel handles at the same time.</summary>
+    public int MaxConcurrentRequestsPerTunnel { get; set; } = 16;
+
+    /// <summary>
+    /// How long a subdomain that served an anonymous tunnel cannot be claimed explicitly by anyone else, so a URL
+    /// that was shared publicly is not taken over right after the tunnel ends. Kept in memory only.
+    /// </summary>
+    public TimeSpan SubdomainQuarantine { get; set; } = TimeSpan.FromHours(24);
+
+    /// <summary>CIDR ranges (e.g. "198.51.100.0/24") that may not open anonymous tunnels.</summary>
+    public string[] BlockedNetworks { get; set; } = [];
+}
+
+public sealed class StaticTokenOptions
+{
+    public string UserId { get; set; } = "";
+
+    public string TokenSha256 { get; set; } = "";
+}

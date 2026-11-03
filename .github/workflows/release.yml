@@ -1,0 +1,131 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds the Windows x64 CLI and publishes it as a GitHub Release.
+# install.ps1 downloads awid-<version>-win-x64.zip and verifies it against the .sha256 file next to it.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the Windows x64 AWID CLI
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0             # the main-branch check below needs the history
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check the tag (format, matches the CLI version, commit is on main)
+        id: version
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') {
+            "::error::Tag '$tag' is not of the form v<major>.<minor>.<patch>[-<prerelease>]."; exit 1
+          }
+          $version = $Matches[1]
+          $projectVersion = (dotnet msbuild Awid.Cli/Awid.Cli.csproj -getProperty:Version).Trim()
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($projectVersion -ne $version) {
+            "::error::Tag $tag does not match <Version>$projectVersion</Version> in Awid.Cli/Awid.Cli.csproj. Update the project version first."; exit 1
+          }
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+          if ($LASTEXITCODE -ne 0) { "::error::The tagged commit is not on main. Release only reviewed commits from main."; exit 1 }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - run: dotnet test Awid.slnx -c Release
+
+      - name: Publish a self-contained single-file executable
+        run: >
+          dotnet publish Awid.Cli/Awid.Cli.csproj -c Release -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none -p:DebugSymbols=false
+          -o publish/win-x64
+
+      - name: Package awid-<version>-win-x64.zip and its SHA-256 checksum
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $files = @(Get-ChildItem publish/win-x64 -Recurse -File)
+          if ($files.Count -ne 1 -or $files[0].Name -cne 'awid.exe') {
+            "::error::Expected only awid.exe in the publish output, found: $($files.Name -join ', ')"; exit 1
+          }
+
+          $stage = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'stage')
+          $exe = Join-Path $stage 'awid.exe'
+          Copy-Item $files[0].FullName $exe
+          $reported = (& $exe --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $reported -notmatch "^awid $([regex]::Escape($env:VERSION)) ") {
+            "::error::awid.exe --version printed '$reported', expected version $env:VERSION."; exit 1
+          }
+          # install.ps1 only replaces or removes an awid.exe whose Product is 'AWID CLI'.
+          $product = (Get-Item $exe).VersionInfo.ProductName
+          if ($product -cne 'AWID CLI') { "::error::awid.exe has Product '$product', expected 'AWID CLI'."; exit 1 }
+          "$reported"
+
+          $dist = New-Item -ItemType Directory -Path dist
+          $name = "awid-$env:VERSION-win-x64.zip"
+          $zip = Join-Path $dist $name
+          Compress-Archive -Path $exe -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$zip.sha256", "$hash  $name`n")
+          Get-ChildItem $dist | Format-Table Name, Length
+          "SHA-256: $hash"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: awid-win-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Create the GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write               # only this job can create the release
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: awid-win-x64
+          path: dist
+
+      - name: Create the release and attach the archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check --strict "awid-$VERSION-win-x64.zip.sha256")
+          prerelease=()
+          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          # Fails if a release for this tag already exists: published assets are never replaced.
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "AWID CLI $VERSION" \
+            --generate-notes \
+            "${prerelease[@]}" \
+            "dist/awid-$VERSION-win-x64.zip" \
+            "dist/awid-$VERSION-win-x64.zip.sha256"

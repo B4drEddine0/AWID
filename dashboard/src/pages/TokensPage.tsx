@@ -38,14 +38,14 @@ export function TokensPage() {
 
   return (
     <>
-      <PageHeader title="Access tokens" description="Tokens let the CLI and automation open tunnels for your account. 'mytunnel login' creates one for you." />
+      <PageHeader title="Access tokens" description="Tokens let the CLI and automation open tunnels for your account. 'awid login' creates one for you." />
 
       {created && (
         <div className="banner banner-success secret-banner" role="status">
           <div>
             <strong>Copy your new token now.</strong> It will not be shown again.
             <pre className="secret"><code>{created.secret}</code></pre>
-            <span className="muted small">Use it with <code>mytunnel login --token &lt;token&gt;</code> or the <code>MYTUNNEL_TOKEN</code> environment variable.</span>
+            <span className="muted small">Use it with <code>awid login --token &lt;token&gt;</code> or the <code>AWID_TOKEN</code> environment variable.</span>
           </div>
           <div className="row">
             <CopyButton value={created.secret} />
@@ -73,7 +73,7 @@ export function TokensPage() {
 
       <Card title="Your tokens">
         {error ? <ErrorBanner message={error} onRetry={reload} /> : !data && loading ? <Loading /> : data!.length === 0 ? (
-          <Empty title="No tokens yet">Create one above, or run <code>mytunnel login</code>.</Empty>
+          <Empty title="No tokens yet">Create one above, or run <code>awid login</code>.</Empty>
         ) : (
           <div className="table-wrap">
             <table>

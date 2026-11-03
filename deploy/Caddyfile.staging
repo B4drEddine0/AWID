@@ -1,21 +1,17 @@
 # STAGING ONLY. Used through deploy/docker-compose.staging.yml; production uses deploy/Caddyfile.
 #
-# For testing before a domain exists: PUBLIC_DOMAIN is an IP-embedding name such as 203-0-113-10.sslip.io,
-# and only the FIXED hostnames below get certificates, one per name, via the HTTP-01/TLS-ALPN challenge.
-# No DNS provider credentials and no on-demand TLS: a tunnel subdomain not listed here gets no certificate,
-# so run tunnels with `mytunnel http <port> --subdomain demo` (or test). See docs/staging.md.
+# Two hostname groups, both proxied to the same gateway, each with exactly one explicit CA of its own:
+#   1. SSLIP_DOMAIN, an IP-embedding name such as 203-0-113-10.sslip.io: only the FIXED names below, one
+#      certificate per name via the HTTP-01/TLS-ALPN challenge, no DNS provider credentials. CA: SSLIP_ACME_CA.
+#   2. PUBLIC_DOMAIN (awid.dev): the apex and *.PUBLIC_DOMAIN via the Cloudflare DNS-01 challenge only.
+#      CA: AWID_ACME_CA. The Cloudflare token is read from the Compose secret file at runtime.
+# Separate CAs because Caddy only uses certificates stored for the CA it is configured with: testing awid.dev
+# on Let's Encrypt staging must not swap the sslip.io names to untrusted staging certificates.
+# No on-demand TLS anywhere. The gateway routes tunnels on PUBLIC_DOMAIN only (Gateway:PublicDomain);
+# see docs/staging.md for what the sslip.io names serve.
 
-{$PUBLIC_DOMAIN}, demo.{$PUBLIC_DOMAIN}, test.{$PUBLIC_DOMAIN} {
-	# Exactly one, explicit issuer: the ACME directory in ACME_CA (required by deploy/docker-compose.staging.yml).
-	# With an explicit issuer Caddy does not add its default issuers (Let's Encrypt production, ZeroSSL),
-	# so a staging-CA test cannot fall through to a production CA. CI checks the adapted config for this.
-	tls {
-		issuer acme {
-			dir {$ACME_CA}
-			email {$ACME_EMAIL}
-		}
-	}
-
+# Shared by both groups so the proxy, body limit and log redaction stay identical.
+(gateway) {
 	reverse_proxy gateway:8080 {
 		health_uri /ready
 		health_interval 15s
@@ -41,4 +37,39 @@
 			}
 		}
 	}
+}
+
+# 1. sslip.io: unchanged certificate flow.
+{$SSLIP_DOMAIN}, demo.{$SSLIP_DOMAIN}, test.{$SSLIP_DOMAIN} {
+	# Exactly one, explicit issuer: the ACME directory in SSLIP_ACME_CA (required by deploy/docker-compose.staging.yml).
+	# With an explicit issuer Caddy does not add its default issuers (Let's Encrypt production, ZeroSSL),
+	# so a staging-CA test cannot fall through to a production CA. CI checks the adapted config for this.
+	tls {
+		issuer acme {
+			dir {$SSLIP_ACME_CA}
+			email {$ACME_EMAIL}
+		}
+	}
+
+	import gateway
+}
+
+# 2. awid.dev and *.awid.dev: DNS-01 through Cloudflare, needed for the wildcard. Its own single explicit issuer.
+{$PUBLIC_DOMAIN}, *.{$PUBLIC_DOMAIN} {
+	tls {
+		issuer acme {
+			dir {$AWID_ACME_CA}
+			email {$ACME_EMAIL}
+			# {file.*} is read when Caddy starts, not when the Caddyfile is adapted, so the token never appears in
+			# the adapted JSON (caddy adapt, /config/caddy/autosave.json in the caddy_config volume) or in the
+			# container's environment. The file is the Compose secret mounted only into Caddy; one trailing newline
+			# is ignored. A missing or malformed file stops Caddy at startup (see docs/staging.md).
+			dns cloudflare {file./run/secrets/cloudflare_api_token}
+			# DNS-01 only: these names never depend on port 80 or on TLS-ALPN.
+			disable_http_challenge
+			disable_tlsalpn_challenge
+		}
+	}
+
+	import gateway
 }

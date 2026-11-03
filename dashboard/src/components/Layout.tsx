@@ -18,7 +18,7 @@ export function Layout() {
     <div className="shell">
       <a className="skip-link" href="#main">Skip to content</a>
       <aside className="sidebar">
-        <div className="brand">MyTunnel</div>
+        <div className="brand">AWID</div>
         <nav aria-label="Main">
           <ul>
             {links.map((link) => (

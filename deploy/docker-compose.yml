@@ -1,9 +1,12 @@
-# Single-VPS production stack: Caddy (TLS, wildcard cert) -> gateway -> PostgreSQL.
+# AWID single-VPS production stack: Caddy (TLS, wildcard cert) -> gateway -> PostgreSQL.
 # Usage (from repository root):
 #   cp deploy/.env.example deploy/.env   # then fill in real values
 #   docker compose -f deploy/docker-compose.yml --env-file deploy/.env --profile tools build
 #   docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm migrate
 #   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+# The project, database and role names stay "mytunnel" from before the AWID rename. The project name prefixes the
+# volumes (mytunnel_pgdata, mytunnel_caddy_data): renaming it would start an empty database and request new
+# certificates instead of using the existing ones.
 name: mytunnel
 
 services:
@@ -28,7 +31,7 @@ services:
     # GSS Encryption Mode=Disable: password auth over the private network. Npgsql otherwise probes GSSAPI,
     # and the .NET images ship without libgssapi_krb5, which logs an error on every new connection.
     environment:
-      ConnectionStrings__MyTunnel: Host=postgres;Database=mytunnel;Username=mytunnel;Password=${POSTGRES_PASSWORD};GSS Encryption Mode=Disable
+      ConnectionStrings__Awid: Host=postgres;Database=mytunnel;Username=mytunnel;Password=${POSTGRES_PASSWORD};GSS Encryption Mode=Disable
     depends_on:
       postgres: { condition: service_healthy }
     networks: [backend]
@@ -38,10 +41,14 @@ services:
     build: { context: .., target: runtime }
     restart: unless-stopped
     environment:
-      ConnectionStrings__MyTunnel: Host=postgres;Database=mytunnel;Username=mytunnel;Password=${POSTGRES_PASSWORD};GSS Encryption Mode=Disable
+      ConnectionStrings__Awid: Host=postgres;Database=mytunnel;Username=mytunnel;Password=${POSTGRES_PASSWORD};GSS Encryption Mode=Disable
       Gateway__PublicDomain: ${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN}
       Gateway__PublicScheme: https
       Gateway__TrustedNetworks__0: 172.30.0.0/24
+      # Temporary tunnels without an account. Off unless deploy/.env says otherwise (see docs/deployment.md).
+      Gateway__AnonymousTunnels__Enabled: ${ANONYMOUS_TUNNELS_ENABLED:-false}
+      # SHA-256 (hex) of the operator token for DELETE /api/operator/tunnels/{subdomain}; empty disables it.
+      Gateway__OperatorTokenSha256: ${OPERATOR_TOKEN_SHA256:-}
       Database__MigrateOnStartup: "false"
     depends_on:
       postgres: { condition: service_healthy }

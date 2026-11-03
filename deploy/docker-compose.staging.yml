@@ -1,13 +1,35 @@
 # STAGING ONLY. Layered on top of the production file; it changes nothing but Caddy's certificate setup:
 #   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.staging.yml --env-file deploy/.env.staging ...
 # PostgreSQL, the gateway, both networks, the volumes and the published ports (80, 443 on Caddy only)
-# all come unchanged from deploy/docker-compose.yml. See docs/staging.md.
+# all come unchanged from deploy/docker-compose.yml. PUBLIC_DOMAIN and ACME_EMAIL also reach Caddy from that
+# file. See docs/staging.md.
 services:
   caddy:
     environment:
-      # Required, with no default, so a certificate authority is never chosen implicitly. deploy/.env.staging.example
-      # starts with Let's Encrypt staging; switch to production only after the checks in docs/staging.md pass.
-      ACME_CA: ${ACME_CA:?set ACME_CA in deploy/.env.staging (Let's Encrypt staging or production directory URL)}
+      # One required CA per hostname group, with no defaults, so a certificate authority is never chosen
+      # implicitly and testing awid.dev on Let's Encrypt staging leaves the sslip.io certificates alone.
+      SSLIP_ACME_CA: ${SSLIP_ACME_CA:?set SSLIP_ACME_CA in deploy/.env.staging (ACME directory for the sslip.io names)}
+      AWID_ACME_CA: ${AWID_ACME_CA:?set AWID_ACME_CA in deploy/.env.staging (ACME directory for awid.dev and *.awid.dev)}
+      # The IP-embedding sslip.io name (e.g. 203-0-113-10.sslip.io) kept next to PUBLIC_DOMAIN. Required, no default.
+      SSLIP_DOMAIN: ${SSLIP_DOMAIN:?set SSLIP_DOMAIN in deploy/.env.staging (the VM's IP in dashed form under sslip.io)}
+      # Staging reads the token from the secret below, never from the environment. deploy/docker-compose.yml still
+      # requires the variable, so this fixed value replaces whatever deploy/.env.staging holds: a real token there
+      # would still never reach the container's environment (docker inspect, /proc/<pid>/environ).
+      CLOUDFLARE_API_TOKEN: unused-in-staging-see-cloudflare_api_token-secret
+    secrets:
+      # Mounted read-only at /run/secrets/cloudflare_api_token in this container only.
+      - cloudflare_api_token
+    # Checks the token file's format (without printing it) before Caddy or any "run" command reads it, then runs
+    # the command. An entrypoint set here replaces the image's default command, so it is repeated unchanged.
+    entrypoint: ["/bin/sh", "/etc/caddy/preflight.sh"]
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     volumes:
       # Same mount target as the production file, so this entry replaces deploy/Caddyfile.
       - ./Caddyfile.staging:/etc/caddy/Caddyfile:ro
+      - ./caddy-preflight.sh:/etc/caddy/preflight.sh:ro
+
+secrets:
+  cloudflare_api_token:
+    # deploy/secrets/ is gitignored and excluded from both Docker build contexts. Create the file with mode 600
+    # as described in docs/staging.md; it must contain the token and nothing else.
+    file: ./secrets/cloudflare_api_token

@@ -6,7 +6,7 @@ Status as of 2026-10-29. ✅ = done and verified, ⚠️ = done but not verified
 
 | # | Requirement | Status | Evidence / gap |
 |---|---|---|---|
-| 1 | A user can authenticate | ✅ | Register, login, logout, lockout and session revocation are covered by PostgreSQL integration tests. Browser login (`mytunnel login`) is tested end to end. |
+| 1 | A user can authenticate | ✅ | Register, login, logout, lockout and session revocation are covered by PostgreSQL integration tests. Browser login (`awid login`) is tested end to end. |
 | 2 | CLI connects to the deployed gateway using TLS | ⚠️ | The CLI derives `wss://` from `https://` and refuses non-loopback `http://`. No deployed gateway exists yet. |
 | 3 | CLI registers a tunnel securely | ✅ | Token required. Revoked, expired and forged tokens are rejected (tests). |
 | 4 | Gateway assigns or resolves a public URL | ✅ (local) / ⚠️ (public) | Random or reserved subdomains, Host routing (tests). Public DNS is not set up. |
@@ -42,6 +42,25 @@ Status as of 2026-10-29. ✅ = done and verified, ⚠️ = done but not verified
 - [ ] Terms of use and an abuse-report contact. Public tunnels will be used for phishing if unattended.
 - [ ] Load test: tunnels per instance, and throughput per tunnel.
 - [ ] Rotate the Cloudflare token to minimum scope. Keep `deploy/.env` at mode 600 on the host only.
+- [ ] Move the production Cloudflare token to a Compose secret file as on staging (`docs/deployment.md`, section 3). Today production passes it as an environment variable, and it ends up in the autosaved Caddy config.
+- [ ] Staging: the two CA variables (`SSLIP_ACME_CA`, `AWID_ACME_CA`) and the token in `deploy/secrets/cloudflare_api_token` are set on the VM. awid.dev was proven on Let's Encrypt staging before it was switched to production (`docs/staging.md`, "Sequence").
+
+## Before enabling anonymous tunnels
+
+- [ ] A real domain with the wildcard certificate is in place. Random anonymous hostnames have no certificate on the sslip.io staging names; on staging only `*.awid.dev` covers them.
+- [ ] The gateway log shows real client addresses for tunnel registrations, not a Docker `172.x` address (see "How client networks are counted" in `docs/deployment.md`; watch out for IPv6/`AAAA`).
+- [ ] `OPERATOR_TOKEN_SHA256` is set and the operator token is stored safely. You have tried `DELETE /api/operator/tunnels/<subdomain>` once.
+- [ ] The limits in `docs/deployment.md` were reviewed for the expected traffic, especially `MaxDuration`, `MaxTunnels` and `CreationsPerHourPerIp`.
+- [ ] The dashboard domain and the tunnel domain risks (`docs/architecture.md`, Known limitations) are accepted, or tunnels use a separate registrable domain.
+- [ ] There is a way to receive abuse reports, for example an abuse contact for the domain.
+
+## After renaming the GitHub repository to the AWID name
+
+The repository is now `B4drEddine0/AWID` (renamed from `B4drEddine0/MyTunnel`).
+
+- [x] Update `$Repository` in `install.ps1` and the repository URLs in `README.md` in the same commit. The installer only accepts downloads from the repository it names, so it refuses releases from the renamed repository until then.
+- [ ] Update the `origin` remote of local clones (`git remote set-url origin <new URL>`).
+- [ ] Check that `irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1 | iex` installs the latest release. This needs the change pushed to `main` and a published release.
 
 ## Dependency and secret hygiene (checked 2026-10-29, including the full Git history)
 

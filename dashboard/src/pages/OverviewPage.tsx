@@ -44,8 +44,8 @@ export function OverviewPage() {
           </Card>
           <Card title="Get started">
             <ol className="steps">
-              <li>Sign in from the CLI: <code>mytunnel login</code></li>
-              <li>Start your app, then expose it: <code>mytunnel http 3000</code></li>
+              <li>Sign in from the CLI: <code>awid login</code></li>
+              <li>Start your app, then expose it: <code>awid http 3000</code></li>
               <li>Reserve a stable subdomain under <Link to="/projects">Projects</Link>.</li>
             </ol>
           </Card>

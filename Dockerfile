@@ -1,6 +1,6 @@
 # Gateway + control-plane API + dashboard in one image.
-#   docker build -t mytunnel-gateway .                 (runtime image)
-#   docker build --target migrations -t mytunnel-migrate .  (one-shot schema migration)
+#   docker build -t awid-gateway .                 (runtime image)
+#   docker build --target migrations -t awid-migrate .  (one-shot schema migration)
 
 # ---- Dashboard -------------------------------------------------------------------------------
 FROM node:24-alpine AS dashboard
@@ -13,15 +13,15 @@ RUN npm run build
 # ---- .NET build ------------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY MyTunnel.slnx ./
-COPY MyTunnel.Contracts/MyTunnel.Contracts.csproj MyTunnel.Contracts/
-COPY MyTunnel.ControlPlane/MyTunnel.ControlPlane.csproj MyTunnel.ControlPlane/
-COPY MyTunnel.Gateway/MyTunnel.Gateway.csproj MyTunnel.Gateway/
-RUN dotnet restore MyTunnel.Gateway/MyTunnel.Gateway.csproj
-COPY MyTunnel.Contracts/ MyTunnel.Contracts/
-COPY MyTunnel.ControlPlane/ MyTunnel.ControlPlane/
-COPY MyTunnel.Gateway/ MyTunnel.Gateway/
-RUN dotnet publish MyTunnel.Gateway/MyTunnel.Gateway.csproj -c Release -o /app --no-restore
+COPY Awid.slnx ./
+COPY Awid.Contracts/Awid.Contracts.csproj Awid.Contracts/
+COPY Awid.ControlPlane/Awid.ControlPlane.csproj Awid.ControlPlane/
+COPY Awid.Gateway/Awid.Gateway.csproj Awid.Gateway/
+RUN dotnet restore Awid.Gateway/Awid.Gateway.csproj
+COPY Awid.Contracts/ Awid.Contracts/
+COPY Awid.ControlPlane/ Awid.ControlPlane/
+COPY Awid.Gateway/ Awid.Gateway/
+RUN dotnet publish Awid.Gateway/Awid.Gateway.csproj -c Release -o /app --no-restore
 
 # Self-contained migration executable (no SDK needed where it runs), for the platform being built.
 FROM build AS bundle
@@ -29,13 +29,13 @@ ARG TARGETARCH
 RUN dotnet tool install --global dotnet-ef --version 10.0.14 \
  && rid="linux-$([ "$TARGETARCH" = "arm64" ] && echo arm64 || echo x64)" \
  && /root/.dotnet/tools/dotnet-ef migrations bundle \
-      --project MyTunnel.ControlPlane --startup-project MyTunnel.Gateway \
+      --project Awid.ControlPlane --startup-project Awid.Gateway \
       --self-contained -r "$rid" -o /efbundle --configuration Release
 
 FROM mcr.microsoft.com/dotnet/runtime-deps:10.0 AS migrations
 COPY --from=bundle /efbundle /efbundle
 USER app
-# Reads ConnectionStrings__MyTunnel from the environment (see DesignTimeDbContextFactory).
+# Reads ConnectionStrings__Awid (or the older ConnectionStrings__MyTunnel) from the environment (see DesignTimeDbContextFactory).
 ENTRYPOINT ["/efbundle"]
 
 # ---- Runtime ---------------------------------------------------------------------------------
@@ -49,4 +49,4 @@ ENV ASPNETCORE_ENVIRONMENT=Production \
 EXPOSE 8080
 USER app
 # No HEALTHCHECK: the image has no HTTP client. Caddy actively probes /ready (see deploy/Caddyfile).
-ENTRYPOINT ["dotnet", "MyTunnel.Gateway.dll"]
+ENTRYPOINT ["dotnet", "Awid.Gateway.dll"]

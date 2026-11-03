@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="Awid.Cli/Awid.Cli.csproj" />
+  <Project Path="Awid.Contracts/Awid.Contracts.csproj" />
+  <Project Path="Awid.ControlPlane/Awid.ControlPlane.csproj" />
+  <Project Path="Awid.Gateway/Awid.Gateway.csproj" />
+  <Project Path="Awid.LocalServer/Awid.LocalServer.csproj" />
+  <Project Path="Awid.Tests/Awid.Tests.csproj" />
+</Solution>

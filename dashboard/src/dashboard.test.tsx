@@ -63,7 +63,7 @@ describe("api", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/projects");
     expect(init?.method).toBe("POST");
-    expect((init?.headers as Record<string, string>)["X-MyTunnel-Csrf"]).toBe("1");
+    expect((init?.headers as Record<string, string>)["X-Awid-Csrf"]).toBe("1");
     expect(init?.credentials).toBe("same-origin");
     expect(init?.body).toBe(JSON.stringify({ name: "Site" }));
   });

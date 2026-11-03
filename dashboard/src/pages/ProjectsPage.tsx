@@ -52,10 +52,10 @@ function ProjectCard({ project, onChanged }: { project: Project; onChanged: () =
             <li key={s.id} className="list-row">
               <span className="grow">
                 <a href={s.publicUrl} target="_blank" rel="noopener noreferrer">{s.publicUrl}</a>
-                <span className="muted small"> · <code>mytunnel http 3000 --subdomain {s.subdomain}</code></span>
+                <span className="muted small"> · <code>awid http 3000 --subdomain {s.subdomain}</code></span>
               </span>
               <StatusBadge online={s.online} />
-              <CopyButton value={`mytunnel http 3000 --subdomain ${s.subdomain}`} label="Copy command" />
+              <CopyButton value={`awid http 3000 --subdomain ${s.subdomain}`} label="Copy command" />
               <button className="button button-small" onClick={() => act(() => api.releaseSubdomain(project.id, s.id), `Release ${s.subdomain}? Anyone could then claim it.`)}>
                 Release
               </button>

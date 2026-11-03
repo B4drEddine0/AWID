@@ -1,6 +1,6 @@
-# Deploying MyTunnel
+# Deploying AWID
 
-> **No domain yet?** Test on a single VM first with [`docs/staging.md`](staging.md). It uses sslip.io hostnames and HTTP-01 certificates for fixed names, and leaves this production setup unchanged.
+> **No domain yet?** Test on a single VM first with [`docs/staging.md`](staging.md). It keeps the sslip.io hostnames with HTTP-01 certificates for fixed names, adds `awid.dev` and `*.awid.dev` with Cloudflare DNS-01, and leaves this production setup unchanged.
 >
 > **Status: not yet verified on a real host.** CI builds the images, validates the Compose files and Caddyfiles, migrates an empty database and smoke-tests the gateway container. Nothing has run on a real host with DNS and TLS. These parts **were** also verified locally:
 >
@@ -61,10 +61,21 @@ A wildcard certificate requires the ACME **DNS-01** challenge. `deploy/caddy.Doc
 
 Caddy obtains and renews certificates automatically and stores them in the `caddy_data` volume. Back that volume up so a rebuild doesn't hit Let's Encrypt rate limits.
 
+**Token exposure in this production setup (unchanged so far).** The token comes from `CLOUDFLARE_API_TOKEN` in `deploy/.env`, and `deploy/Caddyfile` reads it as `{$CLOUDFLARE_API_TOKEN}`. That placeholder is substituted when the Caddyfile is adapted, so the token is in plain text in:
+* Caddy's container environment: `docker inspect`, `docker compose config`, `docker exec … env`;
+* the adapted configuration, which Caddy autosaves to `/config/caddy/autosave.json` in the `caddy_config` volume;
+* Caddy's admin API inside the container.
+
+Staging already avoids all three with a Compose secret file read through `{file./run/secrets/cloudflare_api_token}` (`docs/staging.md`, "Token"). The recommendation is to move production to the same mechanism before its first deployment.
+* That change makes every production operator create `deploy/secrets/cloudflare_api_token`.
+* `CLOUDFLARE_API_TOKEN` then leaves `deploy/.env` and `deploy/docker-compose.yml`, and the staging placeholder for it is no longer needed.
+
+It has not been made yet. As on staging, keep the token's format valid, because the Cloudflare module prints a malformed value in its error message.
+
 ## 4. Configure
 
 ```bash
-git clone <repo> mytunnel && cd mytunnel
+git clone <repo> awid && cd awid
 cp deploy/.env.example deploy/.env
 chmod 600 deploy/.env
 # edit deploy/.env: PUBLIC_DOMAIN, ACME_EMAIL, CLOUDFLARE_API_TOKEN, POSTGRES_PASSWORD (openssl rand -hex 32)
@@ -74,14 +85,68 @@ Gateway settings use environment variables (`Gateway__Name`). See the README tab
 
 | Variable | Value |
 |---|---|
-| `ConnectionStrings__MyTunnel` | set by compose from `POSTGRES_PASSWORD` |
+| `ConnectionStrings__Awid` | set by compose from `POSTGRES_PASSWORD` |
 | `Gateway__PublicDomain` | your domain |
 | `Gateway__PublicScheme` | `https` (startup fails in Production otherwise) |
 | `Gateway__TrustedNetworks__0` | the Caddy network (`172.30.0.0/24` in compose) |
 | `Database__MigrateOnStartup` | `false`; migrations are an explicit step |
-| `Gateway__AllowAnonymousTunnels` | must stay unset (startup fails outside Development) |
+| `Gateway__AllowAnonymousTunnels` | must stay unset (startup fails outside Development). This is the old development flag, not the anonymous tunnels below. |
+| `Gateway__AnonymousTunnels__Enabled` | from `ANONYMOUS_TUNNELS_ENABLED` in `deploy/.env`, default `false` (see below) |
+| `Gateway__OperatorTokenSha256` | from `OPERATOR_TOKEN_SHA256` in `deploy/.env`, default empty (see below) |
 
 Data Protection keys (which sign session cookies) are stored in PostgreSQL. Sessions therefore survive restarts.
+
+### Anonymous (temporary) tunnels, optional
+
+With `ANONYMOUS_TUNNELS_ENABLED=true`, anyone can run `awid http <port>` without an account. Each tunnel gets a random subdomain that stops working when it disconnects or expires.
+
+Read the risks in `docs/architecture.md` ("Known limitations") first. In short, this turns your domain into a public relay that anyone can use for up to `MaxDuration`.
+
+They need the wildcard certificate this deployment already has, because their names are random. On the staging setup only the awid.dev names could serve them; its fixed sslip.io names cannot.
+
+The limits below are keys of `Gateway:AnonymousTunnels`. To change one, add an environment variable such as `Gateway__AnonymousTunnels__MaxDuration: "01:00:00"` to the gateway in `deploy/docker-compose.yml`.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `Enabled` | `false` | Master switch. Off means a CLI without a token gets "This gateway requires an account". |
+| `MaxTunnelsPerIp` | 3 | Concurrent anonymous tunnels per client network |
+| `MaxTunnels` | 200 | Concurrent anonymous tunnels on the gateway |
+| `CreationsPerHourPerIp` | 30 | Anonymous registrations (including reconnects) per client network per hour |
+| `MaxDuration` | `02:00:00` | Lifetime of one anonymous tunnel. The CLI then stops and says why. |
+| `RequestsPerMinutePerTunnel` | 300 | Public requests per anonymous tunnel per minute |
+| `MaxConcurrentRequestsPerTunnel` | 16 | In-flight requests per anonymous tunnel |
+| `SubdomainQuarantine` | `24:00:00` | How long nobody can claim a name that an anonymous tunnel used (in memory) |
+| `BlockedNetworks` | empty | CIDR ranges that may not open anonymous tunnels (`BlockedNetworks__0`, `__1`, ...) |
+
+How client networks are counted:
+
+* The client address is taken from the connection, or from `X-Forwarded-For` only when the request comes from `TrustedProxies`/`TrustedNetworks`. In this stack that means Caddy.
+* An IPv4 address counts as one network. An IPv6 address counts by its /64.
+* If the gateway is ever exposed without Caddy, do not add the public internet to `TrustedNetworks`, or clients could pick their own address.
+* **Check that the gateway sees real client addresses before enabling anonymous tunnels.** Start a tunnel from a known machine and look for its address in the gateway log line `Tunnel ... registered for user ... from <address>`.
+  * If you see a `172.x` Docker address instead, every client shares one allowance: 3 anonymous tunnels for everybody.
+  * A common cause is clients reaching Caddy over IPv6 (an `AAAA` record) while Docker's IPv6 support is off. Docker's userland proxy then replaces the client address. Either drop the `AAAA` records or enable IPv6 for Docker and the `edge` network.
+
+### Stopping an abusive tunnel
+
+Generate an operator token and keep it in your password manager. Put only its SHA-256 digest in `deploy/.env`:
+
+```bash
+token=$(openssl rand -hex 32)       # store this somewhere safe; it is not printed again below
+printf '%s' "$token" | sha256sum | cut -d' ' -f1   # -> OPERATOR_TOKEN_SHA256 in deploy/.env
+$C up -d gateway
+```
+
+Then stop any tunnel, anonymous or not, by its subdomain:
+
+```bash
+curl -X DELETE -H "Authorization: Bearer $token" "https://$PUBLIC_DOMAIN/api/operator/tunnels/<subdomain>?block=true"
+```
+
+* `204`: the tunnel is stopped, and the CLI exits with "stopped by the gateway operator".
+* `?block=true`: for an anonymous tunnel, also refuses further anonymous tunnels from that client network until the gateway restarts. For a permanent block, add the range to `BlockedNetworks`.
+* Without `OPERATOR_TOKEN_SHA256` the endpoint answers 404.
+* For an account's tunnels, revoking the account's tokens is the durable step.
 
 ## 5. Build, migrate, start
 
@@ -103,19 +168,21 @@ $C logs -f gateway caddy
 
 Rollback: check out the previous tag, rebuild, and run `$C up -d gateway`. If the release included a migration that the old version cannot run against, restore the pre-upgrade backup.
 
+Upgrading a deployment made under the MyTunnel name needs no extra step. The Compose project, volumes, database and role keep the name `mytunnel`, and the old configuration names are still read. See [`migrating-from-mytunnel.md`](migrating-from-mytunnel.md).
+
 ## 7. Verify the deployment
 
 ```bash
 curl -fsS https://tunnel.example.com/health     # {"status":"Healthy",...}
 curl -fsS https://tunnel.example.com/ready      # {"status":"Ready"} (checks DB)
-curl -sI https://nothing.tunnel.example.com/   # 404, X-MyTunnel-Error: tunnel_not_found
+curl -sI https://nothing.tunnel.example.com/   # 404, X-Awid-Error: tunnel_not_found
 ```
 
 Then, from a different network than the server:
 
 1. Register in the dashboard at `https://tunnel.example.com/`.
-2. Run `mytunnel config set gateway https://tunnel.example.com`, then `mytunnel login`.
-3. Start something locally and run `mytunnel http 3000`.
+2. Run `awid config set gateway https://tunnel.example.com`, then `awid login`.
+3. Start something locally and run `awid http 3000`.
 4. Open the printed `https://<sub>.tunnel.example.com` URL from another device, for example a phone on mobile data.
 5. Revoke the token in the dashboard. The tunnel should drop and refuse to reconnect.
 
@@ -134,7 +201,9 @@ Copy backups off the host. Test a restore at least once.
 
 * Both containers log to stdout (`docker compose logs`). The Caddyfile drops URIs and headers from access logs, and the gateway never logs tokens, request bodies or query strings.
 * External uptime check: `GET /ready` every minute.
-* Metrics: the `MyTunnel.Gateway` meter (`mytunnel.requests`, `mytunnel.request.duration`, `mytunnel.registrations`, `mytunnel.tunnels.active`). Add an OpenTelemetry exporter when you have a metrics backend. Until then, run `dotnet-counters` inside the container for ad-hoc inspection.
+* Metrics: the `Awid.Gateway` meter (`awid.requests`, `awid.request.duration`, `awid.registrations`, `awid.tunnels.active`, `awid.tunnels.anonymous`).
+  * `awid.registrations` is tagged by outcome. Rising `rate_limited`, `anonymous_limit_reached` or `anonymous_not_allowed` counts point at anonymous abuse or at limits that are too tight.
+* Operator actions are logged at Warning level: `Operator stopped tunnel ...`, `Operator blocked anonymous tunnels from ...`, and `Rejected operator request from <address>` for a missing or wrong token. The token itself is never logged. Add an OpenTelemetry exporter when you have a metrics backend. Until then, run `dotnet-counters` inside the container for ad-hoc inspection.
 * Retention runs hourly inside the gateway: usage 400 days, audit 365 days, expired device codes and old sessions are purged.
 
 ## 10. Troubleshooting

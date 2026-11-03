@@ -1,0 +1,5 @@
+# Build context of caddy.Dockerfile (context: deploy/). The image copies nothing from it; these exclusions keep
+# secrets from even being sent to the Docker daemon.
+secrets/
+.env
+.env.*

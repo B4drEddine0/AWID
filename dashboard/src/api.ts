@@ -28,7 +28,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     method,
     credentials: "same-origin",
     headers: {
-      "X-MyTunnel-Csrf": "1",
+      "X-Awid-Csrf": "1",
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),

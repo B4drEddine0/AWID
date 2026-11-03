@@ -1,0 +1,2 @@
+# Shell scripts run on Linux (CI, the staging VM, inside containers): always LF, also when committed from Windows.
+*.sh text eol=lf

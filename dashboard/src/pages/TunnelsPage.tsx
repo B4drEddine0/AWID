@@ -7,7 +7,7 @@ export function TunnelTable({ tunnels, onStop }: { tunnels: Tunnel[]; onStop?: (
   if (tunnels.length === 0) {
     return (
       <Empty title="No tunnels are online">
-        Start one with <code>mytunnel http 3000</code>. It appears here as soon as it connects.
+        Start one with <code>awid http 3000</code>. It appears here as soon as it connects.
       </Empty>
     );
   }

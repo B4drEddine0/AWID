@@ -1,8 +1,8 @@
-# MyTunnel tunnel protocol, version 1
+# AWID tunnel protocol, version 1
 
 The CLI opens a WebSocket to `GET /tunnel` on the gateway (`wss://` in production; `ws://` is accepted by the CLI only for loopback gateways). Everything after that travels over this one connection.
 
-Source of truth: `MyTunnel.Contracts` (`TunnelMessages.cs`, `BodyFrame.cs`, `TunnelProtocol.cs`).
+Source of truth: `Awid.Contracts` (`TunnelMessages.cs`, `BodyFrame.cs`, `TunnelProtocol.cs`).
 
 ## Framing
 
@@ -22,7 +22,7 @@ Flat JSON objects with a `type` discriminator. Unknown extra properties are igno
 | `ping` | either | `message?` |
 | `pong` | either | `message?` |
 | `register` | CLI → GW | `protocolVersion`, `authToken?`, `subdomain?`, `clientVersion?` |
-| `registered` | GW → CLI | `protocolVersion`, `tunnelId`, `subdomain`, `publicUrl`, `maxRequestBodyBytes`, `maxResponseBodyBytes` |
+| `registered` | GW → CLI | `protocolVersion`, `tunnelId`, `subdomain`, `publicUrl`, `maxRequestBodyBytes`, `maxResponseBodyBytes`, `anonymous` (optional, default `false`), `expiresAt?` (ISO 8601, anonymous tunnels) |
 | `registration_rejected` | GW → CLI | `code`, `message` (connection then closes) |
 | `http_request` | GW → CLI | `requestId`, `method`, `target` (origin-form `/path?query`), `headers[]`, `hasBody` |
 | `http_response` | CLI → GW | `requestId`, `statusCode` (200–599), `headers[]`, `hasBody` |
@@ -32,7 +32,7 @@ Flat JSON objects with a `type` discriminator. Unknown extra properties are igno
 
 `headers` is an array of `{ "name": ..., "value": ... }`. Repeated headers (for example `Set-Cookie`) are repeated entries. At most 128 headers and 32 KiB in total.
 
-The original proof-of-concept exchange `{"type":"ping","message":"Hello from MyTunnel CLI!"}` → `{"type":"pong","message":"Hello from MyTunnel Gateway!"}` is still valid in v1, before and after registration. A regression test pins it.
+The original proof-of-concept exchange `{"type":"ping","message":"Hello from AWID CLI!"}` → `{"type":"pong","message":"Hello from AWID Gateway!"}` is still valid in v1, before and after registration. A regression test pins it. The message text is informational; before the rename to AWID it read "Hello from MyTunnel Gateway!".
 
 ### Body frames
 
@@ -55,7 +55,24 @@ Bodies are raw bytes, not Base64. A body is a sequence of frames for one `reques
 4. The CLI answers with `http_response`, then the response body frames if `hasBody`.
 5. When the connection closes, the gateway removes the tunnel from the registry immediately and fails all in-flight requests with 502.
 
-Rejection codes: `unauthorized`, `unsupported_protocol_version`, `invalid_subdomain`, `subdomain_unavailable`, `tunnel_limit_reached`, `registration_timeout`.
+Rejection codes: `unauthorized`, `unsupported_protocol_version`, `invalid_subdomain`, `subdomain_unavailable`, `tunnel_limit_reached`, `registration_timeout`, and for anonymous registrations `login_required` (a `subdomain` was requested without a token), `rate_limited`, `anonymous_limit_reached` and `anonymous_not_allowed`.
+
+### Anonymous (temporary) tunnels
+
+If the operator enabled `Gateway:AnonymousTunnels`, a `register` without `authToken` (or with an empty one) creates an anonymous tunnel:
+
+* The gateway picks a random 12-character subdomain. The client cannot choose one (`login_required`).
+* The tunnel belongs to no account. Its owner is a random per-connection identity.
+* `registered` carries `"anonymous": true` and `expiresAt`. A client must not ask for the same subdomain when it reconnects; it gets a new one.
+* At `expiresAt` the gateway sends `error` with code `tunnel_expired` and closes the connection.
+
+Without that setting, a `register` without a token is rejected with `unauthorized`. The one exception is the Development-only `AllowAnonymousTunnels` flag.
+
+### Final errors
+
+`error` with code `tunnel_expired` (an anonymous tunnel reached its maximum lifetime) or `tunnel_terminated` (stopped by the gateway operator) means the tunnel ended on purpose. The gateway closes the connection right after sending it. A client must stop rather than reconnect. Any other `error` code is informational.
+
+Older clients ignore `anonymous` and `expiresAt`, as they do any unknown field. An older client treats a final error as an ordinary disconnect: it reconnects asking for its previous subdomain, is rejected with `login_required`, and stops. Nothing here needs a new protocol version, so it is still 1.
 
 ## Concurrency and correlation
 

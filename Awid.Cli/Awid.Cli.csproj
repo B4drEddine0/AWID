@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- The executable is awid.exe; install.ps1 identifies it by its Product name. -->
+    <AssemblyName>awid</AssemblyName>
+    <RootNamespace>Awid.Cli</RootNamespace>
+    <Product>AWID CLI</Product>
+
+    <!-- Also distributed as a .NET tool: dotnet tool install -g Awid.Cli -> 'awid' -->
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>awid</ToolCommandName>
+    <PackageId>Awid.Cli</PackageId>
+    <Version>0.1.0</Version>
+    <Description>AWID CLI: expose a local HTTP application through a public URL via an AWID gateway.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Awid.Contracts\Awid.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.14" />
+  </ItemGroup>
+
+</Project>

@@ -1,6 +1,6 @@
-# MyTunnel
+# AWID
 
-Expose a local HTTP application through a public URL, without opening inbound ports. The `mytunnel` CLI opens an outbound WebSocket to the gateway. The gateway routes requests for `https://<subdomain>.<your-domain>` through that connection to your local app and streams the response back.
+AWID is a developer tunneling platform. It exposes a local HTTP application through a public URL, without opening inbound ports. The `awid` CLI opens an outbound WebSocket to the gateway. The gateway routes requests for `https://<subdomain>.<your-domain>` through that connection to your local app and streams the response back.
 
 > **Status:** feature-complete for local and single-machine use, with automated tests, but **not yet deployed**.
 >
@@ -12,17 +12,19 @@ Expose a local HTTP application through a public URL, without opening inbound po
 >
 > See [`docs/release-checklist.md`](docs/release-checklist.md).
 
+> **Coming from MyTunnel?** AWID is the new name of MyTunnel. Your settings, sign-in and `MYTUNNEL_*` variables keep working; see [`docs/migrating-from-mytunnel.md`](docs/migrating-from-mytunnel.md).
+
 ## Repository layout
 
 | Path | What it is |
 |---|---|
-| `MyTunnel.Contracts/` | Shared wire protocol: messages, validation, binary body frames, transport, flow control |
-| `MyTunnel.ControlPlane/` | Accounts, sessions, access tokens, device login, projects, usage, audit (EF Core + PostgreSQL) |
-| `MyTunnel.Gateway/` | The deployable: tunnel gateway, REST API (`/api`), dashboard hosting |
-| `MyTunnel.Cli/` | The `mytunnel` command (packaged as a .NET tool) |
+| `Awid.Contracts/` | Shared wire protocol: messages, validation, binary body frames, transport, flow control |
+| `Awid.ControlPlane/` | Accounts, sessions, access tokens, device login, projects, usage, audit (EF Core + PostgreSQL) |
+| `Awid.Gateway/` | The deployable: tunnel gateway, REST API (`/api`), dashboard hosting |
+| `Awid.Cli/` | The `awid` command (released as a Windows executable, see `install.ps1`; also packable as a .NET tool) |
 | `dashboard/` | React + TypeScript dashboard (Vite) |
-| `MyTunnel.LocalServer/` | Sample local app for trying things out |
-| `MyTunnel.Tests/` | Unit, protocol-abuse, end-to-end and PostgreSQL integration tests |
+| `Awid.LocalServer/` | Sample local app for trying things out |
+| `Awid.Tests/` | Unit, protocol-abuse, end-to-end and PostgreSQL integration tests |
 | `deploy/`, `Dockerfile` | Production stack: Caddy (TLS) → gateway → PostgreSQL |
 | `docs/` | [protocol](docs/protocol.md), [architecture & threat model](docs/architecture.md), [deployment](docs/deployment.md), [staging without a domain](docs/staging.md), [release checklist](docs/release-checklist.md) |
 
@@ -35,17 +37,26 @@ Expose a local HTTP application through a public URL, without opening inbound po
 ## Quick start: tunnels only, no database
 
 ```powershell
-dotnet run --project MyTunnel.Gateway --launch-profile http        # gateway on :5018 (anonymous tunnels allowed in Development)
-dotnet run --project MyTunnel.LocalServer --launch-profile http    # sample app on :5019
-dotnet run --project MyTunnel.Cli -- http 5019
+dotnet run --project Awid.Gateway --launch-profile http        # gateway on :5018 (anonymous tunnels allowed in Development)
+dotnet run --project Awid.LocalServer --launch-profile http    # sample app on :5019
+dotnet run --project Awid.Cli -- http 5019
 ```
 
 ```
-Tunnel status    online
-Forwarding       http://k3x9q2m7ab1c.localhost:5018 -> http://localhost:5019
+Requesting temporary tunnel...
+
+Tunnel status: online (temporary)
+
+Forwarding:
+http://k3x9q2m7ab1c.localhost:5018
+    -> http://localhost:5019
 ```
 
-Open that URL in Chrome, Edge or Firefox, or use curl. All three resolve `*.localhost` to your machine. This URL is local only; a public URL needs a deployed gateway (`docs/deployment.md`). Ctrl+C stops the tunnel. If the gateway restarts, the CLI reconnects with backoff and keeps its subdomain.
+Open that URL in Chrome, Edge or Firefox, or use curl; all three resolve `*.localhost` to your machine.
+
+* The URL is local only. A public URL needs a deployed gateway (`docs/deployment.md`).
+* Ctrl+C stops the tunnel.
+* Without a login this is a temporary anonymous tunnel, which the Development settings enable. If the gateway restarts, the CLI reconnects with a new random URL. A logged-in tunnel keeps its subdomain across reconnects.
 
 ## Full local stack: accounts, dashboard, browser login
 
@@ -53,47 +64,166 @@ Open that URL in Chrome, Edge or Firefox, or use curl. All three resolve `*.loca
 2. Give the gateway the connection string through user secrets, so it never lands in a file in the repo:
 
    ```powershell
-   dotnet user-secrets --project MyTunnel.Gateway set "ConnectionStrings:MyTunnel" "Host=127.0.0.1;Port=5432;Database=mytunnel;Username=mytunnel;Password=<password>"
+   dotnet user-secrets --project Awid.Gateway set "ConnectionStrings:Awid" "Host=127.0.0.1;Port=5432;Database=mytunnel;Username=mytunnel;Password=<password>"
    ```
 
 3. Start the gateway (it migrates the database on startup in Development) and the dashboard:
 
    ```powershell
-   dotnet run --project MyTunnel.Gateway --launch-profile http
+   dotnet run --project Awid.Gateway --launch-profile http
    cd dashboard; npm install; npm run dev       # http://localhost:5173, proxies /api to the gateway
    ```
 
 4. Register at http://localhost:5173, then sign in from the CLI:
 
    ```powershell
-   dotnet run --project MyTunnel.Cli -- login     # opens the browser; approve the code shown in the terminal
-   dotnet run --project MyTunnel.Cli -- http 5019
+   dotnet run --project Awid.Cli -- login     # opens the browser; approve the code shown in the terminal
+   dotnet run --project Awid.Cli -- http 5019
    ```
 
 In the dashboard you can see live tunnels, create and revoke access tokens, reserve subdomains in projects, and view usage and security activity.
 
 ## Installing the CLI
 
+### Windows (no .NET needed)
+
+Run this in PowerShell. Administrator rights are not needed:
+
 ```powershell
-dotnet pack MyTunnel.Cli -c Release -o ./nupkg
-dotnet tool install --global MyTunnel.Cli --add-source ./nupkg     # then: mytunnel --help
+irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1 | iex
 ```
 
-This works from a local package. Nothing is published to nuget.org.
+The installer:
+
+1. Downloads the latest release from [GitHub Releases](https://github.com/B4drEddine0/AWID/releases) over HTTPS, and only from this repository's release downloads.
+2. Checks the file against the SHA-256 checksum published with that release.
+3. Installs `awid.exe` into `%LOCALAPPDATA%\AWID\bin`, if needed adding that folder to your user `PATH` (never twice).
+4. Runs `awid --version` to confirm it works.
+
+The command works immediately in that window and in new terminals. Terminals that were already open need restarting.
+
+**Requirements**
+
+* Windows 10 or 11, 64-bit (x64).
+* Windows 11 on ARM runs the x64 build under emulation. 32-bit Windows is not supported.
+* Windows PowerShell 5.1 (included in Windows) or PowerShell 7.
+* The executable is self-contained, so no .NET runtime is needed.
+
+### Point the CLI at a gateway
+
+No gateway is built in. Use the URL of the gateway you or your team runs (see `docs/deployment.md`, or `docs/staging.md` for testing):
+
+```powershell
+awid config set gateway https://<your-gateway>     # for example the staging gateway https://203-0-113-10.sslip.io
+```
+
+### Quick start: no account needed
+
+```powershell
+awid http 5173
+```
+
+```
+Requesting temporary tunnel...
+
+Tunnel status: online (temporary)
+
+Forwarding:
+https://k3x9q2m7ab1c.<gateway domain>
+    -> http://localhost:5173
+```
+
+* No login, dashboard or token is needed: the gateway gives you a random public URL.
+* The URL is **temporary**. It stops working when you press Ctrl+C, when the connection drops, or when the gateway's time limit is reached (2 hours by default). The CLI then stops and says why.
+* Running the command again gives a new URL.
+* Anyone who has the URL can reach your local app while the tunnel runs.
+* The gateway operator must enable this (`Gateway:AnonymousTunnels:Enabled`). Otherwise the CLI answers "This gateway requires an account".
+* On a sslip.io-only staging gateway, random hostnames have no certificate. There, use an account and `--subdomain demo`. Staging with `awid.dev` has a wildcard certificate for them (see `docs/staging.md`).
+
+### With an account: your own subdomain
+
+```powershell
+awid login                          # opens the browser; approve the code shown in the terminal
+awid http 5173 --subdomain demo     # https://demo.<gateway domain>, if you reserved it or it is free
+```
+
+An account gives you:
+
+* Stable subdomains of your choice. Reserve them in a dashboard project and nobody else can use them, even while you are offline. The URL survives reconnects and gateway restarts.
+* No anonymous time limit.
+* Higher request limits.
+* Your live tunnels, usage and security activity in the dashboard, plus access tokens you can revoke.
+
+Once logged in, `awid http 5173` uses your account with a random subdomain. Add `--anonymous` to open a temporary tunnel that does not use your stored credentials.
+
+If your stored token was revoked or has expired, `awid http 5173` says so and falls back to a temporary tunnel. With `--token`, `AWID_TOKEN` or `--subdomain`, it never falls back.
+
+* Your settings and the access token (DPAPI-encrypted) are stored in `%APPDATA%\AWID`.
+* `awid status` checks the gateway and whether your token is still valid.
+* `awid --help` lists all commands.
+
+### Upgrade, a specific version, or uninstall
+
+Running the install command again upgrades to the latest release. Stop any running `awid` first (Ctrl+C), because Windows does not allow replacing a running executable.
+
+```powershell
+# install a specific version
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1))) -Version 0.1.0
+
+# uninstall: removes awid.exe and its PATH entry
+awid logout                      # optional: removes the stored token first
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1))) -Uninstall
+```
+
+Uninstalling keeps `%APPDATA%\AWID` (settings and token). Delete that folder to remove them, and revoke the token in the dashboard.
+
+You can also download `awid-<version>-win-x64.zip` from the releases page yourself. Check it against the `.sha256` file next to it (`Get-FileHash <zip>`) and put `awid.exe` anywhere on your `PATH`.
+
+### Other platforms, or as a .NET tool
+
+There are no Linux or macOS release builds yet. With the .NET 10 SDK installed you can run the CLI from source (`dotnet run --project Awid.Cli -- <command>`) or install it as a .NET tool from a local package:
+
+```powershell
+dotnet pack Awid.Cli -c Release -o ./nupkg
+dotnet tool install --global Awid.Cli --add-source ./nupkg     # then: awid --help
+```
+
+Nothing is published to nuget.org. If both the .NET tool and the Windows install are present, whichever folder comes first on `PATH` wins; the installer warns you about this.
+
+### Releasing a new CLI version
+
+1. Set `<Version>` in `Awid.Cli/Awid.Cli.csproj`, and merge to `main`.
+2. Tag that commit on `main`, then push the tag:
+
+   ```powershell
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+`.github/workflows/release.yml` then:
+
+1. Checks that the tag matches the project version and is on `main`.
+2. Runs the tests.
+3. Publishes a self-contained single-file `win-x64` executable without debug files.
+4. Creates the GitHub Release with `awid-<version>-win-x64.zip` and its `.sha256`.
+
+A tag with a suffix such as `v0.2.0-beta.1` becomes a pre-release, which the installer's "latest" ignores.
 
 ### CLI reference
 
 ```
-mytunnel http <port> [--subdomain <name>] [--https] [--gateway <url>] [--token <token>] [--timeout <seconds>]
-mytunnel login [--no-browser] | login --token <token> | login --paste
-mytunnel logout
-mytunnel status [--gateway <url>]          gateway health + whether the stored token is still valid
-mytunnel config | config set gateway <url>
-mytunnel version
+awid http <port> [--subdomain <name>] [--https] [--gateway <url>] [--token <token>] [--timeout <seconds>]
+awid http <port> --anonymous [--https] [--gateway <url>] [--timeout <seconds>]
+awid login [--no-browser] | login --token <token> | login --paste
+awid logout
+awid status [--gateway <url>]          gateway health + whether the stored token is still valid
+awid config | config set gateway <url>
+awid version
 ```
 
-* Gateway resolution order: `--gateway`, `MYTUNNEL_GATEWAY`, `config.json`, then `http://localhost:5018`.
-* Token resolution order: `--token`, `MYTUNNEL_TOKEN` (for CI), then the stored credential (DPAPI-encrypted on Windows).
+* Gateway resolution order: `--gateway`, `AWID_GATEWAY`, `config.json`, then `http://localhost:5018`.
+* Token resolution order: `--token`, `AWID_TOKEN` (for CI), then the stored credential (DPAPI-encrypted on Windows). No token at all, or `--anonymous`, requests a temporary anonymous tunnel.
+* Exit codes: `0` stopped with Ctrl+C, `1` error, `2` usage, `3` rejected by the gateway or ended by it (a temporary tunnel expired, or the operator stopped it).
 * The CLI refuses plain `http://` for any non-loopback gateway.
 
 ## Gateway configuration
@@ -104,7 +234,9 @@ Settings are under `Gateway:` (environment variables use the form `Gateway__Name
 |---|---|---|
 | `PublicDomain` | `localhost` | Tunnels are served at `<subdomain>.<PublicDomain>` |
 | `PublicScheme` / `PublicPort` | `http` / unset | Builds public URLs. Must be `https` in Production. |
-| `AllowAnonymousTunnels` | `false` (`true` in Development) | Startup fails if enabled outside Development |
+| `AnonymousTunnels:Enabled` | `false` (`true` in Development) | Temporary tunnels without an account. Limits under `AnonymousTunnels:*`; see [Anonymous tunnels: limits and security](#anonymous-tunnels-limits-and-security). |
+| `OperatorTokenSha256` | unset | SHA-256 of the operator token for `DELETE /api/operator/tunnels/{subdomain}` (stop abusive tunnels) |
+| `AllowAnonymousTunnels` | `false` (`true` in Development) | Old development flag: a shared anonymous user that may choose subdomains. Startup fails if enabled outside Development. |
 | `StaticTokens` | empty | `[{UserId, TokenSha256}]` for tests or a gateway without a database |
 | `RegistrationTimeout` / `ResponseHeadersTimeout` | 10 s / 30 s | |
 | `MaxRequestBodyBytes` / `MaxResponseBodyBytes` | 10 MiB / 100 MiB | |
@@ -117,18 +249,51 @@ Settings are under `Gateway:` (environment variables use the form `Gateway__Name
 
 Other settings:
 
-* `ConnectionStrings:MyTunnel` enables the control plane.
+* `ConnectionStrings:Awid` enables the control plane.
 * `Database:MigrateOnStartup` is `true` in Development.
 * `ControlPlane:*` covers session, token and device-code lifetimes, per-user limits and retention.
 
 Gateway-host endpoints: `/health`, `/ready` (checks the database), `/tunnel`, `/api/*`, and the dashboard.
 
+## Anonymous tunnels: limits and security
+
+Anonymous tunnels are off unless the operator sets `Gateway:AnonymousTunnels:Enabled` (`ANONYMOUS_TUNNELS_ENABLED=true` in `deploy/.env`). When on, these defaults apply:
+
+| Limit | Default |
+|---|---|
+| Concurrent anonymous tunnels per client network (IPv4 address or IPv6 /64) | 3 |
+| Concurrent anonymous tunnels on the gateway | 200 |
+| Anonymous tunnel registrations per client network per hour | 30 |
+| Lifetime of one anonymous tunnel | 2 hours |
+| Requests per minute / in flight, per anonymous tunnel | 300 / 16 (accounts: 1200 / 64) |
+| A subdomain used anonymously cannot be claimed by anyone else for | 24 hours |
+
+All of them are configurable; see `docs/deployment.md`.
+
+What is guaranteed:
+
+* **Names cannot be guessed or chosen.** Anonymous tunnels get a random 12-character subdomain from a cryptographic RNG (about 62 bits). They cannot ask for a name, so they can never take a subdomain that is reserved or in use.
+* **No path into accounts.** An anonymous tunnel has a random per-connection identity, never a user id. It creates no account rows, appears in nobody's dashboard, records no usage, and cannot be stopped or listed through the account API. It also cannot pass the reserved-subdomain check.
+* **A bad token is not quietly downgraded.** The gateway rejects a wrong or revoked token, and the CLI falls back to anonymous only for a stale stored login, saying so.
+* **Client addresses come from the connection.** `X-Forwarded-For` is used only from `TrustedProxies`/`TrustedNetworks`, so a client cannot dodge the per-network limits by sending its own header.
+* **Nothing internal is reachable through a tunnel.** Visitors of a tunnel host only ever reach the CLI. Tunnel hosts never fall through to `/api`, `/tunnel` or the dashboard, and the reserved names (`api`, `www`, ...) are never routed to tunnels.
+* **The CLI only talks to your local port.** It forwards to `localhost:<port>`, rebuilding every request against that origin, so a tunnel cannot be used to reach other hosts or cloud metadata endpoints. The gateway itself never makes outbound requests for tunnels.
+* **Cleanup is automatic.** Disconnects, expiry and gateway restarts remove tunnels at once, since the registry is in memory. There is nothing left behind in the database.
+* **The operator can stop abuse.** `DELETE /api/operator/tunnels/{subdomain}?block=true` stops any tunnel, and `BlockedNetworks` refuses networks permanently.
+
+What remains your risk as an operator (details in `docs/architecture.md`):
+
+* Anyone can serve content, including phishing, under your domain for up to the lifetime limit.
+* Per-network limits are shared by everyone behind one NAT, and attackers with many addresses get more tunnels.
+* Runtime blocks and the subdomain quarantine are lost on restart.
+* There is no content scanning or abuse-report form.
+
 ## Tests
 
 ```powershell
-dotnet test MyTunnel.slnx                         # PostgreSQL tests are skipped (reported as skipped)
-$env:MYTUNNEL_TEST_POSTGRES = "Host=127.0.0.1;Port=5432;Username=postgres;Password=..."
-dotnet test MyTunnel.slnx                         # runs everything; each test uses a throwaway database
+dotnet test Awid.slnx                         # PostgreSQL tests are skipped (reported as skipped)
+$env:AWID_TEST_POSTGRES = "Host=127.0.0.1;Port=5432;Username=postgres;Password=..."
+dotnet test Awid.slnx                         # runs everything; each test uses a throwaway database
 cd dashboard; npm test; npm run build
 ```
 
@@ -139,3 +304,5 @@ Continuous integration (`.github/workflows/ci.yml`) runs on every push and pull 
 * .NET build and tests on Linux (with a PostgreSQL 18 service, so no test is skipped) and on Windows.
 * Dashboard `npm ci`, tests, production build and `npm audit`.
 * A deployment check: builds the Docker images, validates the Compose file and Caddyfile, migrates an empty database and smoke-tests the gateway container.
+
+Release builds of the CLI come from a separate workflow, `.github/workflows/release.yml`, which runs only for `v*` tags (see [Releasing a new CLI version](#releasing-a-new-cli-version)).

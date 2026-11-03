@@ -13,3 +13,8 @@ dist/
 !.env.staging.example
 appsettings.*.local.json
 *.tsbuildinfo
+
+publish/
+
+# Compose secret files (docs/staging.md)
+deploy/secrets/

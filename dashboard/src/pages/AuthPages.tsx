@@ -13,7 +13,7 @@ function AuthFrame({ title, children }: { title: string; children: React.ReactNo
   return (
     <div className="auth-page">
       <div className="auth-card card">
-        <div className="brand brand-large">MyTunnel</div>
+        <div className="brand brand-large">AWID</div>
         <h1>{title}</h1>
         {children}
       </div>

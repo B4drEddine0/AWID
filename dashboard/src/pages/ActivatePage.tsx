@@ -4,7 +4,7 @@ import { api, ApiError, type DeviceRequest } from "../api";
 import { Card, ErrorBanner, Field, PageHeader, SuccessBanner } from "../components/ui";
 import { formatDate } from "../format";
 
-/** Approves a `mytunnel login` request after the user compares the code shown in their terminal. */
+/** Approves an `awid login` request after the user compares the code shown in their terminal. */
 export function ActivatePage() {
   const [params] = useSearchParams();
   const [code, setCode] = useState(params.get("code") ?? "");
@@ -19,7 +19,7 @@ export function ActivatePage() {
       setRequest(await api.device(code.trim()));
     } catch (e) {
       setRequest(null);
-      setError(e instanceof ApiError && e.status === 404 ? "That code is unknown, expired or already used. Run 'mytunnel login' again." : "Could not look up the code.");
+      setError(e instanceof ApiError && e.status === 404 ? "That code is unknown, expired or already used. Run 'awid login' again." : "Could not look up the code.");
     }
   }
 
@@ -29,7 +29,7 @@ export function ActivatePage() {
       await (approve ? api.approveDevice(request.userCode) : api.denyDevice(request.userCode));
       setDone(approve ? "approved" : "denied");
     } catch {
-      setError("The request expired. Run 'mytunnel login' again.");
+      setError("The request expired. Run 'awid login' again.");
     }
   }
 
@@ -51,7 +51,7 @@ export function ActivatePage() {
               </form>
             ) : (
               <>
-                <p>Check that your terminal shows this code. Approve only if you just ran <code>mytunnel login</code> yourself.</p>
+                <p>Check that your terminal shows this code. Approve only if you just ran <code>awid login</code> yourself.</p>
                 <p className="user-code">{request.userCode}</p>
                 <dl className="details">
                   <dt>Device</dt><dd>{request.clientName ?? "unknown"}</dd>

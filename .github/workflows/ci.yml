@@ -37,15 +37,15 @@ jobs:
           --health-retries 10
     env:
       # Enables the PostgreSQL integration tests; each test creates and drops its own database.
-      MYTUNNEL_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=ci-only-postgres
+      AWID_TEST_POSTGRES: Host=localhost;Port=5432;Username=postgres;Password=ci-only-postgres
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
-      - run: dotnet restore MyTunnel.slnx
-      - run: dotnet build MyTunnel.slnx -c Release --no-restore
-      - run: dotnet test MyTunnel.slnx -c Release --no-build --logger "trx;LogFileName=results.trx" --results-directory TestResults
+      - run: dotnet restore Awid.slnx
+      - run: dotnet build Awid.slnx -c Release --no-restore
+      - run: dotnet test Awid.slnx -c Release --no-build --logger "trx;LogFileName=results.trx" --results-directory TestResults
       - name: Fail if any test was skipped
         # The only skippable tests are the PostgreSQL ones; a skip here means the database was not used.
         # (TRX leaves notExecuted at 0 for skipped xUnit tests, so compare executed with total.)
@@ -84,9 +84,9 @@ jobs:
           dotnet-version: 10.0.x
       # PostgreSQL tests are reported as skipped here (no service containers on Windows runners);
       # this job covers the Windows-only code paths such as the DPAPI credential store.
-      - run: dotnet restore MyTunnel.slnx
-      - run: dotnet build MyTunnel.slnx -c Release --no-restore
-      - run: dotnet test MyTunnel.slnx -c Release --no-build
+      - run: dotnet restore Awid.slnx
+      - run: dotnet build Awid.slnx -c Release --no-restore
+      - run: dotnet test Awid.slnx -c Release --no-build
 
   dashboard:
     name: Dashboard tests and build
@@ -138,23 +138,39 @@ jobs:
           fi
           echo "$out" | tail -3
 
+      - name: Create a fake staging Cloudflare secret file (CI only, not a real token)
+        run: |
+          # deploy/docker-compose.staging.yml mounts this file into Caddy. Well-formed for the plugin, but fake.
+          install -d -m 700 deploy/secrets
+          (umask 077; printf '%s' 'ci_fake_secret_file_token_0000000000000' > deploy/secrets/cloudflare_api_token)
+
       - name: Validate staging override (merged Compose config and Caddyfile.staging)
         env:
-          PUBLIC_DOMAIN: 203-0-113-10.sslip.io
-          CLOUDFLARE_API_TOKEN: unused-in-staging
-          ACME_CA: https://acme-staging-v02.api.letsencrypt.org/directory
+          PUBLIC_DOMAIN: awid.dev
+          SSLIP_DOMAIN: 203-0-113-10.sslip.io
+          SSLIP_ACME_CA: https://acme-v02.api.letsencrypt.org/directory
+          AWID_ACME_CA: https://acme-staging-v02.api.letsencrypt.org/directory
         run: |
           STAGING="$COMPOSE -f deploy/docker-compose.staging.yml"
           $STAGING --profile tools config --quiet
+          # The JSON holds only this job's placeholder values; it is read here and never printed.
           $STAGING --profile tools config --format json > staging-config.json
           python3 - staging-config.json <<'PY'
           import json, sys
-          services = json.load(open(sys.argv[1]))["services"]
-          networks = json.load(open(sys.argv[1]))["networks"]
+          config = json.load(open(sys.argv[1]))
+          services, networks, volumes = config["services"], config["networks"], config.get("volumes", {})
+          secrets = config.get("secrets", {})
           problems = []
+          if config.get("name") != "mytunnel":
+              problems.append(f"compose project is {config.get('name')!r}, expected 'mytunnel' (it prefixes the volumes)")
+          for key in ("pgdata", "caddy_data", "caddy_config"):
+              if volumes.get(key, {}).get("name") != f"mytunnel_{key}":
+                  problems.append(f"volume {key} is named {volumes.get(key, {}).get('name')!r}, expected mytunnel_{key}")
           for name in ("postgres", "migrate", "gateway"):
               if services[name].get("ports"):
                   problems.append(f"{name} publishes ports")
+              if services[name].get("secrets"):
+                  problems.append(f"{name} must not receive any secret")
           caddy_ports = sorted(int(p["target"]) for p in services["caddy"].get("ports", []))
           if caddy_ports != [80, 443]:
               problems.append(f"caddy ports are {caddy_ports}, expected [80, 443]")
@@ -165,12 +181,39 @@ jobs:
           mounts = [v for v in services["caddy"]["volumes"] if v["target"] == "/etc/caddy/Caddyfile"]
           if len(mounts) != 1 or not mounts[0]["source"].endswith("/deploy/Caddyfile.staging"):
               problems.append(f"Caddyfile mount is {mounts}, expected only deploy/Caddyfile.staging")
-          if not services["caddy"]["environment"].get("ACME_CA"):
-              problems.append("ACME_CA is not set for caddy")
+          preflight = [v for v in services["caddy"]["volumes"] if v["target"] == "/etc/caddy/preflight.sh"]
+          if len(preflight) != 1 or not preflight[0]["source"].endswith("/deploy/caddy-preflight.sh") or not preflight[0].get("read_only"):
+              problems.append(f"preflight mount is {preflight}, expected deploy/caddy-preflight.sh read-only")
+          if services["caddy"].get("entrypoint") != ["/bin/sh", "/etc/caddy/preflight.sh"]:
+              problems.append(f"caddy entrypoint is {services['caddy'].get('entrypoint')}, expected the token preflight")
+          if services["caddy"].get("command") != ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]:
+              problems.append(f"caddy command is {services['caddy'].get('command')}, expected the image's default caddy run")
+          for name in ("postgres", "migrate", "gateway"):
+              if services[name].get("entrypoint"):
+                  problems.append(f"{name} must keep its image entrypoint")
+          caddy_env = services["caddy"]["environment"]
+          for key in ("SSLIP_ACME_CA", "AWID_ACME_CA", "SSLIP_DOMAIN", "PUBLIC_DOMAIN", "ACME_EMAIL"):
+              if not caddy_env.get(key):
+                  problems.append(f"{key} is not set for caddy")
+          if "ACME_CA" in caddy_env:
+              problems.append("the shared ACME_CA must not be set; each hostname group has its own CA variable")
+          if caddy_env.get("SSLIP_ACME_CA") == caddy_env.get("AWID_ACME_CA"):
+              problems.append("this check runs with different CAs per group, but Caddy received the same value twice")
+          if caddy_env.get("CLOUDFLARE_API_TOKEN") != "unused-in-staging-see-cloudflare_api_token-secret":
+              problems.append("caddy's CLOUDFLARE_API_TOKEN must be the fixed staging placeholder (the token comes from the secret file)")
+          if [s.get("source") for s in services["caddy"].get("secrets", [])] != ["cloudflare_api_token"]:
+              problems.append(f"caddy secrets are {services['caddy'].get('secrets')}, expected only cloudflare_api_token")
+          if not secrets.get("cloudflare_api_token", {}).get("file", "").endswith("/deploy/secrets/cloudflare_api_token"):
+              problems.append("secret cloudflare_api_token must come from the file deploy/secrets/cloudflare_api_token")
+          if services["gateway"]["environment"].get("Gateway__PublicDomain") != caddy_env.get("PUBLIC_DOMAIN"):
+              problems.append("the gateway and Caddy must use the same PUBLIC_DOMAIN")
+          if services["gateway"]["environment"].get("Gateway__AnonymousTunnels__Enabled") != "false":
+              problems.append("anonymous tunnels must stay off by default")
           for p in problems:
               print(f"::error title=staging compose::{p}")
           sys.exit(1 if problems else 0)
           PY
+          rm -f staging-config.json
           if ! out=$($STAGING run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1); then
             echo "$out"
             echo "$out" | grep -iE 'error|invalid|unrecognized' | tail -5 | sed 's/^/::error title=caddy validate (staging)::/'
@@ -178,70 +221,170 @@ jobs:
           fi
           echo "$out" | tail -3
 
-      - name: Check the staging Caddyfile uses exactly one explicit CA (no implicit defaults, no ZeroSSL)
+      - name: Check the Cloudflare secret reaches Caddy only as a file, and missing or malformed secrets fail without being printed
         env:
-          PUBLIC_DOMAIN: 203-0-113-10.sslip.io
-          CLOUDFLARE_API_TOKEN: unused-in-staging
+          PUBLIC_DOMAIN: awid.dev
+          SSLIP_DOMAIN: 203-0-113-10.sslip.io
+          SSLIP_ACME_CA: https://acme-v02.api.letsencrypt.org/directory
+          AWID_ACME_CA: https://acme-staging-v02.api.letsencrypt.org/directory
         run: |
           STAGING="$COMPOSE -f deploy/docker-compose.staging.yml"
-          # The ACME_CA requirement itself: without it, Compose must refuse the configuration.
-          if (unset ACME_CA; $STAGING config --quiet 2>/dev/null); then
-            echo "::error title=staging compose::config accepted without ACME_CA"; exit 1
-          fi
+          secret=deploy/secrets/cloudflare_api_token
+          fake=$(cat "$secret")
+          fail() { echo "::error title=staging secret::$1"; exit 1; }
+          # Through the staging entrypoint (the token preflight), as on the VM.
+          validate() { $STAGING run --rm --no-deps -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1; }
+          # Bypassing the preflight: only to prove what the Cloudflare module itself does with the file.
+          validate_raw() { $STAGING run --rm --no-deps -T --entrypoint caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1; }
+          # The container's environment and the adapted config never contain the secret file's content.
+          # Each command's output is captured first, so a failing command fails this step (no pipe hides it).
+          env_out=$($STAGING run --rm --no-deps -T caddy env)
+          if printf '%s' "$env_out" | grep -qF "$fake"; then fail "the secret appears in caddy's environment"; fi
+          printf '%s\n' "$env_out" | grep -qx 'CLOUDFLARE_API_TOKEN=unused-in-staging-see-cloudflare_api_token-secret' \
+            || fail "caddy's CLOUDFLARE_API_TOKEN is not the fixed placeholder"
+          $STAGING run --rm --no-deps -T caddy test -r /run/secrets/cloudflare_api_token
+          adapted=$($STAGING run --rm --no-deps -T caddy caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile) \
+            || fail "caddy adapt failed"
+          printf '%s' "$adapted" | grep -qF '"api_token":"{file./run/secrets/cloudflare_api_token}"' \
+            || fail "the adapted config does not read the token from the secret file"
+          if printf '%s' "$adapted" | grep -qF "$fake"; then fail "the secret appears in the adapted config"; fi
+          out=$(validate) || { echo "$out"; fail "a well-formed fake secret does not validate"; }
+          echo "$out" | tail -1
+          # Malformed files: the preflight stops the container before Caddy reads them, and never prints them.
+          for bad in 'ci-fake-malformed-marker' "$fake"$'\n\n' "$fake " "$fake"$'\n'"$fake" ''; do
+            printf '%s' "$bad" > "$secret"
+            if out=$(validate); then fail "a malformed secret was accepted"; fi
+            echo "$out" | grep -q '^caddy-preflight: ' || { echo "$out" | tail -3; fail "the preflight did not reject a malformed secret"; }
+            if [ -n "$bad" ] && printf '%s' "$out" | grep -qF -e 'ci-fake-malformed-marker' -e "$fake"; then fail "the preflight printed the secret"; fi
+          done
+          echo "malformed fake secrets rejected by the preflight, not printed"
+          # Without the preflight, the module itself rejects it, and its message shows the value: this proves the
+          # file's content reaches the DNS provider, and why the preflight is there.
+          printf '%s' 'ci-fake-malformed-marker' > "$secret"
+          if out=$(validate_raw); then fail "the Cloudflare module accepted a malformed secret"; fi
+          echo "$out" | grep -q "API token 'ci-fake-malformed-marker' appears invalid" || fail "unexpected module error for a malformed secret"
+          echo "dns.providers.cloudflare reads the secret file (and would print a malformed value)"
+          # A missing file: Docker refuses the read-only bind mount, so the container never starts.
+          rm -f "$secret"
+          if out=$(validate); then fail "a missing secret file was accepted"; fi
+          echo "$out" | grep -q 'cloudflare_api_token' || { echo "$out" | tail -3; fail "unexpected error for a missing secret file"; }
+          [ ! -e "$secret" ] || fail "something was created in place of the missing secret file"
+          echo "missing secret file rejected"
+          (umask 077; printf '%s' "$fake" > "$secret")
+          out=$(validate) || { echo "$out"; fail "the restored secret file does not validate"; }
+          echo "$out" | tail -1
+
+      - name: Check the staging Caddyfile's certificate flows (one explicit CA per group, sslip.io HTTP/TLS-ALPN, awid DNS-01)
+        env:
+          PUBLIC_DOMAIN: awid.dev
+          SSLIP_DOMAIN: 203-0-113-10.sslip.io
+        run: |
+          STAGING="$COMPOSE -f deploy/docker-compose.staging.yml"
+          le_staging=https://acme-staging-v02.api.letsencrypt.org/directory
+          le_prod=https://acme-v02.api.letsencrypt.org/directory
+          # Each CA and SSLIP_DOMAIN is required: without any one of them, Compose must refuse the configuration.
+          for missing in SSLIP_ACME_CA AWID_ACME_CA SSLIP_DOMAIN; do
+            if err=$(export SSLIP_ACME_CA=$le_prod AWID_ACME_CA=$le_staging; unset "$missing"; $STAGING config --quiet 2>&1); then
+              echo "::error title=staging compose::config accepted without $missing"; exit 1
+            fi
+            # Refused for the right reason: the error names the missing variable.
+            echo "$err" | grep -q "$missing" || { echo "$err"; echo "::error title=staging compose::config failed without naming $missing"; exit 1; }
+          done
           check="${RUNNER_TEMP:-/tmp}/check_issuers.py"
           cat > "$check" <<'PY'
-          # Usage: check_issuers.py <adapted-caddy.json> <expected ACME directory URL> <PUBLIC_DOMAIN>
+          # Usage: check_issuers.py <adapted-caddy.json> <SSLIP_ACME_CA> <AWID_ACME_CA> <SSLIP_DOMAIN> <PUBLIC_DOMAIN>
+          # Prints issuer summaries only (module, CA, challenges), never provider settings such as API tokens.
           import json, sys
-          path, ca, domain = sys.argv[1:4]
-          names = [domain, f"demo.{domain}", f"test.{domain}"]
+          path, sslip_ca, awid_ca, sslip, awid = sys.argv[1:6]
           policies = json.load(open(path)).get("apps", {}).get("tls", {}).get("automation", {}).get("policies", [])
+          secret = "{file./run/secrets/cloudflare_api_token}"
 
           def matches(subject, name):  # exact name, or a one-label wildcard such as *.example.com
-              if subject.startswith("*."):
+              if subject.startswith("*.") and not name.startswith("*."):
                   return name.count(".") == subject.count(".") and name.endswith(subject[1:])
               return subject == name
+
+          def describe(issuer):
+              challenges = issuer.get("challenges", {})
+              dns = challenges.get("dns", {}).get("provider", {}).get("name")
+              return {"module": issuer.get("module"), "ca": issuer.get("ca"), "dns": dns,
+                      "http_disabled": challenges.get("http", {}).get("disabled", False),
+                      "tls_alpn_disabled": challenges.get("tls-alpn", {}).get("disabled", False)}
 
           problems = []
           if "zerossl" in json.dumps(policies).lower():
               problems.append("ZeroSSL appears in the TLS automation policies")
-          for name in names:
-              # Caddy uses the first policy whose subjects match; a policy without subjects matches every name.
-              policy = next((p for p in policies if not p.get("subjects") or any(matches(s, name) for s in p["subjects"])), None)
-              issuers = policy.get("issuers", []) if policy else []
-              if len(issuers) != 1 or issuers[0].get("module") != "acme" or issuers[0].get("ca") != ca:
-                  problems.append(f"{name}: issuers {issuers} (an empty list means Caddy's defaults), expected exactly one acme issuer with ca={ca}")
-              else:
-                  print(f"{name}: one acme issuer, ca={ca}")
+          if "on_demand" in json.dumps(policies):
+              problems.append("on-demand TLS appears in the TLS automation policies")
+          groups = [("sslip", sslip_ca, [sslip, f"demo.{sslip}", f"test.{sslip}"]),
+                    ("awid", awid_ca, [awid, f"*.{awid}", f"k3j9x2m7q1z8.{awid}"])]
+          for group, ca, names in groups:
+              for name in names:
+                  # Caddy uses the first policy whose subjects match; a policy without subjects matches every name.
+                  policy = next((p for p in policies if not p.get("subjects") or any(matches(s, name) for s in p["subjects"])), None)
+                  issuers = policy.get("issuers", []) if policy else []
+                  summary = [describe(i) for i in issuers]
+                  if len(issuers) != 1 or issuers[0].get("module") != "acme" or issuers[0].get("ca") != ca:
+                      problems.append(f"{name}: issuers {summary} (an empty list means Caddy's defaults), expected exactly one acme issuer with ca={ca}")
+                      continue
+                  issuer, s = issuers[0], summary[0]
+                  if group == "sslip" and (s["dns"] or s["http_disabled"] or s["tls_alpn_disabled"]):
+                      problems.append(f"{name}: {s}, expected the HTTP-01/TLS-ALPN-01 flow without a DNS provider")
+                  elif group == "awid" and (s["dns"] != "cloudflare" or not s["http_disabled"] or not s["tls_alpn_disabled"]):
+                      problems.append(f"{name}: {s}, expected only the cloudflare DNS-01 challenge")
+                  elif group == "awid" and issuer["challenges"]["dns"]["provider"].get("api_token") != secret:
+                      problems.append(f"{name}: the Cloudflare token is not read from the secret file placeholder {secret}")
+                  else:
+                      print(f"{name}: one acme issuer, ca={ca}, dns={s['dns']}")
           for p in problems:
-              print(f"::error title=staging issuer ({ca})::{p}")
+              print(f"::error title=staging issuer::{p}")
           sys.exit(1 if problems else 0)
           PY
 
           # Self-test: the checker must reject each of these configurations and accept the good one.
-          d="$PUBLIC_DOMAIN"; le=https://acme-staging-v02.api.letsencrypt.org/directory
-          good="{\"module\":\"acme\",\"ca\":\"$le\"}"
-          subjects="[\"$d\",\"demo.$d\",\"test.$d\"]"
+          s="$SSLIP_DOMAIN"; a="$PUBLIC_DOMAIN"; sca=$le_prod; aca=$le_staging
+          http="{\"module\":\"acme\",\"ca\":\"$sca\"}"
+          cf='{"provider":{"name":"cloudflare","api_token":"{file./run/secrets/cloudflare_api_token}"}}'
+          off='"http":{"disabled":true},"tls-alpn":{"disabled":true}'
+          dns="{\"module\":\"acme\",\"ca\":\"$aca\",\"challenges\":{\"dns\":$cf,$off}}"
+          sslip_subjects="[\"$s\",\"demo.$s\",\"test.$s\"]"
+          awid_subjects="[\"*.$a\",\"$a\"]"
+          sslip_ok="{\"subjects\":$sslip_subjects,\"issuers\":[$http]}"
+          awid_ok="{\"subjects\":$awid_subjects,\"issuers\":[$dns]}"
           policies() { printf '{"apps":{"tls":{"automation":{"policies":%s}}}}' "$1" > selftest.json; }
           expect() {  # expect <accept|reject> <description> <policies JSON>
             policies "$3"
-            if python3 "$check" selftest.json "$le" "$d" > /dev/null; then result=accept; else result=reject; fi
+            if python3 "$check" selftest.json "$sca" "$aca" "$s" "$a" > /dev/null; then result=accept; else result=reject; fi
             if [ "$result" != "$1" ]; then echo "::error title=issuer checker self-test::$2: expected $1, got $result"; exit 1; fi
             echo "self-test ok: $1 $2"
           }
-          expect accept "one explicit issuer for all three names" "[{\"subjects\":$subjects,\"issuers\":[$good]}]"
-          expect reject "ZeroSSL fallback issuer" "[{\"subjects\":$subjects,\"issuers\":[$good,{\"module\":\"acme\",\"ca\":\"https://acme.zerossl.com/v2/DV90\"}]}]"
-          expect reject "an additional issuer" "[{\"subjects\":$subjects,\"issuers\":[$good,{\"module\":\"internal\"}]}]"
-          expect reject "the wrong CA" "[{\"subjects\":$subjects,\"issuers\":[{\"module\":\"acme\",\"ca\":\"https://acme-v02.api.letsencrypt.org/directory\"}]}]"
+          expect accept "both groups, one explicit issuer each, independent CAs" "[$sslip_ok,$awid_ok]"
+          expect reject "ZeroSSL fallback issuer" "[{\"subjects\":$sslip_subjects,\"issuers\":[$http,{\"module\":\"acme\",\"ca\":\"https://acme.zerossl.com/v2/DV90\"}]},$awid_ok]"
+          expect reject "an additional issuer" "[$sslip_ok,{\"subjects\":$awid_subjects,\"issuers\":[$dns,{\"module\":\"internal\"}]}]"
+          expect reject "sslip on the awid CA" "[{\"subjects\":$sslip_subjects,\"issuers\":[{\"module\":\"acme\",\"ca\":\"$aca\"}]},$awid_ok]"
+          expect reject "awid on the sslip CA" "[$sslip_ok,{\"subjects\":$awid_subjects,\"issuers\":[{\"module\":\"acme\",\"ca\":\"$sca\",\"challenges\":{\"dns\":$cf,$off}}]}]"
           expect reject "no policies (Caddy defaults)" "[]"
-          expect reject "policy without issuers (Caddy defaults)" "[{\"subjects\":$subjects}]"
-          expect reject "test hostname not covered" "[{\"subjects\":[\"$d\",\"demo.$d\"],\"issuers\":[$good]}]"
-          expect reject "earlier catch-all policy with defaults" "[{},{\"subjects\":$subjects,\"issuers\":[$good]}]"
-          expect reject "earlier wildcard policy with another CA" "[{\"subjects\":[\"*.$d\"],\"issuers\":[{\"module\":\"zerossl\"}]},{\"subjects\":$subjects,\"issuers\":[$good]}]"
+          expect reject "policy without issuers (Caddy defaults)" "[{\"subjects\":$sslip_subjects},$awid_ok]"
+          expect reject "test hostname not covered" "[{\"subjects\":[\"$s\",\"demo.$s\"],\"issuers\":[$http]},$awid_ok]"
+          expect reject "awid group missing" "[$sslip_ok]"
+          expect reject "awid wildcard not covered" "[$sslip_ok,{\"subjects\":[\"$a\"],\"issuers\":[$dns]}]"
+          expect reject "earlier catch-all policy with defaults" "[{},$sslip_ok,$awid_ok]"
+          expect reject "earlier wildcard policy with another CA" "[{\"subjects\":[\"*.$a\"],\"issuers\":[{\"module\":\"zerossl\"}]},$sslip_ok,$awid_ok]"
+          expect reject "awid without a DNS challenge" "[$sslip_ok,{\"subjects\":$awid_subjects,\"issuers\":[{\"module\":\"acme\",\"ca\":\"$aca\"}]}]"
+          expect reject "awid with another DNS provider" "[$sslip_ok,{\"subjects\":$awid_subjects,\"issuers\":[{\"module\":\"acme\",\"ca\":\"$aca\",\"challenges\":{\"dns\":{\"provider\":{\"name\":\"route53\"}},$off}}]}]"
+          expect reject "awid with HTTP-01 still enabled" "[$sslip_ok,{\"subjects\":$awid_subjects,\"issuers\":[{\"module\":\"acme\",\"ca\":\"$aca\",\"challenges\":{\"dns\":$cf,\"tls-alpn\":{\"disabled\":true}}}]}]"
+          expect reject "awid token written into the config" "[$sslip_ok,{\"subjects\":$awid_subjects,\"issuers\":[{\"module\":\"acme\",\"ca\":\"$aca\",\"challenges\":{\"dns\":{\"provider\":{\"name\":\"cloudflare\",\"api_token\":\"literal_token_0000000000000000000000000\"}},$off}}]}]"
+          expect reject "awid token from the environment" "[$sslip_ok,{\"subjects\":$awid_subjects,\"issuers\":[{\"module\":\"acme\",\"ca\":\"$aca\",\"challenges\":{\"dns\":{\"provider\":{\"name\":\"cloudflare\",\"api_token\":\"{env.CLOUDFLARE_API_TOKEN}\"}},$off}}]}]"
+          expect reject "sslip with a DNS challenge" "[{\"subjects\":$sslip_subjects,\"issuers\":[{\"module\":\"acme\",\"ca\":\"$sca\",\"challenges\":{\"dns\":$cf,$off}}]},$awid_ok]"
+          expect reject "on-demand TLS" "[$sslip_ok,{\"subjects\":$awid_subjects,\"issuers\":[$dns],\"on_demand\":true}]"
 
-          # The real check, on the configuration Caddy loads from Caddyfile.staging, for both CA values.
-          for ca in https://acme-staging-v02.api.letsencrypt.org/directory https://acme-v02.api.letsencrypt.org/directory; do
-            ACME_CA="$ca" $STAGING run --rm --no-deps -T caddy caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile > adapted.json
-            python3 "$check" adapted.json "$ca" "$PUBLIC_DOMAIN"
+          # The real check, on the configuration Caddy loads from Caddyfile.staging, for every combination of
+          # the two CAs, including different values per group (they must stay independent).
+          for sca in $le_staging $le_prod; do
+            for aca in $le_staging $le_prod; do
+              SSLIP_ACME_CA="$sca" AWID_ACME_CA="$aca" $STAGING run --rm --no-deps -T caddy caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile > adapted.json
+              python3 "$check" adapted.json "$sca" "$aca" "$SSLIP_DOMAIN" "$PUBLIC_DOMAIN"
+            done
           done
 
       - name: Apply migrations to an empty database (twice, to check idempotency)
@@ -269,7 +412,7 @@ jobs:
           curl -fsS "$gateway/" | grep -qi '<!doctype html'
           test "$(curl -s -o /dev/null -w '%{http_code}' "$gateway/api/me")" = "401"
           curl -fsS -X POST "$gateway/api/auth/register" \
-            -H 'Content-Type: application/json' -H 'X-MyTunnel-Csrf: 1' \
+            -H 'Content-Type: application/json' -H 'X-Awid-Csrf: 1' \
             -d '{"email":"ci@example.com","password":"ci-smoke-password-123"}' -o /dev/null
           echo "Gateway smoke test passed."
 

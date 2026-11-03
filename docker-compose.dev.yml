@@ -1,5 +1,6 @@
 # Local development database only. Usage: docker compose -f docker-compose.dev.yml up -d
-# Then: dotnet user-secrets --project MyTunnel.Gateway set "ConnectionStrings:MyTunnel" "Host=127.0.0.1;Port=5432;Database=mytunnel;Username=mytunnel;Password=mytunnel-dev"
+# Then: dotnet user-secrets --project Awid.Gateway set "ConnectionStrings:Awid" "Host=127.0.0.1;Port=5432;Database=mytunnel;Username=mytunnel;Password=mytunnel-dev"
+# The database and role keep the name mytunnel from before the AWID rename, like the production stack.
 services:
   postgres:
     image: postgres:18

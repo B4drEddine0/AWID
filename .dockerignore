@@ -2,7 +2,11 @@
 **/obj/
 **/node_modules/
 dashboard/dist/
-MyTunnel.Tests/
+Awid.Tests/
 .vs/
 .git/
 **/*.user
+# Secrets next to the Compose files: never part of a build context.
+deploy/secrets/
+deploy/.env
+deploy/.env.*
