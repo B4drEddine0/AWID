@@ -9,7 +9,8 @@ with its `.sha256` checksum (see "Releasing a new CLI version" in `README.md`).
 
 * **The CLI now uses the AWID gateway at `https://awid.dev` by default.** Before, it fell back to a local
   development gateway at `http://localhost:5018`. New users can run `awid login` or `awid http 3000` without
-  configuring a gateway first. awid.dev requires an account for now, so run `awid login` before `awid http`.
+  configuring a gateway first. Without logging in, `awid http` gets a temporary tunnel with a random name;
+  run `awid login` first for a subdomain of your choice.
 
 The gateway is chosen in this order, the same way for `awid login`, `awid status` and `awid http`:
 
