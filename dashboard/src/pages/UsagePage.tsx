@@ -17,34 +17,53 @@ export function summarize(rows: Usage[]) {
   return [...bySubdomain.entries()].map(([subdomain, s]) => ({ subdomain, ...s })).sort((a, b) => b.requests - a.requests);
 }
 
+const ranges = [7, 30, 90] as const;
+
+function RangePicker({ value, onChange }: { value: number; onChange: (days: number) => void }) {
+  return (
+    <fieldset className="segmented">
+      <legend className="visually-hidden">Period</legend>
+      {ranges.map((days) => (
+        <label key={days} className={value === days ? "is-selected" : undefined}>
+          <input type="radio" name="usage-range" value={days} checked={value === days} onChange={() => onChange(days)} />
+          {days} days
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 export function UsagePage() {
   const [days, setDays] = useState(30);
   const { data, error, loading, reload } = useAsync(() => api.usage(days), [days]);
   const rows = summarize(data ?? []);
+  const totals = rows.reduce((t, r) => ({ requests: t.requests + r.requests, errors: t.errors + r.errors, bytesIn: t.bytesIn + r.bytesIn, bytesOut: t.bytesOut + r.bytesOut }), { requests: 0, errors: 0, bytesIn: 0, bytesOut: 0 });
 
   return (
     <>
       <PageHeader
         title="Usage"
-        description="Requests served through your tunnels. Server errors are responses with status 500 or higher."
-        actions={
-          <label className="row">
-            <span className="muted small">Range</span>
-            <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
-              <option value={7}>Last 7 days</option>
-              <option value={30}>Last 30 days</option>
-              <option value={90}>Last 90 days</option>
-            </select>
-          </label>
-        }
+        description="Requests served through your tunnels, per day (UTC). Server errors are responses with status 500 or higher. Temporary tunnels started without signing in are not counted."
+        actions={<RangePicker value={days} onChange={setDays} />}
       />
-      {error ? <ErrorBanner message={error} onRetry={reload} /> : !data && loading ? <Loading /> : (
-        <>
-          <Card><RequestsChart points={dailyTotals(data ?? [], days)} /></Card>
+      {error ? <ErrorBanner message={error} onRetry={reload} /> : !data && loading ? <Card><Loading lines={5} /></Card> : (
+        <div className="stack" aria-busy={loading}>
+          <div className="stats">
+            <div className="stat"><span className="stat-label">Requests</span><span className="stat-value">{formatNumber(totals.requests)}</span></div>
+            <div className="stat"><span className="stat-label">Server errors</span><span className="stat-value">{formatNumber(totals.errors)}</span></div>
+            <div className="stat"><span className="stat-label">Received</span><span className="stat-value">{formatBytes(totals.bytesIn)}</span></div>
+            <div className="stat"><span className="stat-label">Sent</span><span className="stat-value">{formatBytes(totals.bytesOut)}</span></div>
+          </div>
+          <Card>
+            <RequestsChart points={dailyTotals(data ?? [], days)} title={`Requests per day, last ${days} days`} />
+          </Card>
           <Card title="By subdomain">
-            {rows.length === 0 ? <Empty title="No traffic in this period" /> : (
+            {rows.length === 0 ? (
+              <Empty title="No traffic in this period">Requests through your signed-in tunnels appear here as they are served.</Empty>
+            ) : (
               <div className="table-wrap">
-                <table>
+                <table className="table-stack">
+                  <caption className="visually-hidden">Usage by subdomain, last {days} days</caption>
                   <thead>
                     <tr>
                       <th scope="col">Subdomain</th>
@@ -57,11 +76,11 @@ export function UsagePage() {
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.subdomain}>
-                        <td>{r.subdomain}</td>
-                        <td className="num">{formatNumber(r.requests)}</td>
-                        <td className="num">{formatNumber(r.errors)}</td>
-                        <td className="num">{formatBytes(r.bytesIn)}</td>
-                        <td className="num">{formatBytes(r.bytesOut)}</td>
+                        <th scope="row" className="cell-primary">{r.subdomain}</th>
+                        <td data-label="Requests" className="num">{formatNumber(r.requests)}</td>
+                        <td data-label="Server errors" className="num">{formatNumber(r.errors)}</td>
+                        <td data-label="Received" className="num">{formatBytes(r.bytesIn)}</td>
+                        <td data-label="Sent" className="num">{formatBytes(r.bytesOut)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -69,7 +88,7 @@ export function UsagePage() {
               </div>
             )}
           </Card>
-        </>
+        </div>
       )}
     </>
   );

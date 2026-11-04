@@ -6,7 +6,7 @@ import { subdomainError } from "./pages/ProjectsPage";
 import { api, ApiError, toError, type Token } from "./api";
 import { dailyTotals, formatBytes, formatRelative } from "./format";
 import { safeNext } from "./pages/AuthPages";
-import { summarize } from "./pages/UsagePage";
+import { summarize, UsagePage } from "./pages/UsagePage";
 import { RequestsChart } from "./components/RequestsChart";
 
 afterEach(() => {
@@ -151,5 +151,16 @@ describe("projects", () => {
     expect(subdomainError("ab")).toMatch(/3-63/);
     expect(subdomainError("-app")).toMatch(/hyphen/);
     expect(subdomainError("My_App")).not.toBeNull();
+  });
+});
+
+describe("usage page", () => {
+  it("reloads for the chosen period", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify([{ day: "2026-11-04", subdomain: "demo", requests: 4, errors: 1, bytesIn: 10, bytesOut: 2048 }]), { status: 200 }));
+    render(<UsagePage />);
+    expect(await screen.findByRole("rowheader", { name: "demo" })).toBeTruthy();
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/usage?days=30");
+    fireEvent.click(screen.getByLabelText("90 days"));
+    await waitFor(() => expect(String(fetchMock.mock.calls.at(-1)![0])).toBe("/api/usage?days=90"));
   });
 });
