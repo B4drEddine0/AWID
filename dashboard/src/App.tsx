@@ -7,6 +7,7 @@ import { LoginPage, RegisterPage } from "./pages/AuthPages";
 import { dashboardPath, legacyDashboardPaths } from "./routes";
 
 // The landing page and the dashboard are separate chunks: visitors to one do not download the other.
+const DocsPage = lazy(() => import("./docs/DocsPage").then((m) => ({ default: m.DocsPage })));
 const LandingPage = lazy(() => import("./site/LandingPage").then((m) => ({ default: m.LandingPage })));
 const OverviewPage = lazy(() => import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
 const TunnelsPage = lazy(() => import("./pages/TunnelsPage").then((m) => ({ default: m.TunnelsPage })));
@@ -37,6 +38,7 @@ export function App() {
     <Suspense fallback={pageFallback}>
       <Routes>
         <Route index element={<LandingPage />} />
+        <Route path="/docs/*" element={<DocsPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route element={<RequireAuth><Layout /></RequireAuth>}>

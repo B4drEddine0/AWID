@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 import { useAuth } from "../auth";
 import { Icon } from "../components/Icon";
 import { ThemeToggle } from "../components/ui";
@@ -17,7 +17,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
         <div className="site-header-inner">
           <Link to="/" className="brand"><Icon name="mark" />AWID</Link>
           <nav aria-label="Site" className="site-nav">
-            <a href={docsUrl}>Docs</a>
+            <NavLink to={docsUrl} className={({ isActive }) => (isActive ? "is-current" : undefined)}>Docs</NavLink>
             {loading ? null : user ? (
               <Link to={dashboardPath} className="button button-small site-cta">Open dashboard<Icon name="arrowRight" /></Link>
             ) : (
@@ -34,7 +34,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
         <div className="site-footer-inner">
           <span className="brand"><Icon name="mark" />AWID</span>
           <nav aria-label="Footer" className="site-footer-links">
-            <a href={docsUrl}>Documentation</a>
+            <Link to={docsUrl}>Documentation</Link>
             <a href={sourceUrl}>Source code</a>
             <Link to={user ? dashboardPath : "/login"}>{user ? "Dashboard" : "Sign in"}</Link>
           </nav>

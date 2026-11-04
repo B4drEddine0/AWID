@@ -100,7 +100,7 @@ export function LandingPage() {
             <div className="hero-install">
               <p className="hero-install-label" id="install-label">Install on Windows (PowerShell)</p>
               <CommandBlock command={installCommand} label="Copy install command" />
-              <p className="hero-install-label">Then expose a local port</p>
+              <p className="hero-install-label">Then expose a local port. Linux or macOS? <Link to="/docs/installation#other-platforms" className="hero-link">Run it from source</Link>.</p>
               <CommandBlock command="awid http 3000" />
             </div>
             <div className="hero-actions">
@@ -109,7 +109,7 @@ export function LandingPage() {
               ) : (
                 <Link to="/register" className="button button-on-sign">Create a free account<Icon name="arrowRight" /></Link>
               )}
-              <a href={docsUrl} className="button button-ghost-on-sign"><Icon name="book" />Read the docs</a>
+              <Link to={docsUrl} className="button button-ghost-on-sign"><Icon name="book" />Read the docs</Link>
             </div>
           </div>
           <RouteSign />
@@ -196,7 +196,7 @@ export function LandingPage() {
         <div className="site-inner site-split">
           <div className="section-head">
             <h2 id="security-title">Security</h2>
-            <p className="muted">A public URL means anyone who has it can reach your app while the tunnel runs. AWID protects your account and credentials; what your app exposes is up to you.</p>
+            <p className="muted">A public URL means anyone who has it can reach your app while the tunnel runs. AWID protects your account and credentials; what your app exposes is up to you. <Link to="/docs/security">Security in the docs</Link></p>
           </div>
           <ul className="ticks ticks-loose">
             <li>Access tokens are stored on the server only as SHA-256 hashes, and on Windows the CLI keeps yours encrypted with DPAPI.</li>
@@ -212,7 +212,7 @@ export function LandingPage() {
         <div className="site-inner site-split">
           <div className="section-head">
             <h2 id="limits-title">Limits</h2>
-            <p className="muted">The current limits on awid.dev.</p>
+            <p className="muted">The current limits on awid.dev. <Link to="/docs/limits">All limits and platforms</Link></p>
           </div>
           <dl className="spec">
             {limits.map(([term, value]) => (
@@ -235,7 +235,7 @@ export function LandingPage() {
               ) : (
                 <Link to="/register" className="button button-primary">Create a free account</Link>
               )}
-              <a href={docsUrl} className="button">Read the docs</a>
+              <Link to={docsUrl} className="button">Read the docs</Link>
             </div>
           </div>
         </div>

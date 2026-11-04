@@ -19,11 +19,11 @@
 .site-nav > a:not(.button) { color: var(--sign-text); font-weight: 600; text-decoration: none; }
 .site-nav > a:not(.button):hover { text-decoration: underline; text-underline-offset: 0.25em; }
 .site-cta { background: var(--sign-text); border-color: var(--sign-text); color: var(--sign-strong); }
-.site-cta:hover:not(:disabled) { background: #e3f1ea; border-color: #e3f1ea; }
+.site-cta:hover:not(:disabled) { background: var(--sign-text-hover); border-color: var(--sign-text-hover); }
 
 /* Buttons that sit on the sign green. */
 .button-on-sign { background: var(--sign-text); border-color: var(--sign-text); color: var(--sign-strong); min-height: 44px; padding: 0 var(--space-5); }
-.button-on-sign:hover:not(:disabled) { background: #e3f1ea; border-color: #e3f1ea; }
+.button-on-sign:hover:not(:disabled) { background: var(--sign-text-hover); border-color: var(--sign-text-hover); }
 .button-ghost-on-sign { background: transparent; border-color: rgb(255 255 255 / 0.45); color: var(--sign-text); min-height: 44px; padding: 0 var(--space-5); }
 .button-ghost-on-sign:hover:not(:disabled) { background: var(--sign-raised); }
 
@@ -143,3 +143,5 @@
   .spec-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
   .route-sign-panel { padding: var(--space-5); }
 }
+.hero-link { color: var(--sign-text); font-weight: 700; }
+.site-nav > a.is-current { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.35em; }
