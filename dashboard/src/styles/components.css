@@ -248,6 +248,7 @@ tr.inactive td { color: var(--text-muted); }
   .table-stack tr { padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
   .table-stack tr:last-child { border-bottom: none; }
   .table-stack td { border: none; padding: var(--space-1) 0; display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: var(--space-3); text-align: left; }
+  .table-stack td > * { justify-self: start; }
   .table-stack td::before { content: attr(data-label); color: var(--text-secondary); font-size: var(--text-sm); font-weight: 600; }
   .table-stack td.cell-primary { display: block; font-weight: 600; padding-bottom: var(--space-2); }
   .table-stack td.cell-primary::before { content: none; }
@@ -284,3 +285,10 @@ tr.inactive td { color: var(--text-muted); }
 .tunnel-actions:has(.confirm) { flex-basis: 100%; margin-left: 0; }
 .tunnel-actions .confirm { justify-content: flex-start; padding: var(--space-3); border: 1px solid var(--danger-border); background: var(--danger-surface); border-radius: var(--radius); width: 100%; }
 .tunnel-actions .confirm-text { text-align: left; flex: 1 1 100%; max-width: none; color: var(--text-primary); }
+
+/* A new token's one-time secret. */
+.secret-banner:focus { outline: none; }
+.secret-banner:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.secret-body { display: flex; flex-direction: column; gap: var(--space-3); flex: 1 1 420px; min-width: 0; }
+.secret-value { background: var(--surface-1); }
+.secret-value pre { user-select: all; font-size: var(--text-md); }

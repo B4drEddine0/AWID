@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { stopMessage, TunnelTable } from "./pages/TunnelsPage";
-import { api, ApiError, toError } from "./api";
+import { TokensPage } from "./pages/TokensPage";
+import { api, ApiError, toError, type Token } from "./api";
 import { dailyTotals, formatBytes, formatRelative } from "./format";
 import { safeNext } from "./pages/AuthPages";
 import { summarize } from "./pages/UsagePage";
@@ -120,5 +121,25 @@ describe("tunnels", () => {
     expect(onStop).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Stop tunnel" }));
     await waitFor(() => expect(onStop).toHaveBeenCalledWith(tunnel));
+  });
+});
+
+describe("tokens page", () => {
+  it("shows a new secret once, then lists active and revoked tokens apart", async () => {
+    const active = { id: "k1", name: "laptop", prefix: "mt_abc", createdAt: "2026-11-01T10:00:00Z", expiresAt: null, lastUsedAt: null, revokedAt: null, active: true };
+    const revoked = { ...active, id: "k2", name: "old-ci", revokedAt: "2026-11-02T10:00:00Z", active: false };
+    let list: Token[] = [revoked];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input) === "/api/tokens" && init?.method === "POST") { list = [active, revoked]; return new Response(JSON.stringify({ token: active, secret: "mt_abc_secretvalue" }), { status: 201 }); }
+      return new Response(JSON.stringify(list), { status: 200 });
+    });
+    render(<TokensPage />);
+    expect(await screen.findByText("Revoked and expired (1)")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "laptop" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create token" }));
+    expect(await screen.findByText("mt_abc_secretvalue")).toBeTruthy();
+    expect(await screen.findByText("Active tokens (1)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "I have stored it" }));
+    expect(screen.queryByText("mt_abc_secretvalue")).toBeNull();
   });
 });
