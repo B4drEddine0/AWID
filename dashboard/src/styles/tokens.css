@@ -80,6 +80,7 @@
   --sign-raised: #12694f;
   --sign-text: #ffffff;
   --sign-text-muted: #c8e2d7;
+  --sign-text-hover: #e3f1ea;
 
   /* Actions, links, selection, focus. */
   --accent: #0b6a4f;
@@ -125,6 +126,7 @@
     --sign-raised: #145039;
     --sign-text: #f4faf7;
     --sign-text-muted: #a9cbbd;
+    --sign-text-hover: #dcefe6;
     --accent: #4cc497;
     --accent-hover: #6dd3ad;
     --accent-text: #06231a;
@@ -165,6 +167,7 @@
   --sign-raised: #145039;
   --sign-text: #f4faf7;
   --sign-text-muted: #a9cbbd;
+  --sign-text-hover: #dcefe6;
   --accent: #4cc497;
   --accent-hover: #6dd3ad;
   --accent-text: #06231a;
