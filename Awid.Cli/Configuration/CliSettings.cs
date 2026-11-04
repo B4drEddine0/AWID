@@ -14,7 +14,8 @@ public sealed class CliConfig
 /// <summary>Locations and persistence of CLI settings and the stored credential.</summary>
 public sealed class CliSettings
 {
-    public const string DefaultGateway = "http://localhost:5018";
+    /// <summary>The production gateway. Local development overrides it with --gateway, AWID_GATEWAY or the config file.</summary>
+    public const string DefaultGateway = "https://awid.dev";
 
     /// <summary>Environment variables are read as AWID_&lt;name&gt;, then as the older MYTUNNEL_&lt;name&gt;.</summary>
     public const string EnvironmentPrefix = "AWID_";
@@ -151,7 +152,7 @@ public sealed class CliSettings
         File.WriteAllText(ConfigPath, JsonSerializer.Serialize(config, JsonOptions));
     }
 
-    /// <summary>Resolution order: command-line option, AWID_GATEWAY (or MYTUNNEL_GATEWAY), config file, development default.</summary>
+    /// <summary>Resolution order: command-line option, AWID_GATEWAY (or MYTUNNEL_GATEWAY), config file, then <see cref="DefaultGateway"/>.</summary>
     public (string Value, string Source) ResolveGateway(string? optionValue)
     {
         if (!string.IsNullOrWhiteSpace(optionValue))

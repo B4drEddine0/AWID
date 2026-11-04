@@ -353,8 +353,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wP
         Write-Host "AWID CLI $installedVersion is installed. 'awid --version' works in this window and in new terminals." -ForegroundColor Green
         Show-LegacyInstall
         Write-Host ''
-        Write-Host 'Next steps:'
-        Write-Host '  awid config set gateway https://<your-gateway>'
+        Write-Host 'Next steps (the CLI uses the awid.dev gateway; for another one: awid config set gateway https://<your-gateway>):'
         Write-Host '  awid login'
         Write-Host '  awid http 5173'
     }

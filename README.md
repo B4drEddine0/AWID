@@ -39,6 +39,7 @@ AWID is a developer tunneling platform. It exposes a local HTTP application thro
 ```powershell
 dotnet run --project Awid.Gateway --launch-profile http        # gateway on :5018 (anonymous tunnels allowed in Development)
 dotnet run --project Awid.LocalServer --launch-profile http    # sample app on :5019
+$env:AWID_GATEWAY = 'http://localhost:5018'                    # the CLI defaults to https://awid.dev
 dotnet run --project Awid.Cli -- http 5019
 ```
 
@@ -77,6 +78,7 @@ Open that URL in Chrome, Edge or Firefox, or use curl; all three resolve `*.loca
 4. Register at http://localhost:5173, then sign in from the CLI:
 
    ```powershell
+   $env:AWID_GATEWAY = 'http://localhost:5018'   # the local gateway instead of the https://awid.dev default
    dotnet run --project Awid.Cli -- login     # opens the browser; approve the code shown in the terminal
    dotnet run --project Awid.Cli -- http 5019
    ```
@@ -111,11 +113,14 @@ The command works immediately in that window and in new terminals. Terminals tha
 
 ### Point the CLI at a gateway
 
-No gateway is built in. Use the URL of the gateway you or your team runs (see `docs/deployment.md`, or `docs/staging.md` for testing):
+The CLI uses the AWID gateway at `https://awid.dev` unless you choose another one. To use a gateway you or your team runs (see `docs/deployment.md`, or `docs/staging.md` for testing):
 
 ```powershell
-awid config set gateway https://<your-gateway>     # for example the staging gateway https://203-0-113-10.sslip.io
+awid config set gateway https://<your-gateway>     # saved in config.json; for example https://203-0-113-10.sslip.io
+awid config                                        # shows the gateway in use and where it comes from
 ```
+
+`AWID_GATEWAY` overrides the saved gateway for one terminal, and `--gateway <url>` for one command. For a gateway on your own machine, use `http://localhost:5018`; plain `http://` is only accepted for localhost.
 
 ### Quick start: no account needed
 
@@ -221,7 +226,7 @@ awid config | config set gateway <url>
 awid version
 ```
 
-* Gateway resolution order: `--gateway`, `AWID_GATEWAY`, `config.json`, then `http://localhost:5018`.
+* Gateway resolution order: `--gateway`, `AWID_GATEWAY`, `config.json` (`awid config set gateway`), then `https://awid.dev`. `login`, `status` and `http` all resolve it the same way.
 * Token resolution order: `--token`, `AWID_TOKEN` (for CI), then the stored credential (DPAPI-encrypted on Windows). No token at all, or `--anonymous`, requests a temporary anonymous tunnel.
 * Exit codes: `0` stopped with Ctrl+C, `1` error, `2` usage, `3` rejected by the gateway or ended by it (a temporary tunnel expired, or the operator stopped it).
 * The CLI refuses plain `http://` for any non-loopback gateway.

@@ -37,12 +37,12 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
           --subdomain <name>   Request a specific subdomain (3-63 chars: a-z, 0-9, -); needs login
           --anonymous          Temporary anonymous tunnel even when you are logged in
           --https              The local application uses https://localhost:<port>
-          --gateway <url>      Gateway URL (default: AWID_GATEWAY, config, http://localhost:5018)
+          --gateway <url>      Gateway URL (default: AWID_GATEWAY, config, https://awid.dev)
           --token <token>      Access token (prefer 'awid login' or AWID_TOKEN)
           --timeout <seconds>  Local response timeout (default 60)
 
         Environment:
-          AWID_GATEWAY         Gateway URL
+          AWID_GATEWAY         Gateway URL (e.g. http://localhost:5018 for a local gateway)
           AWID_TOKEN           Access token (useful for CI)
           AWID_CONFIG_DIR      Override the configuration directory
           The older MYTUNNEL_* names still work; the AWID_* name wins when both are set.
