@@ -147,7 +147,7 @@ th {
 td { border-bottom: 1px solid var(--border); padding: var(--space-3); vertical-align: middle; }
 th:first-child, td:first-child { padding-left: 0; }
 th:last-child, td:last-child { padding-right: 0; }
-tr:last-child td { border-bottom: none; }
+tr:last-child td, tr:last-child th { border-bottom: none; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .actions { text-align: right; white-space: nowrap; }
 tr.inactive td { color: var(--text-muted); }
@@ -314,3 +314,10 @@ tr.inactive td { color: var(--text-muted); }
 @media (max-width: 640px) {
   .table-stack tbody th { display: block; border: none; padding: 0 0 var(--space-2); }
 }
+
+/* Activate */
+.activate { max-width: 560px; }
+.activate-code { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-4); border: 2px dashed var(--border-strong); border-radius: var(--radius); background: var(--ground); align-self: flex-start; }
+.code-input { font-family: var(--font-mono); font-size: var(--text-lg); letter-spacing: 0.08em; text-transform: uppercase; max-width: 16ch; }
+.activate-result:focus { outline: none; }
+p.banner { margin: 0; }

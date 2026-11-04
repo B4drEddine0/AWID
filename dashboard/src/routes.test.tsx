@@ -110,7 +110,10 @@ describe("CLI browser login", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     await waitFor(() => expect(where()).toBe("/activate?code=ABCD-EFGH"));
     expect(await screen.findByRole("heading", { name: "Authorize the CLI" })).toBeTruthy();
-    expect((screen.getByLabelText("Code shown in your terminal") as HTMLInputElement).value).toBe("ABCD-EFGH");
+    // The code from the link is looked up at once, so the user can compare it; approving still takes a click.
+    expect(await screen.findByText("ABCD-EFGH")).toBeTruthy();
+    expect(screen.getByText("awid on laptop")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
   });
 });
 
