@@ -281,10 +281,10 @@ tr.inactive td { color: var(--text-muted); }
 .tunnel-meta div { display: flex; flex-direction: column; }
 .tunnel-meta dt { font-size: var(--text-xs); font-weight: 600; color: var(--text-secondary); }
 .tunnel-meta dd { margin: 0; font-variant-numeric: tabular-nums; }
-.tunnel-actions { margin-left: auto; }
-.tunnel-actions:has(.confirm) { flex-basis: 100%; margin-left: 0; }
-.tunnel-actions .confirm { justify-content: flex-start; padding: var(--space-3); border: 1px solid var(--danger-border); background: var(--danger-surface); border-radius: var(--radius); width: 100%; }
-.tunnel-actions .confirm-text { text-align: left; flex: 1 1 100%; max-width: none; color: var(--text-primary); }
+.tunnel-actions, .row-actions { margin-left: auto; }
+.tunnel-actions:has(.confirm), .row-actions:has(.confirm) { flex-basis: 100%; margin-left: 0; }
+.tunnel-actions .confirm, .row-actions .confirm { justify-content: flex-start; padding: var(--space-3); border: 1px solid var(--danger-border); background: var(--danger-surface); border-radius: var(--radius); width: 100%; }
+.tunnel-actions .confirm-text, .row-actions .confirm-text { text-align: left; flex: 1 1 100%; max-width: none; color: var(--text-primary); }
 
 /* A new token's one-time secret. */
 .secret-banner:focus { outline: none; }
@@ -292,3 +292,13 @@ tr.inactive td { color: var(--text-muted); }
 .secret-body { display: flex; flex-direction: column; gap: var(--space-3); flex: 1 1 420px; min-width: 0; }
 .secret-value { background: var(--surface-1); }
 .secret-value pre { user-select: all; font-size: var(--text-md); }
+
+/* Projects */
+.project-header { align-items: flex-start; }
+.project-header h2 { font-size: var(--text-lg); }
+.subdomain-row { gap: var(--space-3) var(--space-4); }
+.subdomain-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+
+@media (max-width: 640px) {
+  .inline-form > .button { margin-top: 0; }
+}

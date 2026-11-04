@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { stopMessage, TunnelTable } from "./pages/TunnelsPage";
 import { TokensPage } from "./pages/TokensPage";
+import { subdomainError } from "./pages/ProjectsPage";
 import { api, ApiError, toError, type Token } from "./api";
 import { dailyTotals, formatBytes, formatRelative } from "./format";
 import { safeNext } from "./pages/AuthPages";
@@ -141,5 +142,14 @@ describe("tokens page", () => {
     expect(await screen.findByText("Active tokens (1)")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "I have stored it" }));
     expect(screen.queryByText("mt_abc_secretvalue")).toBeNull();
+  });
+});
+
+describe("projects", () => {
+  it("validates subdomain names like the API", () => {
+    expect(subdomainError("my-app")).toBeNull();
+    expect(subdomainError("ab")).toMatch(/3-63/);
+    expect(subdomainError("-app")).toMatch(/hyphen/);
+    expect(subdomainError("My_App")).not.toBeNull();
   });
 });

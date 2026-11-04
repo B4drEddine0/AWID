@@ -77,7 +77,7 @@ export function TokensPage() {
       <Card title="Create a token">
         <form onSubmit={create} className="inline-form">
           <Field label="Name" error={formError ?? undefined} hint="Say where it is used, so you know what to revoke later.">
-            <input ref={nameInput} required maxLength={100} placeholder="laptop, ci-runner" value={name} aria-invalid={formError ? true : undefined} onChange={(e) => setName(e.target.value)} />
+            <input ref={nameInput} required maxLength={100} placeholder="e.g. laptop, ci-runner" value={name} aria-invalid={formError ? true : undefined} onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label="Expires">
             <select value={expiry} onChange={(e) => setExpiry(e.target.value)}>
