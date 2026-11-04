@@ -1,0 +1,189 @@
+/*
+ * Design tokens.
+ *
+ * The visual world is road signage: a guide-sign green field with white Overpass lettering (Overpass
+ * is derived from Highway Gothic). The green owns the shell; content sits on quiet neutral surfaces.
+ * Dark mode uses its own selected steps, not an inverted light theme.
+ *
+ * Theme: follows the system unless <html data-theme="light|dark"> is set (see theme.ts).
+ */
+
+@font-face {
+  font-family: "Overpass";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../assets/fonts/overpass-latin-wght.woff2") format("woff2-variations");
+}
+
+@font-face {
+  font-family: "Overpass Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 700;
+  src: url("../assets/fonts/overpass-mono-latin-wght.woff2") format("woff2-variations");
+}
+
+:root {
+  --font-sans: "Overpass", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Overpass Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+
+  /* Type scale (rem, fixed: product UI, not fluid). */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 2rem;
+  --text-3xl: 2.75rem;
+
+  /* Spacing, 4px steps. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  --radius-sm: 4px;
+  --radius: 6px;
+  --content-width: 1120px;
+  --rail-width: 232px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration: 160ms;
+}
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Neutral surfaces, faintly tinted toward the sign green. */
+  --ground: #f3f4f1;
+  --surface-1: #ffffff;
+  --surface-2: #eaece7;
+  --surface-3: #dfe2dc;
+  --border: #d3d7cf;
+  --border-strong: #878e88;
+
+  --text-primary: #111512;
+  --text-secondary: #464d48;
+  --text-muted: #5b625d;
+
+  /* Guide-sign green: the shell field and the brand. */
+  --sign: #0a5a43;
+  --sign-strong: #08493a;
+  --sign-raised: #12694f;
+  --sign-text: #ffffff;
+  --sign-text-muted: #c8e2d7;
+
+  /* Actions, links, selection, focus. */
+  --accent: #0b6a4f;
+  --accent-hover: #085a43;
+  --accent-text: #ffffff;
+  --accent-surface: #e1efe8;
+  --link: #0a6249;
+  --focus: #0b6a4f;
+  --selection: #c6e4d6;
+
+  /* Reserved status colours: always shipped with a label or icon. */
+  --online: #1d7a3e;
+  --danger: #b42318;
+  --danger-hover: #951d14;
+  --danger-surface: #fbeceb;
+  --danger-border: #efc2be;
+  --success: #1d7a3e;
+  --success-surface: #e6f3ea;
+  --success-border: #b9dcc4;
+  --warning: #8a5300;
+  --warning-surface: #fcf1dc;
+  --warning-border: #ecd3a2;
+
+  --series-1: #0f7a5a;
+  --code-surface: #eef0ec;
+  --overlay-shadow: 0 6px 24px rgb(17 21 18 / 0.14), 0 1px 3px rgb(17 21 18 / 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ground: #0e1210;
+    --surface-1: #151a17;
+    --surface-2: #1d2420;
+    --surface-3: #262e29;
+    --border: #2c3530;
+    --border-strong: #68736c;
+    --text-primary: #eef1ee;
+    --text-secondary: #b8c1bb;
+    --text-muted: #98a29b;
+    --sign: #0c3b2d;
+    --sign-strong: #0a3023;
+    --sign-raised: #145039;
+    --sign-text: #f4faf7;
+    --sign-text-muted: #a9cbbd;
+    --accent: #4cc497;
+    --accent-hover: #6dd3ad;
+    --accent-text: #06231a;
+    --accent-surface: #173328;
+    --link: #6dd3ad;
+    --focus: #6dd3ad;
+    --selection: #1f4d3c;
+    --online: #5fcf8a;
+    --danger: #f28b80;
+    --danger-hover: #f6a59c;
+    --danger-surface: #3a1d1a;
+    --danger-border: #6b302a;
+    --success: #6cc48a;
+    --success-surface: #15301f;
+    --success-border: #2d5a3c;
+    --warning: #e9b45c;
+    --warning-surface: #33270f;
+    --warning-border: #5f4a1d;
+    --series-1: #36ac81;
+    --code-surface: #1a201c;
+    --overlay-shadow: 0 6px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0e1210;
+  --surface-1: #151a17;
+  --surface-2: #1d2420;
+  --surface-3: #262e29;
+  --border: #2c3530;
+  --border-strong: #68736c;
+  --text-primary: #eef1ee;
+  --text-secondary: #b8c1bb;
+  --text-muted: #98a29b;
+  --sign: #0c3b2d;
+  --sign-strong: #0a3023;
+  --sign-raised: #145039;
+  --sign-text: #f4faf7;
+  --sign-text-muted: #a9cbbd;
+  --accent: #4cc497;
+  --accent-hover: #6dd3ad;
+  --accent-text: #06231a;
+  --accent-surface: #173328;
+  --link: #6dd3ad;
+  --focus: #6dd3ad;
+  --selection: #1f4d3c;
+  --online: #5fcf8a;
+  --danger: #f28b80;
+  --danger-hover: #f6a59c;
+  --danger-surface: #3a1d1a;
+  --danger-border: #6b302a;
+  --success: #6cc48a;
+  --success-surface: #15301f;
+  --success-border: #2d5a3c;
+  --warning: #e9b45c;
+  --warning-surface: #33270f;
+  --warning-border: #5f4a1d;
+  --series-1: #36ac81;
+  --code-surface: #1a201c;
+  --overlay-shadow: 0 6px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+}

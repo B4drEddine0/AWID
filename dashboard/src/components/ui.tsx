@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Icon } from "./Icon";
+import { readTheme, saveTheme, type ThemeChoice } from "../theme";
 
 /** Loads data with explicit loading/error states and a reload function. */
 export function useAsync<T>(load: () => Promise<T>, deps: unknown[] = []) {
@@ -52,21 +54,31 @@ export function Card({ title, children, actions }: { title?: string; children: R
   );
 }
 
-export function Loading({ label = "Loading…" }: { label?: string }) {
-  return <p className="muted" role="status">{label}</p>;
+/** Placeholder lines in the shape of the content that is loading. */
+export function Loading({ label = "Loading…", lines = 3 }: { label?: string; lines?: number }) {
+  return (
+    <div className="skeleton" role="status">
+      <span className="visually-hidden">{label}</span>
+      {Array.from({ length: lines }, (_, i) => <span key={i} className="skeleton-line" aria-hidden="true" />)}
+    </div>
+  );
 }
 
 export function ErrorBanner({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div className="banner banner-error" role="alert">
-      <span>{message}</span>
-      {onRetry && <button className="button button-small" onClick={onRetry}>Retry</button>}
+      <span className="banner-body"><Icon name="alert" /><span>{message}</span></span>
+      {onRetry && <button type="button" className="button button-small" onClick={onRetry}>Retry</button>}
     </div>
   );
 }
 
 export function SuccessBanner({ children }: { children: ReactNode }) {
-  return <div className="banner banner-success" role="status">{children}</div>;
+  return (
+    <div className="banner banner-success" role="status">
+      <span className="banner-body"><Icon name="check" /><span>{children}</span></span>
+    </div>
+  );
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
@@ -81,25 +93,91 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 export function StatusBadge({ online }: { online: boolean }) {
   return (
     <span className={`badge ${online ? "badge-online" : "badge-offline"}`}>
-      <span aria-hidden="true">{online ? "●" : "○"}</span> {online ? "Online" : "Offline"}
+      <span className="badge-dot" aria-hidden="true" /> {online ? "Online" : "Offline"}
     </span>
   );
 }
 
-export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
+/** Copies a value and announces the result; says so when the clipboard is unavailable. */
+export function CopyButton({ value, label = "Copy", className = "button button-small", iconOnly = false }: { value: string; label?: string; className?: string; iconOnly?: boolean }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 2000);
+  }
+
+  const text = state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : label;
   return (
-    <button
-      type="button"
-      className="button button-small"
-      onClick={async () => {
-        await navigator.clipboard.writeText(value);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      }}
-    >
-      {copied ? "Copied" : label}
+    <button type="button" className={iconOnly ? `${className} button-icon` : className} onClick={copy} aria-label={iconOnly ? `${label}: ${value}` : undefined} title={iconOnly ? label : undefined}>
+      <Icon name={state === "copied" ? "check" : state === "failed" ? "alert" : "copy"} />
+      {!iconOnly && <span>{text}</span>}
+      <span className="visually-hidden" aria-live="polite">{state === "idle" ? "" : text}</span>
     </button>
+  );
+}
+
+/** A shell command with a copy button. `prompt` is shown but never copied. */
+export function CommandBlock({ command, prompt = ">", label = "Copy command" }: { command: string; prompt?: string; label?: string }) {
+  return (
+    <div className="command">
+      <pre><code>{command.split("\n").map((line, i) => (
+        <span key={i}>{i > 0 && "\n"}<span className="command-prompt" aria-hidden="true">{prompt} </span>{line}</span>
+      ))}</code></pre>
+      <CopyButton value={command} label={label} className="button button-ghost command-copy" iconOnly />
+    </div>
+  );
+}
+
+/**
+ * A destructive action confirmed inline: the first press reveals what will happen and a confirm
+ * button, focus moves to it, and Escape or Cancel backs out. No modal interrupts the page.
+ */
+export function ConfirmButton({ label, confirmLabel = label, message, onConfirm, small = true }: {
+  label: string; confirmLabel?: string; message: string; onConfirm: () => Promise<void> | void; small?: boolean;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const size = small ? " button-small" : "";
+
+  useEffect(() => {
+    if (asking) confirmRef.current?.focus();
+  }, [asking]);
+
+  function cancel() {
+    setAsking(false);
+    requestAnimationFrame(() => triggerRef.current?.focus());
+  }
+
+  async function run() {
+    setBusy(true);
+    try {
+      await onConfirm();
+    } finally {
+      setBusy(false);
+      setAsking(false);
+    }
+  }
+
+  if (!asking) {
+    return <button ref={triggerRef} type="button" className={`button button-danger${size}`} onClick={() => setAsking(true)}>{label}</button>;
+  }
+  return (
+    <span className="confirm" role="group" aria-label={label} onKeyDown={(e) => { if (e.key === "Escape") cancel(); }}>
+      <span className="confirm-text">{message}</span>
+      <button ref={confirmRef} type="button" className={`button button-danger-solid${size}`} disabled={busy} onClick={run}>{busy ? "Working…" : confirmLabel}</button>
+      <button type="button" className={`button${size}`} disabled={busy} onClick={cancel}>Cancel</button>
+    </span>
   );
 }
 
@@ -111,5 +189,41 @@ export function Field({ label, error, children, hint }: { label: string; error?:
       {hint && !error && <span className="field-hint">{hint}</span>}
       {error && <span className="field-error" role="alert">{error}</span>}
     </label>
+  );
+}
+
+const themeOptions: { value: ThemeChoice; label: string; icon: "system" | "sun" | "moon" }[] = [
+  { value: "system", label: "Use system theme", icon: "system" },
+  { value: "light", label: "Light theme", icon: "sun" },
+  { value: "dark", label: "Dark theme", icon: "moon" },
+];
+
+export function ThemeToggle() {
+  const [choice, setChoice] = useState<ThemeChoice>(readTheme);
+  return (
+    <div className="theme-toggle" role="group" aria-label="Theme">
+      {themeOptions.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={choice === o.value}
+          title={o.label}
+          onClick={() => { saveTheme(o.value); setChoice(o.value); }}
+        >
+          <Icon name={o.icon} label={o.label} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The route a request takes: public URL, through AWID, to the machine running the CLI. */
+export function RoutePath({ from, to = "your machine", online = true }: { from: ReactNode; to?: ReactNode; online?: boolean }) {
+  return (
+    <div className="route">
+      <span className="route-stop"><span className="route-node route-node-filled" aria-hidden="true" />{from}</span>
+      <span className={online ? "route-line" : "route-line route-line-idle"} aria-hidden="true" />
+      <span className="route-stop"><span className="route-node" aria-hidden="true" /><span className="muted">{to}</span></span>
+    </div>
   );
 }
