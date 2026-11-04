@@ -240,3 +240,26 @@ tr.inactive td { color: var(--text-muted); }
   pointer-events: none;
   white-space: nowrap;
 }
+
+/* On phones a .table-stack table becomes one block per row, each cell labelled from data-label. */
+@media (max-width: 640px) {
+  .table-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .table-stack, .table-stack tbody, .table-stack tr, .table-stack td { display: block; width: 100%; }
+  .table-stack tr { padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+  .table-stack tr:last-child { border-bottom: none; }
+  .table-stack td { border: none; padding: var(--space-1) 0; display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: var(--space-3); text-align: left; }
+  .table-stack td::before { content: attr(data-label); color: var(--text-secondary); font-size: var(--text-sm); font-weight: 600; }
+  .table-stack td.cell-primary { display: block; font-weight: 600; padding-bottom: var(--space-2); }
+  .table-stack td.cell-primary::before { content: none; }
+  .table-stack td.actions { display: flex; justify-content: flex-start; padding-top: var(--space-2); }
+  .table-stack td.actions::before { content: none; }
+  .table-stack .num { text-align: left; }
+  .table-stack .confirm { justify-content: flex-start; }
+  .table-stack .confirm-text { text-align: left; }
+}
+
+.section-note { color: var(--text-secondary); font-size: var(--text-sm); max-width: 70ch; }
+.cell-sub { display: block; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 400; }
+.link-row { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
+.link-row a { overflow-wrap: anywhere; font-weight: 600; }
+.panel-actions { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }

@@ -136,3 +136,28 @@ describe("sign in", () => {
     await waitFor(() => expect(where()).toBe("/dashboard/projects"));
   });
 });
+
+describe("dashboard shell", () => {
+  it("opens and closes the phone menu, and closes it on Escape", async () => {
+    mockApi(true);
+    renderAt("/dashboard");
+    const button = await screen.findByRole("button", { name: "Menu" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(button.getAttribute("aria-controls")).toBe("dashboard-menu");
+    fireEvent.click(button);
+    expect(screen.getByRole("button", { name: "Close" }).getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Menu" }).getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("names the browser tab after the page and moves focus to its heading", async () => {
+    mockApi(true);
+    renderAt("/dashboard");
+    await screen.findByRole("heading", { name: "Welcome, Dev" });
+    expect(document.title).toBe("Overview · AWID");
+    fireEvent.click(screen.getByRole("link", { name: /Access tokens/ }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "Access tokens" });
+    expect(document.title).toBe("Access tokens · AWID");
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+});

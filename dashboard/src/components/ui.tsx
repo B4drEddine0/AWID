@@ -227,3 +227,42 @@ export function RoutePath({ from, to = "your machine", online = true }: { from: 
     </div>
   );
 }
+
+/**
+ * Calls `refresh` every `intervalMs` while the tab is visible. Polling pauses while the tab is hidden
+ * and refreshes once as soon as it is visible again.
+ */
+export function usePolling(refresh: () => unknown, intervalMs: number) {
+  const latest = useRef(refresh);
+  latest.current = refresh;
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const start = () => {
+      clearInterval(timer);
+      timer = setInterval(() => void latest.current(), intervalMs);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void latest.current();
+        start();
+      } else {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    if (document.visibilityState === "visible") start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [intervalMs]);
+}
+
+/** Status of an access token, from the fields the API returns. */
+export function TokenStatus({ revoked, active }: { revoked: boolean; active: boolean }) {
+  if (revoked) return <span className="badge badge-neutral"><span className="badge-dot" aria-hidden="true" />Revoked</span>;
+  if (!active) return <span className="badge badge-warning"><span className="badge-dot" aria-hidden="true" />Expired</span>;
+  return <span className="badge badge-online"><span className="badge-dot" aria-hidden="true" />Active</span>;
+}

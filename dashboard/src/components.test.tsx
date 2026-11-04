@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { CommandBlock, ConfirmButton, CopyButton, ThemeToggle } from "./components/ui";
+import { CommandBlock, ConfirmButton, CopyButton, ThemeToggle, usePolling } from "./components/ui";
 import { applyTheme, readTheme, saveTheme } from "./theme";
 
 afterEach(() => {
@@ -87,5 +87,34 @@ describe("theme", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dark theme" }));
     expect(screen.getByRole("button", { name: "Dark theme" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Use system theme" }).getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+describe("usePolling", () => {
+  function Poller({ onTick }: { onTick: () => void }) {
+    usePolling(onTick, 1000);
+    return null;
+  }
+
+  it("pauses while the tab is hidden and refreshes when it returns", () => {
+    vi.useFakeTimers();
+    let state: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
+    const onTick = vi.fn();
+    render(<Poller onTick={onTick} />);
+    vi.advanceTimersByTime(3000);
+    expect(onTick).toHaveBeenCalledTimes(3);
+
+    state = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(5000);
+    expect(onTick).toHaveBeenCalledTimes(3);
+
+    state = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(onTick).toHaveBeenCalledTimes(4);
+    vi.advanceTimersByTime(1000);
+    expect(onTick).toHaveBeenCalledTimes(5);
+    vi.useRealTimers();
   });
 });
