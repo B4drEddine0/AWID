@@ -197,7 +197,7 @@ Nothing is published to nuget.org. If both the .NET tool and the Windows install
 
 ### Releasing a new CLI version
 
-1. Set `<Version>` in `Awid.Cli/Awid.Cli.csproj`, and merge to `main`.
+1. Set `<Version>` in `Awid.Cli/Awid.Cli.csproj`, add the version to `CHANGELOG.md`, and merge to `main`.
 2. Tag that commit on `main`, then push the tag:
 
    ```powershell
