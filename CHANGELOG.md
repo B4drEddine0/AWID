@@ -3,6 +3,20 @@
 Releases of the AWID CLI. Each version is published from a `v<version>` tag as `awid-<version>-win-x64.zip`
 with its `.sha256` checksum (see "Releasing a new CLI version" in `README.md`).
 
+## Unreleased
+
+### Website and dashboard
+
+These ship with the gateway, not with the CLI; the CLI is unchanged.
+
+* A public landing page at `/` and user documentation at `/docs`: installation, login, tunnels, temporary
+  tunnels, subdomains and projects, access tokens and CI, configuration, troubleshooting, security, and limits.
+* The dashboard moved to `/dashboard`. Old addresses such as `/tokens` redirect there; `/activate` (browser
+  login for `awid login`), `/login` and `/register` keep their paths.
+* A redesigned dashboard: responsive navigation with a phone menu, inline confirmations instead of browser
+  dialogs, the access token behind each tunnel, light, dark and system themes, and self-hosted fonts.
+* The Tunnels page stops refreshing while the browser tab is hidden.
+
 ## 0.1.1
 
 ### Changed

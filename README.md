@@ -22,7 +22,7 @@ AWID is a developer tunneling platform. It exposes a local HTTP application thro
 | `Awid.ControlPlane/` | Accounts, sessions, access tokens, device login, projects, usage, audit (EF Core + PostgreSQL) |
 | `Awid.Gateway/` | The deployable: tunnel gateway, REST API (`/api`), dashboard hosting |
 | `Awid.Cli/` | The `awid` command (released as a Windows executable, see `install.ps1`; also packable as a .NET tool) |
-| `dashboard/` | React + TypeScript dashboard (Vite) |
+| `dashboard/` | React + TypeScript web app (Vite): the public site at `/`, documentation at `/docs`, the dashboard at `/dashboard` |
 | `Awid.LocalServer/` | Sample local app for trying things out |
 | `Awid.Tests/` | Unit, protocol-abuse, end-to-end and PostgreSQL integration tests |
 | `deploy/`, `Dockerfile` | Production stack: Caddy (TLS) → gateway → PostgreSQL |
@@ -83,7 +83,7 @@ Open that URL in Chrome, Edge or Firefox, or use curl; all three resolve `*.loca
    dotnet run --project Awid.Cli -- http 5019
    ```
 
-In the dashboard you can see live tunnels, create and revoke access tokens, reserve subdomains in projects, and view usage and security activity.
+In the dashboard (`/dashboard`) you can see live tunnels, create and revoke access tokens, reserve subdomains in projects, and view usage and security activity. The same app serves the public landing page at `/` and the user documentation at `/docs`. The CLI's browser-login page stays at `/activate`, and the dashboard's old addresses (`/tokens`, `/tunnels`, ...) redirect under `/dashboard`.
 
 ## Installing the CLI
 
@@ -116,7 +116,7 @@ The command works immediately in that window and in new terminals. Terminals tha
 The CLI uses the AWID gateway at `https://awid.dev` unless you choose another one. To use a gateway you or your team runs (see `docs/deployment.md`, or `docs/staging.md` for testing):
 
 ```powershell
-awid config set gateway https://<your-gateway>     # saved in config.json; for example https://203-0-113-10.sslip.io
+awid config set gateway https://<your-gateway>     # saved in config.json
 awid config                                        # shows the gateway in use and where it comes from
 ```
 
