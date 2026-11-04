@@ -1,66 +1,77 @@
-import { useEffect, useState } from "react";
-import { api, type Tunnel } from "../api";
-import { Card, CopyButton, Empty, ErrorBanner, Loading, PageHeader, useAsync } from "../components/ui";
+import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { api, type Token, type Tunnel } from "../api";
+import { Card, CommandBlock, ConfirmButton, CopyButton, Empty, ErrorBanner, Loading, PageHeader, RoutePath, SuccessBanner, useAsync, usePolling } from "../components/ui";
 import { formatNumber, formatRelative } from "../format";
 
-export function TunnelTable({ tunnels, onStop }: { tunnels: Tunnel[]; onStop?: (t: Tunnel) => void }) {
+/** What stopping a tunnel does, in the words shown before the user confirms. */
+export function stopMessage(tunnel: Tunnel, token: Token | undefined): string {
+  const credential = token ? `the access token "${token.name}"` : "its access token";
+  return `Visitors to ${tunnel.publicUrl} are disconnected now. If the CLI is still running it reconnects within seconds, because ${credential} is still valid. To keep it offline, stop the CLI or revoke the token.`;
+}
+
+export function TunnelTable({ tunnels, tokens, onStop, empty }: {
+  tunnels: Tunnel[];
+  tokens?: Map<string, Token>;
+  onStop?: (t: Tunnel) => Promise<void>;
+  empty?: ReactNode;
+}) {
   if (tunnels.length === 0) {
     return (
       <Empty title="No tunnels are online">
-        Start one with <code>awid http 3000</code>. It appears here as soon as it connects.
+        {empty ?? <>Start one with <code>awid http 3000</code>. It appears here as soon as it connects.</>}
       </Empty>
     );
   }
 
   return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Public URL</th>
-            <th scope="col">Connected</th>
-            <th scope="col" className="num">Requests</th>
-            <th scope="col" className="num">In flight</th>
-            {onStop && <th scope="col"><span className="visually-hidden">Actions</span></th>}
-          </tr>
-        </thead>
-        <tbody>
-          {tunnels.map((t) => (
-            <tr key={t.tunnelId}>
-              <td>
-                <a href={t.publicUrl} target="_blank" rel="noopener noreferrer">{t.publicUrl}</a>{" "}
-                <CopyButton value={t.publicUrl} />
-              </td>
-              <td>{formatRelative(t.connectedAt)}</td>
-              <td className="num">{formatNumber(t.requests)}</td>
-              <td className="num">{t.inFlight}</td>
-              {onStop && (
-                <td className="actions">
-                  <button className="button button-small button-danger" onClick={() => onStop(t)}>Stop</button>
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="tunnel-list">
+      {tunnels.map((t) => {
+        const token = t.tokenId ? tokens?.get(t.tokenId) : undefined;
+        return (
+          <li key={t.tunnelId} className="tunnel-row">
+            <div className="tunnel-main">
+              <span className="link-row">
+                <a href={t.publicUrl} target="_blank" rel="noopener noreferrer">{t.publicUrl}</a>
+                <CopyButton value={t.publicUrl} label="Copy URL" className="button button-ghost button-small" iconOnly />
+              </span>
+              <RoutePath to="your machine" decorative />
+            </div>
+            <dl className="tunnel-meta">
+              <div><dt>Connected</dt><dd>{formatRelative(t.connectedAt)}</dd></div>
+              <div><dt>Requests</dt><dd>{formatNumber(t.requests)}</dd></div>
+              <div><dt>In flight</dt><dd>{t.inFlight}</dd></div>
+              {tokens && <div><dt>Access token</dt><dd>{token?.name ?? "—"}</dd></div>}
+            </dl>
+            {onStop && (
+              <div className="tunnel-actions">
+                <ConfirmButton label="Stop" confirmLabel="Stop tunnel" message={stopMessage(t, token)} onConfirm={() => onStop(t)} />
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
 export function TunnelsPage() {
-  const { data, error, loading, reload } = useAsync(api.tunnels);
+  const { data, error, loading, reload } = useAsync(() => Promise.all([api.tunnels(), api.tokens().catch(() => [] as Token[])]));
   const [actionError, setActionError] = useState<string | null>(null);
+  const [stopped, setStopped] = useState<string | null>(null);
 
-  // Live view: refresh every 5 seconds while the page is open.
-  useEffect(() => {
-    const id = setInterval(() => void reload(), 5000);
-    return () => clearInterval(id);
-  }, [reload]);
+  // Live view: refresh every 5 seconds while the tab is visible.
+  usePolling(reload, 5000);
+
+  const [tunnels, tokenList] = data ?? [[], []];
+  const tokens = new Map(tokenList.map((t) => [t.id, t]));
 
   async function stop(tunnel: Tunnel) {
-    if (!confirm(`Disconnect ${tunnel.publicUrl}? A running CLI will reconnect unless you also revoke its token.`)) return;
+    setActionError(null);
+    setStopped(null);
     try {
       await api.stopTunnel(tunnel.tunnelId);
+      setStopped(tunnel.publicUrl);
       await reload();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "Could not stop the tunnel.");
@@ -69,10 +80,22 @@ export function TunnelsPage() {
 
   return (
     <>
-      <PageHeader title="Tunnels" description="Tunnels currently connected to the gateway. Refreshes every 5 seconds." />
+      <PageHeader title="Tunnels" description="Tunnels connected to the gateway right now. This list refreshes every 5 seconds while the page is open." />
       {actionError && <ErrorBanner message={actionError} />}
+      {stopped && (
+        <SuccessBanner>
+          Disconnected {stopped}. If its CLI is still running it will reconnect; revoke its token under <Link to="/dashboard/tokens">Access tokens</Link> to keep it offline.
+        </SuccessBanner>
+      )}
       <Card>
-        {error ? <ErrorBanner message={error} onRetry={reload} /> : !data && loading ? <Loading /> : <TunnelTable tunnels={data ?? []} onStop={stop} />}
+        {error ? <ErrorBanner message={error} onRetry={reload} /> : !data && loading ? <Loading lines={4} /> : (
+          <TunnelTable
+            tunnels={tunnels}
+            tokens={tokens}
+            onStop={stop}
+            empty={<div className="stack"><span>Start one from your terminal. It appears here as soon as it connects.</span><CommandBlock command="awid http 3000" /></div>}
+          />
+        )}
       </Card>
     </>
   );

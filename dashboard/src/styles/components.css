@@ -263,3 +263,24 @@ tr.inactive td { color: var(--text-muted); }
 .link-row { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
 .link-row a { overflow-wrap: anywhere; font-weight: 600; }
 .panel-actions { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+
+.steps-commands { gap: var(--space-4); }
+.steps-commands li { display: flex; flex-direction: column; gap: var(--space-2); }
+.steps-commands li::marker { font-weight: 700; }
+.cell-primary .route { margin-top: var(--space-2); max-width: 260px; }
+
+/* Tunnels: one row per tunnel; an open stop confirmation takes the full width below it. */
+.tunnel-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.tunnel-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-6); padding: var(--space-4) 0; border-bottom: 1px solid var(--border); }
+.tunnel-row:first-child { padding-top: 0; }
+.tunnel-row:last-child { border-bottom: none; padding-bottom: 0; }
+.tunnel-main { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.tunnel-main .route { max-width: 260px; }
+.tunnel-meta { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); margin: 0; }
+.tunnel-meta div { display: flex; flex-direction: column; }
+.tunnel-meta dt { font-size: var(--text-xs); font-weight: 600; color: var(--text-secondary); }
+.tunnel-meta dd { margin: 0; font-variant-numeric: tabular-nums; }
+.tunnel-actions { margin-left: auto; }
+.tunnel-actions:has(.confirm) { flex-basis: 100%; margin-left: 0; }
+.tunnel-actions .confirm { justify-content: flex-start; padding: var(--space-3); border: 1px solid var(--danger-border); background: var(--danger-surface); border-radius: var(--radius); width: 100%; }
+.tunnel-actions .confirm-text { text-align: left; flex: 1 1 100%; max-width: none; color: var(--text-primary); }

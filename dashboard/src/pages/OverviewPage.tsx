@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { Card, ErrorBanner, Loading, PageHeader, useAsync } from "../components/ui";
+import { Card, CommandBlock, ErrorBanner, Loading, PageHeader, useAsync } from "../components/ui";
 import { RequestsChart } from "../components/RequestsChart";
 import { TunnelTable } from "./TunnelsPage";
 import { dailyTotals, formatNumber } from "../format";
@@ -24,30 +24,47 @@ export function OverviewPage() {
   const errors = usage.reduce((sum, u) => sum + u.errors, 0);
   const today = new Date().toISOString().slice(0, 10);
   const todayRequests = usage.filter((u) => u.day === today).reduce((sum, u) => sum + u.requests, 0);
+  const isNew = tunnels.length === 0 && total === 0;
 
   return (
     <>
-      <PageHeader title={`Welcome${user?.displayName ? `, ${user.displayName}` : ""}`} description="Your tunnels at a glance." />
-      {error ? <ErrorBanner message={error} onRetry={reload} /> : !data && loading ? <Loading /> : (
+      <PageHeader title={`Welcome${user?.displayName ? `, ${user.displayName}` : ""}`} description="Your tunnels and traffic at a glance." />
+      {error ? <ErrorBanner message={error} onRetry={reload} /> : !data && loading ? (
         <>
+          <div className="stats" aria-hidden="true">{[0, 1, 2, 3].map((i) => <div key={i} className="stat"><Loading lines={2} label="" /></div>)}</div>
+          <Card><Loading lines={4} /></Card>
+        </>
+      ) : (
+        <>
+          {isNew && (
+            <Card title="Start your first tunnel">
+              <ol className="steps steps-commands">
+                <li>
+                  <span>Sign the CLI in to this account. It opens this dashboard to approve the login.</span>
+                  <CommandBlock command="awid login" />
+                </li>
+                <li>
+                  <span>Start your app, then expose its port.</span>
+                  <CommandBlock command="awid http 3000" />
+                </li>
+                <li>
+                  <span>For an address that stays the same, reserve a subdomain under <Link to="/dashboard/projects">Projects</Link> and start with it.</span>
+                  <CommandBlock command="awid http 3000 --subdomain my-app" />
+                </li>
+              </ol>
+            </Card>
+          )}
           <div className="stats">
             <Stat label="Tunnels online" value={formatNumber(tunnels.length)} />
-            <Stat label="Requests today" value={formatNumber(todayRequests)} />
+            <Stat label="Requests today (UTC)" value={formatNumber(todayRequests)} />
             <Stat label="Requests, 14 days" value={formatNumber(total)} />
             <Stat label="Server errors, 14 days" value={formatNumber(errors)} />
           </div>
-          <Card title="Online tunnels" actions={<Link to="/dashboard/tunnels">Manage</Link>}>
+          <Card title="Online tunnels" actions={<Link to="/dashboard/tunnels">Manage tunnels</Link>}>
             <TunnelTable tunnels={tunnels} />
           </Card>
-          <Card title="Requests per day, last 14 days" actions={<Link to="/dashboard/usage">Details</Link>}>
+          <Card title="Requests per day, last 14 days" actions={<Link to="/dashboard/usage">Usage details</Link>}>
             <RequestsChart points={dailyTotals(usage, 14)} title="Requests per day, last 14 days" hideTitle />
-          </Card>
-          <Card title="Get started">
-            <ol className="steps">
-              <li>Sign in from the CLI: <code>awid login</code></li>
-              <li>Start your app, then expose it: <code>awid http 3000</code></li>
-              <li>Reserve a stable subdomain under <Link to="/dashboard/projects">Projects</Link>.</li>
-            </ol>
           </Card>
         </>
       )}

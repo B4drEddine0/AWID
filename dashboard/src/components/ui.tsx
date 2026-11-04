@@ -218,9 +218,9 @@ export function ThemeToggle() {
 }
 
 /** The route a request takes: public URL, through AWID, to the machine running the CLI. */
-export function RoutePath({ from, to = "your machine", online = true }: { from: ReactNode; to?: ReactNode; online?: boolean }) {
+export function RoutePath({ from, to = "your machine", online = true, decorative = false }: { from?: ReactNode; to?: ReactNode; online?: boolean; decorative?: boolean }) {
   return (
-    <div className="route">
+    <div className="route" aria-hidden={decorative || undefined}>
       <span className="route-stop"><span className="route-node route-node-filled" aria-hidden="true" />{from}</span>
       <span className={online ? "route-line" : "route-line route-line-idle"} aria-hidden="true" />
       <span className="route-stop"><span className="route-node" aria-hidden="true" /><span className="muted">{to}</span></span>

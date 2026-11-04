@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { stopMessage, TunnelTable } from "./pages/TunnelsPage";
 import { api, ApiError, toError } from "./api";
 import { dailyTotals, formatBytes, formatRelative } from "./format";
 import { safeNext } from "./pages/AuthPages";
@@ -99,5 +100,25 @@ describe("usage", () => {
     render(<RequestsChart points={[{ day: "2026-10-27", requests: 3 }, { day: "2026-10-28", requests: 0 }]} />);
     expect(screen.getByRole("button", { name: "2026-10-27: 3 requests" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "2026-10-28: 0 requests" })).toBeTruthy();
+  });
+});
+
+describe("tunnels", () => {
+  it("explains that a running CLI reconnects unless its token is revoked", () => {
+    const tunnel = { tunnelId: "t1", subdomain: "demo", publicUrl: "https://demo.awid.dev", connectedAt: "2026-11-04T10:00:00Z", requests: 3, inFlight: 0, tokenId: "k1" };
+    const token = { id: "k1", name: "laptop", prefix: "mt_abc", createdAt: "", expiresAt: null, lastUsedAt: null, revokedAt: null, active: true };
+    expect(stopMessage(tunnel, token)).toMatch(/reconnects within seconds, because the access token "laptop" is still valid/);
+    expect(stopMessage(tunnel, token)).toMatch(/revoke the token/);
+    expect(stopMessage({ ...tunnel, tokenId: null }, undefined)).toMatch(/because its access token is still valid/);
+  });
+
+  it("stops a tunnel only after inline confirmation", async () => {
+    const onStop = vi.fn().mockResolvedValue(undefined);
+    const tunnel = { tunnelId: "t1", subdomain: "demo", publicUrl: "https://demo.awid.dev", connectedAt: "2026-11-04T10:00:00Z", requests: 3, inFlight: 0, tokenId: null };
+    render(<TunnelTable tunnels={[tunnel]} onStop={onStop} />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(onStop).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Stop tunnel" }));
+    await waitFor(() => expect(onStop).toHaveBeenCalledWith(tunnel));
   });
 });

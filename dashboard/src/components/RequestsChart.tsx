@@ -63,7 +63,7 @@ export function RequestsChart({ points, title = "Requests per day", hideTitle = 
           <div className="chart-x" aria-hidden="true">
             {points.map((p, i) => (
               <span key={p.day} style={{ left: `${(i + 0.5) * slot}%` }}>
-                {i % labelEvery === 0 || i === points.length - 1 ? p.day.slice(5) : ""}
+                {(points.length - 1 - i) % labelEvery === 0 ? p.day.slice(5) : ""}
               </span>
             ))}
           </div>
