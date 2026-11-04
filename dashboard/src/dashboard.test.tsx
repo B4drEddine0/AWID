@@ -49,10 +49,11 @@ describe("safeNext", () => {
   it("only allows same-site relative paths", () => {
     expect(safeNext("/tokens")).toBe("/tokens");
     expect(safeNext("/activate?code=ABCD-EFGH")).toBe("/activate?code=ABCD-EFGH");
-    expect(safeNext("//evil.example")).toBe("/");
-    expect(safeNext("/\\evil.example")).toBe("/");
-    expect(safeNext("https://evil.example")).toBe("/");
-    expect(safeNext(null)).toBe("/");
+    expect(safeNext("/dashboard/tokens")).toBe("/dashboard/tokens");
+    expect(safeNext("//evil.example")).toBe("/dashboard");
+    expect(safeNext("/\\evil.example")).toBe("/dashboard");
+    expect(safeNext("https://evil.example")).toBe("/dashboard");
+    expect(safeNext(null)).toBe("/dashboard");
   });
 });
 

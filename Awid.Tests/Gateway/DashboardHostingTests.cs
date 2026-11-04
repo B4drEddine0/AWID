@@ -23,8 +23,14 @@ public sealed class DashboardHostingTests : IDisposable
         Assert.Contains("frame-ancestors 'none'", root.Headers.GetValues("Content-Security-Policy").Single());
         Assert.Equal("nosniff", root.Headers.GetValues("X-Content-Type-Options").Single());
 
-        using var clientRoute = await http.GetAsync("/tokens");
-        Assert.Contains("<title>AWID</title>", await clientRoute.Content.ReadAsStringAsync());
+        // Client-side routes: the dashboard under /dashboard, the pre-/dashboard addresses it redirects from,
+        // and the CLI's browser-login page, whose URL the gateway generates.
+        foreach (var path in new[] { "/tokens", "/dashboard", "/dashboard/tokens", "/activate?code=ABCD-EFGH" })
+        {
+            using var clientRoute = await http.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, clientRoute.StatusCode);
+            Assert.Contains("<title>AWID</title>", await clientRoute.Content.ReadAsStringAsync());
+        }
 
         using var unknownApi = await http.GetAsync("/api/does-not-exist");
         Assert.Equal(HttpStatusCode.NotFound, unknownApi.StatusCode);

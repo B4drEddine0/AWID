@@ -4,17 +4,18 @@ import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import { ErrorBanner, Field } from "../components/ui";
 import { Icon } from "../components/Icon";
+import { dashboardPath } from "../routes";
 
 /** Only same-site relative paths are allowed as a post-login destination (no open redirect). */
 export function safeNext(next: string | null): string {
-  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : dashboardPath;
 }
 
 function AuthFrame({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="auth-page">
       <header className="auth-bar">
-        <span className="brand"><Icon name="mark" />AWID</span>
+        <Link to="/" className="brand"><Icon name="mark" />AWID</Link>
       </header>
       <main className="auth-main">
         <div className="auth-card card">

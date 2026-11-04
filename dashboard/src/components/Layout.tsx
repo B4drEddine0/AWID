@@ -1,15 +1,15 @@
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
 import { Icon, type IconName } from "./Icon";
 import { ThemeToggle } from "./ui";
 
 const links: { to: string; label: string; icon: IconName; end?: boolean }[] = [
-  { to: "/", label: "Overview", icon: "overview", end: true },
-  { to: "/tunnels", label: "Tunnels", icon: "tunnel" },
-  { to: "/projects", label: "Projects", icon: "project" },
-  { to: "/tokens", label: "Access tokens", icon: "key" },
-  { to: "/usage", label: "Usage", icon: "usage" },
-  { to: "/account", label: "Account", icon: "account" },
+  { to: "/dashboard", label: "Overview", icon: "overview", end: true },
+  { to: "/dashboard/tunnels", label: "Tunnels", icon: "tunnel" },
+  { to: "/dashboard/projects", label: "Projects", icon: "project" },
+  { to: "/dashboard/tokens", label: "Access tokens", icon: "key" },
+  { to: "/dashboard/usage", label: "Usage", icon: "usage" },
+  { to: "/dashboard/account", label: "Account", icon: "account" },
 ];
 
 export function Layout() {
@@ -20,7 +20,7 @@ export function Layout() {
     <div className="shell">
       <a className="skip-link" href="#main">Skip to content</a>
       <aside className="sidebar">
-        <span className="brand"><Icon name="mark" />AWID</span>
+        <Link to="/" className="brand"><Icon name="mark" />AWID</Link>
         <nav aria-label="Main">
           <ul>
             {links.map((link) => (

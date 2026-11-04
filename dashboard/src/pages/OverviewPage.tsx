@@ -36,17 +36,17 @@ export function OverviewPage() {
             <Stat label="Requests, 14 days" value={formatNumber(total)} />
             <Stat label="Server errors, 14 days" value={formatNumber(errors)} />
           </div>
-          <Card title="Online tunnels" actions={<Link to="/tunnels">Manage</Link>}>
+          <Card title="Online tunnels" actions={<Link to="/dashboard/tunnels">Manage</Link>}>
             <TunnelTable tunnels={tunnels} />
           </Card>
-          <Card title="Requests per day, last 14 days" actions={<Link to="/usage">Details</Link>}>
+          <Card title="Requests per day, last 14 days" actions={<Link to="/dashboard/usage">Details</Link>}>
             <RequestsChart points={dailyTotals(usage, 14)} title="Requests per day, last 14 days" hideTitle />
           </Card>
           <Card title="Get started">
             <ol className="steps">
               <li>Sign in from the CLI: <code>awid login</code></li>
               <li>Start your app, then expose it: <code>awid http 3000</code></li>
-              <li>Reserve a stable subdomain under <Link to="/projects">Projects</Link>.</li>
+              <li>Reserve a stable subdomain under <Link to="/dashboard/projects">Projects</Link>.</li>
             </ol>
           </Card>
         </>
