@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import { Card, Empty, ErrorBanner, Field, Loading, PageHeader, SuccessBanner, useAsync } from "../components/ui";
-import { auditLabel, formatDate } from "../format";
+import { auditLabel, formatDate, formatRelative } from "../format";
 
 export function AccountPage() {
   const { user } = useAuth();
@@ -11,6 +12,7 @@ export function AccountPage() {
   const [next, setNext] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   async function changePassword(event: FormEvent) {
     event.preventDefault();
@@ -19,6 +21,7 @@ export function AccountPage() {
       setError("The new password must be at least 10 characters.");
       return;
     }
+    setBusy(true);
     try {
       await api.changePassword(current, next);
       setCurrent("");
@@ -28,48 +31,55 @@ export function AccountPage() {
       await audit.reload();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not change the password.");
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
     <>
-      <PageHeader title="Account" />
+      <PageHeader title="Account" description="Your profile, password and recent security events." />
       <Card title="Profile">
         <dl className="details">
           <dt>Email</dt><dd>{user?.email}</dd>
-          <dt>Name</dt><dd>{user?.displayName ?? "—"}</dd>
+          <dt>Name</dt><dd>{user?.displayName ?? <span className="muted">Not set</span>}</dd>
           <dt>Member since</dt><dd>{formatDate(user?.createdAt ?? null)}</dd>
         </dl>
       </Card>
       <Card title="Change password">
         <form onSubmit={changePassword} className="stack narrow">
-          {saved && <SuccessBanner>Password changed. Your other sessions were signed out.</SuccessBanner>}
+          {saved && (
+            <SuccessBanner>
+              Password changed. Your other browser sessions were signed out. Access tokens keep working; revoke them under <Link to="/dashboard/tokens">Access tokens</Link> if you need to.
+            </SuccessBanner>
+          )}
           {error && <ErrorBanner message={error} />}
           <Field label="Current password">
             <input type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
           </Field>
-          <Field label="New password" hint="At least 10 characters.">
+          <Field label="New password" hint="At least 10 characters. A passphrase works well.">
             <input type="password" autoComplete="new-password" required minLength={10} maxLength={256} value={next} onChange={(e) => setNext(e.target.value)} />
           </Field>
-          <button className="button button-primary">Change password</button>
+          <div><button className="button button-primary" disabled={busy}>{busy ? "Changing…" : "Change password"}</button></div>
         </form>
       </Card>
       <Card title="Security activity">
-        {audit.error ? <ErrorBanner message={audit.error} onRetry={audit.reload} /> : !audit.data && audit.loading ? <Loading /> : audit.data!.length === 0 ? (
+        <p className="section-note">Sign-ins, password changes, CLI logins and token changes on your account. If you see something you did not do, change your password and revoke your access tokens.</p>
+        {audit.error ? <ErrorBanner message={audit.error} onRetry={audit.reload} /> : !audit.data && audit.loading ? <Loading lines={4} /> : audit.data!.length === 0 ? (
           <Empty title="No activity yet" />
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className="table-stack">
               <thead>
-                <tr><th scope="col">Event</th><th scope="col">Detail</th><th scope="col">IP address</th><th scope="col">When</th></tr>
+                <tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">Detail</th><th scope="col">IP address</th></tr>
               </thead>
               <tbody>
                 {audit.data!.map((e, i) => (
                   <tr key={i}>
-                    <td>{auditLabel(e.type)}</td>
-                    <td>{e.detail ?? ""}</td>
-                    <td>{e.ipAddress ?? ""}</td>
-                    <td>{formatDate(e.createdAt)}</td>
+                    <td className="cell-primary">{auditLabel(e.type)}</td>
+                    <td data-label="When"><time dateTime={e.createdAt} title={formatDate(e.createdAt)}>{formatRelative(e.createdAt)}</time></td>
+                    <td data-label="Detail">{e.detail ?? <span className="muted">—</span>}</td>
+                    <td data-label="IP address">{e.ipAddress ? <code>{e.ipAddress}</code> : <span className="muted">—</span>}</td>
                   </tr>
                 ))}
               </tbody>
