@@ -111,9 +111,11 @@ jobs:
           jq -e --arg tag "$TAG" --argjson pre "$prerelease" \
             '.tag_name == $tag and .draft == false and .prerelease == $pre' "$RUNNER_TEMP/release.json" > /dev/null \
             || fail "The GitHub Release for $TAG is a draft, or its tag or prerelease flag is wrong."
+          # GitHub's "Source code" archives are not assets (they are the release's zipball_url and tarball_url), so
+          # .assets holds only uploaded files. Each side is parenthesised: "|" binds loosest in jq.
           jq -e --arg zip "awid-$version-win-x64.zip" \
-            '[.assets[] | select(.state == "uploaded") | .name] | sort == ([$zip, $zip + ".sha256"] | sort)
-             and (.assets | length) == 2' "$RUNNER_TEMP/release.json" > /dev/null \
+            '((.assets | map(.name) | sort) == ([$zip, $zip + ".sha256"] | sort))
+             and (.assets | all(.state == "uploaded"))' "$RUNNER_TEMP/release.json" > /dev/null \
             || fail "The GitHub Release for $TAG must have exactly awid-$version-win-x64.zip and its .sha256."
           # Provenance: both files were uploaded by the upstream run itself (GitHub Actions, inside that run's time
           # window) and not changed since. An asset replaced or re-uploaded later by anyone fails here.

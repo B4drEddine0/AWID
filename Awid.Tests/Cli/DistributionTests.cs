@@ -180,6 +180,11 @@ public sealed class DistributionTests
             Assert.Contains(condition, text);
         Assert.Contains("gh api \"repos/$repo/compare/$sha...main\"", text);
         Assert.Contains(".draft == false and .prerelease == $pre", text);
+        // Exactly the two release files, all uploaded. Both sides parenthesised: "|" binds loosest in jq, and without
+        // them ".assets" was evaluated on the list of names, so the check failed for every release
+        // (PublishWorkflowJqTests runs these programs).
+        Assert.Contains("'((.assets | map(.name) | sort) == ([$zip, $zip + \".sha256\"] | sort))\n             and (.assets | all(.state == \"uploaded\"))'", text);
+        Assert.DoesNotContain("| sort == (", text);
         // Asset provenance: uploaded by GitHub Actions within the upstream run, not changed since.
         Assert.Contains(".uploader.login == \"github-actions[bot]\"", text);
         Assert.Contains("(.created_at | fromdateiso8601) >= ($from | fromdateiso8601)", text);
