@@ -71,7 +71,7 @@ body:has(.nx) { background: #0c0911; }
 
 /* Header: floats over the experience. */
 .nx-header { position: absolute; inset: 0 0 auto; z-index: 5; }
-.nx-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 72px; max-width: none; padding-inline: var(--nx-side); }
+.nx-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: clamp(56px, 8svh + 8px, 72px); max-width: none; padding-inline: var(--nx-side); }
 .nx-brand { display: inline-flex; align-items: center; color: var(--nx-sand) !important; text-decoration: none; font: 700 1.2rem/1 var(--nx-display); letter-spacing: 0.22em; }
 .nx-brand:hover { color: var(--nx-amber) !important; }
 .nx-nav { display: flex; align-items: center; gap: 24px; }
@@ -79,16 +79,20 @@ body:has(.nx) { background: #0c0911; }
 .nx-nav > a:not(.nx-button):hover { color: var(--nx-amber); }
 
 /* ---------- The experience ---------- */
+/* Sized to the viewport: the headline, the 3D band and the control strip share the first screen. The
+   vertical spacing and the band's minimum scale with the height, reaching their full size from about
+   820px tall, so short laptop screens (1280x720, 1366x768, minus the browser's own chrome) fit the
+   whole composition and tall monitors keep it unchanged. */
 .xp {
   position: relative;
   isolation: isolate;
-  min-height: max(100svh, 720px);
+  min-height: max(100svh, 560px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto minmax(300px, 1fr) auto;
+  grid-template-rows: auto minmax(clamp(160px, 40svh - 60px, 300px), 1fr) auto;
   grid-template-areas: "head chip" "space space" "strip strip";
-  gap: 16px 40px;
-  padding: 88px var(--nx-side) 24px;
+  gap: clamp(10px, 2.2svh - 2px, 16px) 40px;
+  padding: clamp(68px, 9svh + 16px, 88px) var(--nx-side) clamp(12px, 3svh, 24px);
   background: radial-gradient(70% 60% at 50% 45%, #1d1424 0%, var(--nx-ink) 70%);
 }
 .xp-space { grid-area: space; pointer-events: none; }
@@ -129,7 +133,7 @@ body:has(.nx) { background: #0c0911; }
 .xp-chip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--nx-violet); box-shadow: 0 0 0 4px rgb(169 141 184 / 0.2); flex: none; }
 .is-online .xp-chip-dot { background: var(--nx-amber); box-shadow: 0 0 0 4px rgb(244 185 127 / 0.22); animation: xp-breathe 2.4s ease-in-out infinite; }
 @keyframes xp-breathe { 50% { box-shadow: 0 0 0 8px rgb(244 185 127 / 0.04); } }
-.xp-title { margin: 0; font-size: clamp(2rem, 0.9rem + 2.2vw, 3.3rem); font-weight: 600; line-height: 0.95; letter-spacing: -0.045em; text-wrap: balance; }
+.xp-title { margin: 0; font-size: clamp(2rem, min(0.9rem + 2.2vw, 6.5svh), 3.3rem); font-weight: 600; line-height: 0.95; letter-spacing: -0.045em; text-wrap: balance; }
 .xp-title > span { display: block; }
 .xp-title-accent {
   font-weight: 400;
@@ -429,6 +433,20 @@ body:has(.nx) { background: #0c0911; }
   .xp-strip { grid-template-columns: minmax(0, 1fr); }
   .xp-strip .xp-hud { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .xp:not(.has-3d) .xp-mirror { grid-area: sky; grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Short desktop and laptop screens: two lines of introduction instead of three, and a tighter strip. */
+@media (min-width: 901px) and (max-height: 820px) {
+  .xp-head { gap: 10px; }
+  .xp-lede { max-width: 66ch; }
+  .xp-strip { padding: 10px 16px; gap: 12px 24px; }
+  .xp-ctl { gap: 6px; }
+  .xp-strip .xp-prompt { min-height: 38px; }
+  .nx .xp-enter { width: 30px; height: 30px; }
+  .nx .xp-strip .xp-suggest button { min-height: 26px; }
+  .xp-visit { min-height: 38px; }
+  .xp-label { translate: -50% 18px; }
+  .xp-label-gateway { translate: -50% 32px; }
 }
 
 /* Phones: the 3D screens are too small to read, so the text copy shows, compact, under the scene. */

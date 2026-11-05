@@ -77,7 +77,11 @@ export function Experience({ actions }: { actions?: ReactNode }) {
     const sky = root.querySelector(".xp-sky")!.getBoundingClientRect();
     const band = space.getBoundingClientRect();
     if (!space.offsetParent || band.height < 40) return scene.setFocus(0.5, 0.86);
-    scene.setFocus((band.top + band.height / 2 - sky.top) / sky.height, band.height / sky.height);
+    // The labels hang below the models (landing.css): on a short band, keep room for them above the
+    // control strip. Tall bands (from 400px) have that room already and keep their framing.
+    const room = Math.min(40, Math.max(0, 400 - band.height));
+    const height = Math.max(band.height - room, band.height * 0.6);
+    scene.setFocus((band.top + height / 2 - sky.top) / sky.height, height / sky.height);
   }
   useEffect(() => {
     const root = rootRef.current;
