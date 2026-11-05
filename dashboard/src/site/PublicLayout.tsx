@@ -3,7 +3,7 @@ import { Link, NavLink } from "react-router-dom";
 import { useAuth } from "../auth";
 import { Icon } from "../components/Icon";
 import { ThemeToggle } from "../components/ui";
-import { dashboardPath, docsUrl, sourceUrl } from "../routes";
+import { dashboardPath, docsUrl } from "../routes";
 import "../styles/site.css";
 
 /** Header and footer for the public pages. Signed-in visitors get a link straight to their dashboard. */
@@ -15,7 +15,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
       <a className="skip-link" href="#main">Skip to content</a>
       <header className="site-header">
         <div className="site-header-inner">
-          <Link to="/" className="brand"><Icon name="mark" />AWID</Link>
+          <Link to="/" className="brand">AWID</Link>
           <nav aria-label="Site" className="site-nav">
             <NavLink to={docsUrl} className={({ isActive }) => (isActive ? "is-current" : undefined)}>Docs</NavLink>
             {loading ? null : user ? (
@@ -32,10 +32,9 @@ export function PublicLayout({ children }: { children: ReactNode }) {
       <main id="main">{children}</main>
       <footer className="site-footer">
         <div className="site-footer-inner">
-          <span className="brand"><Icon name="mark" />AWID</span>
+          <span className="brand">AWID</span>
           <nav aria-label="Footer" className="site-footer-links">
             <Link to={docsUrl}>Documentation</Link>
-            <a href={sourceUrl}>Source code</a>
             <Link to={user ? dashboardPath : "/login"}>{user ? "Dashboard" : "Sign in"}</Link>
           </nav>
           <ThemeToggle />

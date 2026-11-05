@@ -65,7 +65,7 @@ export function Layout() {
       <a className="skip-link" href="#main">Skip to content</a>
       <aside className={menuOpen ? "sidebar is-open" : "sidebar"}>
         <div className="sidebar-top">
-          <Link to="/" className="brand"><Icon name="mark" />AWID</Link>
+          <Link to="/" className="brand">AWID</Link>
           <button
             ref={menuButton}
             type="button"
