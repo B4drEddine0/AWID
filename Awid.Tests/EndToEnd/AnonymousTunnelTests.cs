@@ -402,6 +402,35 @@ public sealed class AnonymousTunnelTests
     }
 
     [Fact]
+    public async Task A_tunnel_stopped_by_the_operator_is_gone_and_its_name_quarantined_once_the_call_returns()
+    {
+        const string operatorToken = "operator-secret-for-tests";
+        await using var gateway = await GatewayHost.StartAsync(Anonymous(("OperatorTokenSha256", TestTokens.Sha256(operatorToken))));
+        await using var tunnel = await StartAnonymousAsync(gateway);
+        var subdomain = tunnel.Registration.Subdomain;
+        var registry = gateway.Services.GetRequiredService<TunnelRegistry>();
+        var policy = gateway.Services.GetRequiredService<AnonymousTunnelPolicy>();
+        using var http = CreateHttp(gateway);
+
+        using (var stop = new HttpRequestMessage(HttpMethod.Delete, $"/api/operator/tunnels/{subdomain}"))
+        {
+            stop.Headers.Authorization = new("Bearer", operatorToken);
+            using var response = await http.SendAsync(stop);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        // Immediately, not once the connection has wound down: no longer routed or listed, and its name is not
+        // free for an explicit claim in between.
+        Assert.DoesNotContain(registry.Snapshot(), s => s.TunnelId == tunnel.Registration.TunnelId);
+        Assert.False(registry.TryGet(subdomain, out _));
+        Assert.True(policy.IsQuarantined(subdomain));
+
+        var ex = await Assert.ThrowsAsync<TunnelRejectedException>(() => tunnel.Run.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.Equal(ProtocolErrorCodes.TunnelTerminated, ex.Code);
+        Assert.True(policy.IsQuarantined(subdomain));
+    }
+
+    [Fact]
     public async Task Without_an_operator_token_the_operator_endpoint_does_not_exist()
     {
         await using var gateway = await GatewayHost.StartAsync(Anonymous());

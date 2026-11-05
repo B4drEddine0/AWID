@@ -55,6 +55,15 @@ public static class OperatorEndpoints
         }
 
         logger.LogWarning("Operator stopped tunnel {Subdomain} ({TunnelId}, user {UserId})", session.Subdomain, session.TunnelId, session.UserId);
+        // Unregister before answering: terminating only starts the disconnect (the client has up to 5 s to close),
+        // and the connection handler removes the session later, on its own task. An anonymous name is quarantined
+        // first, so it is never free for an explicit claim in between; the handler's own cleanup then repeats both.
+        if (session.Principal.IsAnonymous)
+        {
+            anonymousPolicy.Released(session.Subdomain);
+        }
+
+        registry.Remove(session);
         await session.TerminateAsync(ProtocolErrorCodes.TunnelTerminated, "This tunnel was stopped by the gateway operator.");
         return Results.NoContent();
     }

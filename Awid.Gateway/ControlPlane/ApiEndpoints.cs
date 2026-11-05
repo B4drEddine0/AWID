@@ -269,6 +269,9 @@ public static class ApiEndpoints
             return Results.NotFound();
         }
 
+        // Unregister before answering: closing and aborting only start the disconnect, and the connection handler
+        // removes the session later, on its own task. Until then the tunnel would still be listed and routed to.
+        registry.Remove(session);
         await session.CloseAsync(WebSocketCloseStatus.NormalClosure, "Stopped from the dashboard");
         session.Abort();
         audit.Record(AuditTypes.TunnelStopped, userId, Ip(context), session.Subdomain);
