@@ -1,8 +1,10 @@
 name: Release
 
 # Pushing a tag such as v0.1.0 runs the .NET tests on Linux against PostgreSQL 18, then builds the
-# Windows x64 CLI and publishes it as a GitHub Release.
-# install.ps1 downloads awid-<version>-win-x64.zip and verifies it against the .sha256 file next to it.
+# Windows x64 CLI and publishes it as a (private) GitHub Release. When this workflow succeeds,
+# publish-release.yml (workflow_run, in the context of main) copies the release to https://awid.dev/releases.
+# This workflow has no Azure access and no id-token permission: it runs for a tag, and Azure trusts main only.
+# install.ps1 downloads awid-<version>-win-x64.zip from there and verifies it against the .sha256 file next to it.
 on:
   push:
     tags: ['v*']

@@ -1,0 +1,104 @@
+# CLI distribution
+
+Users install and update the CLI from `awid.dev` only:
+
+```powershell
+irm https://awid.dev/install.ps1 | iex
+```
+
+The source code and the GitHub Releases stay private. GitHub Releases remain the internal source of truth;
+a public copy of each release lives in Azure Blob Storage and is served under `https://awid.dev`.
+
+## How a release reaches users
+
+1. Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`: tests, the Windows x64 build, and a private
+   GitHub Release with `awid-X.Y.Z-win-x64.zip` and its `.sha256`.
+2. When that run succeeds, `.github/workflows/publish-release.yml` starts (`workflow_run`). GitHub runs it as it is
+   on `main`, in the context of `main`, never the tagged commit's copy. It:
+   1. Re-checks the upstream run through GitHub's API: `release.yml` of this repository (workflow id and path), a
+      `push` that concluded `success`, for this tag's commit; the tag is on `main`; the GitHub Release is published
+      (not a draft), has the right prerelease flag, and holds exactly the archive and its `.sha256`, both uploaded
+      by GitHub Actions during that upstream run and unchanged since.
+   2. Downloads the two files from that release by tag (never from a URL given as input), checks the checksum and
+      the digest GitHub recorded for each asset, then checks its own OIDC token (subject, `ref`, `event_name`, and
+      `workflow_ref` = this file on `main`) before signing in to Azure.
+   Then it runs `Awid.Release` (`awid-release publish`):
+   1. Checks the downloaded files again.
+   2. Checks everything before uploading: version and tag agree, the `.sha256` line names the archive and matches
+      it, the zip holds exactly `awid.exe`, `install.ps1` is ASCII. A broken release uploads nothing.
+   3. Uploads `v/X.Y.Z/` (archive, checksum, the installer, then `manifest.json` last). Each file is created only if
+      it does not exist; an existing file must be byte-for-byte identical or the publish stops. Published files are
+      never replaced.
+   4. Reads every file back anonymously (and through `awid.dev`, once `RELEASES_PUBLIC_URL` is set) and compares it.
+   5. Only for a stable release newer than the one in `latest.json` (Semantic Versioning precedence, so `0.1.10` is
+      newer than `0.1.9` and `1.0.0` newer than `1.0.0-rc.2`): replaces `install.ps1`, then `latest.json`, each with
+      an ETag condition so a concurrent change is never overwritten. Older releases and prereleases never touch
+      them. Any failure leaves `latest.json` on the previous release.
+3. Caddy serves `https://awid.dev/install.ps1` and `https://awid.dev/releases/*` from the container (exact `awid.dev`
+   host only; on tunnel subdomains these paths belong to the developer's app). The gateway answers 404 for them,
+   so a misrouted request never returns the dashboard's HTML to `irm | iex`.
+
+To publish an existing release again (backfill, or a retry after a failure): Actions → **Publish release to
+awid.dev** → Run workflow, branch `main` → the tag. The same checks apply (a successful `release.yml` run must exist
+for the tag's commit). It is safe to repeat. It publishes the installer from `main`. Started from any other branch
+it does nothing: the job is skipped, and its token's subject would not be trusted by Azure anyway.
+
+## Layout of the `releases` container
+
+| Blob | Cache-Control | Written |
+|---|---|---|
+| `install.ps1` | `no-cache` | when a release becomes latest |
+| `latest.json` | `no-cache` | last, when a release becomes latest |
+| `v/X.Y.Z/awid-X.Y.Z-win-x64.zip` | `public, max-age=31536000, immutable` | once |
+| `v/X.Y.Z/awid-X.Y.Z-win-x64.zip.sha256` | same | once |
+| `v/X.Y.Z/install.ps1` | same | once (the installer published with that release) |
+| `v/X.Y.Z/manifest.json` | same | once, after the other files of the version |
+
+`manifest.json` and `latest.json`:
+
+```json
+{
+  "schema": 1,
+  "version": "0.1.1",
+  "tag": "v0.1.1",
+  "prerelease": false,
+  "files": [ { "name": "awid-0.1.1-win-x64.zip", "os": "windows", "arch": "x64", "size": 12345678, "sha256": "<64 hex>" } ]
+}
+```
+
+The manifest names files, never URLs: `install.ps1` builds every URL from `https://awid.dev/releases`, the version
+and the file name, and requires the manifest's checksum and size to agree with the `.sha256` file and the download.
+
+## Access
+
+* **Anonymous reads:** the `releases` container only (access level *Blob*: files can be read by name, the container
+  cannot be listed). It is the only container in a storage account used for nothing else.
+* **Writes:** one Microsoft Entra application, signed in from GitHub Actions with OIDC. Its single (standard, not
+  flexible) federated credential trusts issuer `https://token.actions.githubusercontent.com`, audience
+  `api://AzureADTokenExchange` and subject `repo:B4drEddine0@125462180/AWID@<repository-id>:ref:refs/heads/main`:
+  jobs running in the context of `main` only. This is GitHub's immutable subject format (owner and repository names
+  with their numeric ids), which GitHub uses for repositories created or renamed after 2026-07-15; this repository
+  is both. `125462180` is the owner's id; run **OIDC preflight** (`.github/workflows/oidc-preflight.yml`, from
+  `main`) to read the exact subject, repository id included, before creating the credential. Tag runs
+  (`ref:refs/tags/...`), other branches and pull requests get other subjects and are refused.
+  Only the publish job of `publish-release.yml` may request a token Azure accepts (`id-token: write`; a test
+  enforces this across all workflows). The preflight also requests one, but for the audience `awid-oidc-preflight`,
+  which Azure does not accept, and it shows only `iss`, `sub`, `aud`, `ref`, `event_name` and `workflow_ref`. The
+  identity's only role is *Storage Blob Data Contributor* on the `releases` container. There is no client
+  secret, account key or SAS token anywhere; shared key access is disabled on the account.
+* **Trust boundary:** Azure trusts any job on `main`, and GitHub Free has no branch protection for private
+  repositories, so anyone who can push to `main` can publish. Keep write access to the repository limited to
+  people trusted with releases. The publish job's `workflow_ref` check limits sign-in to its own file in normal
+  operation; it is not an Azure-side control.
+* **GitHub configuration** (repository variables, not secrets; no deployment environment): `AZURE_CLIENT_ID`,
+  `AZURE_TENANT_ID`, `RELEASES_STORAGE_ACCOUNT`, and `RELEASES_PUBLIC_URL` (`https://awid.dev/releases`) once Caddy
+  serves it.
+* **Server:** `RELEASES_ORIGIN=<account>.blob.core.windows.net` in `deploy/.env` (not a secret). Unset, the two
+  distribution paths answer 502 and nothing else is affected.
+
+## Integrity, and its limit
+
+The archive is checked against its `.sha256`, against the manifest, and by size; the zip must hold only
+`awid.exe`, whose reported version must match. This catches corrupted, truncated and mismatched downloads. All of
+these come from the same storage account, so they do not protect against someone who can write to it: that is
+what the narrow role and OIDC-only access are for. Signing `awid.exe` (Authenticode) would be the next step.

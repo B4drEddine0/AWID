@@ -65,6 +65,9 @@ services:
       PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
       CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN}
+      # Storage host behind /install.ps1 and /releases/* (docs/distribution.md). The placeholder never resolves, so
+      # until it is set those two paths fail with 502 and everything else works as before.
+      RELEASES_ORIGIN: ${RELEASES_ORIGIN:-releases.invalid}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

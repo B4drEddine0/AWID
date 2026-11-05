@@ -3,17 +3,17 @@
     Installs the AWID CLI (awid.exe) for the current Windows user.
 
 .DESCRIPTION
-    Downloads an AWID CLI release from https://github.com/B4drEddine0/AWID/releases, checks it against
-    the SHA-256 checksum published with that release, installs it as awid.exe in
-    %LOCALAPPDATA%\AWID\bin and adds that folder to your user PATH. It never asks for administrator rights
-    and only ever writes awid.exe into the install folder.
+    Downloads an AWID CLI release from https://awid.dev/releases, checks it against the SHA-256 checksum
+    published with that release, installs it as awid.exe in %LOCALAPPDATA%\AWID\bin and adds that folder
+    to your user PATH. It never asks for administrator rights and only ever writes awid.exe into the
+    install folder.
 
     Install or upgrade to the latest release:
-        irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1 | iex
+        irm https://awid.dev/install.ps1 | iex
 
     With options (a specific version, or uninstall):
-        & ([scriptblock]::Create((irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1))) -Version 0.1.0
-        & ([scriptblock]::Create((irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1))) -Uninstall
+        & ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Version 0.1.0
+        & ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Uninstall
 
 .PARAMETER Version
     Install this release (for example 0.1.0) instead of the latest one.
@@ -38,12 +38,12 @@ param(
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'   # the progress bar makes Invoke-WebRequest very slow on Windows PowerShell
 
-    $Repository = 'B4drEddine0/AWID'   # the official repository; update together with any rename of it on GitHub
-    $ApiBase = "https://api.github.com/repos/$Repository/releases"
-    $DownloadBase = "https://github.com/$Repository/releases/download"
+    # The only place this script downloads from: v/<version>/ holds each release, latest.json names the
+    # newest stable one.
+    $ReleasesBase = 'https://awid.dev/releases'
     $ExeName = 'awid.exe'
     $ProductName = 'AWID CLI'                # Product in the executable's version resource (Awid.Cli.csproj)
-    $Headers = @{ 'User-Agent' = 'awid-installer'; 'Accept' = 'application/vnd.github+json' }
+    $Headers = @{ 'User-Agent' = 'awid-installer'; 'Accept' = 'application/json' }
 
     function Write-Step([string] $Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
 
@@ -81,8 +81,9 @@ param(
         return 0
     }
 
-    function Get-Release([string] $Tag) {
-        $uri = if ($Tag) { "$ApiBase/tags/$Tag" } else { "$ApiBase/latest" }
+    # Reads releases/latest.json, or releases/v/<version>/manifest.json for a specific version.
+    function Get-Manifest([string] $RequestedVersion) {
+        $uri = if ($RequestedVersion) { "$ReleasesBase/v/$RequestedVersion/manifest.json" } else { "$ReleasesBase/latest.json" }
         try {
             return Invoke-RestMethod -Uri $uri -Headers $Headers -UseBasicParsing
         }
@@ -90,14 +91,27 @@ param(
             $failure = $_
             $status = Get-HttpStatus $failure
             if ($status -eq 404) {
-                if ($Tag) { throw "Release $Tag was not found. See https://github.com/$Repository/releases for available versions." }
-                throw "No AWID release has been published yet. See https://github.com/$Repository/releases."
+                if ($RequestedVersion) { throw "AWID $RequestedVersion was not found. See https://awid.dev/docs/installation for the versions you can install." }
+                throw 'No AWID release is available yet. Try again later.'
             }
-            if ($status -in 403, 429) {
-                throw 'GitHub refused the request, probably because of its rate limit for anonymous requests. Try again in a few minutes.'
+            if ($status -in 403, 429, 503) {
+                throw 'awid.dev did not answer the release request. Try again in a few minutes.'
             }
-            throw "Could not read release information from GitHub ($uri): $($failure.Exception.Message)"
+            throw "Could not read release information from awid.dev ($uri): $($failure.Exception.Message)"
         }
+    }
+
+    # The manifest names files, never URLs. Anything unexpected stops the installation before a download.
+    function Get-ManifestFile($Manifest, [string] $RequestedVersion, [string] $ArchiveName) {
+        if ($Manifest.schema -ne 1) { throw 'awid.dev published release information this installer does not understand. Download the installer again.' }
+        $declared = [string]$Manifest.version
+        if ($declared -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Unexpected release version '$declared'." }
+        if ($RequestedVersion -and $declared -cne $RequestedVersion) { throw "Asked for $RequestedVersion but awid.dev described $declared. Nothing was installed." }
+        $entries = @($Manifest.files | Where-Object { $_.name -ceq $ArchiveName })
+        if ($entries.Count -ne 1) { throw "Release $declared has no $ArchiveName. If it was published moments ago, try again in a few minutes." }
+        $entry = $entries[0]
+        if ([string]$entry.sha256 -notmatch '^[0-9a-f]{64}$' -or [long]$entry.size -le 0) { throw "The release information for $ArchiveName is incomplete. Nothing was installed." }
+        return $entry
     }
 
     function Save-File([string] $Uri, [string] $Path) {
@@ -109,12 +123,16 @@ param(
         }
     }
 
-    function Assert-Checksum([string] $ArchivePath, [string] $ChecksumPath, [string] $ArchiveName, [long] $ExpectedSize) {
+    function Assert-Checksum([string] $ArchivePath, [string] $ChecksumPath, [string] $ArchiveName, [long] $ExpectedSize, [string] $ManifestSha256) {
         $line = Get-Content -LiteralPath $ChecksumPath -TotalCount 1
         if ($line -notmatch '^([0-9a-fA-F]{64}) [ *]?(\S+)\s*$' -or $Matches[2] -cne $ArchiveName) {
             throw "The checksum file for $ArchiveName is not in the expected format."
         }
         $expected = $Matches[1]
+        # The .sha256 file and the release manifest are published separately; they must agree.
+        if ($expected -ne $ManifestSha256) {
+            throw "The published checksums for $ArchiveName disagree. Nothing was installed."
+        }
         $actualSize = (Get-Item -LiteralPath $ArchivePath).Length
         if ($ExpectedSize -gt 0 -and $actualSize -ne $ExpectedSize) {
             throw "The download of $ArchiveName is incomplete ($actualSize of $ExpectedSize bytes)."
@@ -270,39 +288,31 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wP
         }
 
         if ($PSVersionTable.PSVersion.Major -lt 6) {
-            # Windows PowerShell 5.1 may not offer TLS 1.2 by default; GitHub requires it.
+            # Windows PowerShell 5.1 may not offer TLS 1.2 by default; awid.dev requires it.
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         }
 
-        $tag = $null
+        $requested = $null
         if ($Version) {
             if ($Version -notmatch '^v?(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') { throw "Invalid version '$Version'. Use a form such as 0.1.0." }
-            $tag = "v$($Matches[1])"
-            Write-Step "Looking up AWID $tag..."
+            $requested = $Matches[1]
+            Write-Step "Looking up AWID $requested..."
         }
         else {
             Write-Step 'Looking up the latest AWID release...'
         }
 
-        $release = Get-Release $tag
-        $tagName = [string]$release.tag_name
-        if ($tagName -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') { throw "Unexpected release tag '$tagName'." }
-        $releaseVersion = $Matches[1]
+        $manifest = Get-Manifest $requested
+        $releaseVersion = [string]$manifest.version
+        if ($releaseVersion -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Unexpected release version '$releaseVersion'." }
 
         $archiveName = "awid-$releaseVersion-win-$arch.zip"
         $checksumName = "$archiveName.sha256"
-        $archiveAsset = @($release.assets | Where-Object { $_.name -ceq $archiveName })
-        $checksumAsset = @($release.assets | Where-Object { $_.name -ceq $checksumName })
-        if ($archiveAsset.Count -ne 1 -or $checksumAsset.Count -ne 1) {
-            throw "Release $tagName has no $archiveName with a checksum. If it was published moments ago, try again in a few minutes."
-        }
+        $archiveEntry = Get-ManifestFile $manifest $requested $archiveName
 
-        # Download only from this repository's release download URLs, never from a location the API response names.
-        $archiveUrl = "$DownloadBase/$tagName/$archiveName"
-        $checksumUrl = "$DownloadBase/$tagName/$checksumName"
-        if ($archiveAsset[0].browser_download_url -cne $archiveUrl -or $checksumAsset[0].browser_download_url -cne $checksumUrl) {
-            throw "Release $tagName lists unexpected download locations. Nothing was installed."
-        }
+        # Every download URL is built here from the fixed base and the version; nothing in the manifest can redirect it.
+        $archiveUrl = "$ReleasesBase/v/$releaseVersion/$archiveName"
+        $checksumUrl = "$ReleasesBase/v/$releaseVersion/$checksumName"
 
         $target = Join-Path $Dir $ExeName
         $replacing = Assert-ReplaceableTarget $target
@@ -315,7 +325,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wP
             $checksumPath = Join-Path $work $checksumName
             Save-File $archiveUrl $archivePath
             Save-File $checksumUrl $checksumPath
-            Assert-Checksum $archivePath $checksumPath $archiveName ([long]$archiveAsset[0].size)
+            Assert-Checksum $archivePath $checksumPath $archiveName ([long]$archiveEntry.size) ([string]$archiveEntry.sha256)
             Write-Step 'Checksum verified (SHA-256).'
 
             $unpacked = New-Item -ItemType Directory -Path (Join-Path $work 'unpacked')

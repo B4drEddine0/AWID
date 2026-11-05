@@ -169,10 +169,15 @@ public static class GatewayApplication
         }
         else
         {
-            // Client-side routes (/tokens, /activate, ...) load the SPA; unknown API paths stay 404.
+            // Client-side routes (/tokens, /activate, ...) load the SPA; unknown API paths stay 404. So do the CLI
+            // distribution paths, which Caddy serves from the release storage: if one ever reaches the gateway,
+            // 'irm https://awid.dev/install.ps1 | iex' must fail cleanly, not try to run the dashboard's HTML.
             app.MapFallback(async context =>
             {
-                if (context.Request.Path.StartsWithSegments("/api") || !HttpMethods.IsGet(context.Request.Method))
+                if (context.Request.Path.StartsWithSegments("/api")
+                    || context.Request.Path.Equals("/install.ps1", StringComparison.OrdinalIgnoreCase)
+                    || context.Request.Path.StartsWithSegments("/releases")
+                    || !HttpMethods.IsGet(context.Request.Method))
                 {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return;

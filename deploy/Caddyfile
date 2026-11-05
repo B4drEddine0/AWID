@@ -9,12 +9,39 @@
 		dns cloudflare {$CLOUDFLARE_API_TOKEN}
 	}
 
-	reverse_proxy gateway:8080 {
-		health_uri /ready
-		health_interval 15s
-		# Long-lived tunnel WebSockets and streaming responses.
-		flush_interval -1
-		stream_close_delay 5m
+	# CLI distribution: https://{$PUBLIC_DOMAIN}/install.ps1 and /releases/*, served from the public "releases"
+	# container in Azure Blob Storage (docs/distribution.md). The host must be exactly the gateway's own domain:
+	# on a tunnel subdomain these paths belong to the developer's app and go through the tunnel like any other.
+	@distribution {
+		host {$PUBLIC_DOMAIN}
+		path /install.ps1 /releases/*
+	}
+	handle @distribution {
+		@readonly method GET HEAD
+		handle @readonly {
+			# Plain file reads only: the trailing "?" drops the query string, so no ?comp=list, SAS token or other
+			# storage parameter passes through. Only the first matching rewrite in a block runs.
+			rewrite /install.ps1 /releases/install.ps1?
+			rewrite * {path}?
+			reverse_proxy https://{$RELEASES_ORIGIN} {
+				header_up Host {upstream_hostport}
+				header_up -Authorization
+				header_up -Cookie
+				header_down -Server
+				header_down -x-ms-*
+			}
+		}
+		respond 405
+	}
+
+	handle {
+		reverse_proxy gateway:8080 {
+			health_uri /ready
+			health_interval 15s
+			# Long-lived tunnel WebSockets and streaming responses.
+			flush_interval -1
+			stream_close_delay 5m
+		}
 	}
 
 	# Generous upper bound; the gateway enforces the real per-request limits.
