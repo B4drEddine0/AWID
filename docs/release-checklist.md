@@ -60,7 +60,7 @@ The repository is now `B4drEddine0/AWID` (renamed from `B4drEddine0/MyTunnel`).
 
 - [x] Update `$Repository` in `install.ps1` and the repository URLs in `README.md` in the same commit. The installer only accepts downloads from the repository it names, so it refuses releases from the renamed repository until then.
 - [ ] Update the `origin` remote of local clones (`git remote set-url origin <new URL>`).
-- [ ] Check that `irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1 | iex` installs the latest release. This needs the change pushed to `main` and a published release.
+- [x] Check that `irm https://awid.dev/install.ps1 | iex` installs the latest release (see `docs/distribution.md`).
 
 ## Dependency and secret hygiene (checked 2026-10-29, including the full Git history)
 

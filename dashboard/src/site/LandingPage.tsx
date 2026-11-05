@@ -64,7 +64,7 @@ export function LandingPage() {
             <h2 id="final-title" className="nx-final-cmd"><span aria-hidden="true">&gt; </span>awid http 3000</h2>
             <p className="nx-final-note">AWID is currently available at no charge. Usage limits and availability may change as the service evolves.</p>
             <div className="nx-final-install">
-              <p className="nx-final-label">Install on Windows (PowerShell). Linux or macOS? <Link to="/docs/installation#other-platforms">Run it from source</Link>.</p>
+              <p className="nx-final-label">Install on Windows (PowerShell). <Link to="/docs/installation#other-platforms">Linux and macOS</Link> builds are not available yet.</p>
               <Command command={installCommand} label="Copy install command" />
             </div>
             <div className="nx-actions">

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { App } from "./App";
 import { AuthProvider } from "./auth";
+import { installCommand } from "./routes";
 
 afterEach(() => {
   cleanup();
@@ -136,6 +137,10 @@ describe("sign in", () => {
     expect(forgot.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Password reset is not available yet.")).toBeTruthy();
     expect(screen.queryByText(/github/i)).toBeNull();
+  });
+
+  it("installs from the official awid.dev installer", () => {
+    expect(installCommand).toBe("irm https://awid.dev/install.ps1 | iex");
   });
 
   it("ignores an off-site next", async () => {

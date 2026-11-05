@@ -9,8 +9,8 @@ import { Cmd, Note, Output, Ref } from "./blocks";
 export interface DocSection { id: string; title: string; body: ReactNode }
 export interface DocPage { slug: string; title: string; summary: string; sections: DocSection[] }
 
-const installVersion = "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1))) -Version 0.1.1";
-const uninstall = "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1))) -Uninstall";
+const installVersion = "& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Version 0.1.1";
+const uninstall = "& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Uninstall";
 
 export const docPages: DocPage[] = [
   {
@@ -75,7 +75,7 @@ export const docPages: DocPage[] = [
             <Cmd>{installCommand}</Cmd>
             <p>The installer:</p>
             <ol className="doc-steps">
-              <li>Downloads the latest AWID release over HTTPS.</li>
+              <li>Downloads the latest AWID release from <code>awid.dev</code> over HTTPS.</li>
               <li>Checks the download against the SHA-256 checksum published with that release.</li>
               <li>Installs <code>awid.exe</code> into <code>%LOCALAPPDATA%\AWID\bin</code> and adds that folder to your user <code>PATH</code> if it is not there yet.</li>
               <li>Runs <code>awid --version</code> to confirm it works.</li>
@@ -106,7 +106,7 @@ export const docPages: DocPage[] = [
         title: "Install by hand",
         body: (
           <>
-            <p>Each release has <code>awid-&lt;version&gt;-win-x64.zip</code> and a <code>.sha256</code> file next to it. Compare the checksum before you run anything:</p>
+            <p>Each release is at <code>https://awid.dev/releases/v/&lt;version&gt;/</code>: <code>awid-&lt;version&gt;-win-x64.zip</code> and a <code>.sha256</code> file next to it. Compare the checksum before you run anything:</p>
             <Cmd>{"Get-FileHash .\\awid-0.1.1-win-x64.zip -Algorithm SHA256"}</Cmd>
             <p>If it matches the <code>.sha256</code> file, extract <code>awid.exe</code> to any folder on your <code>PATH</code>.</p>
           </>
@@ -130,12 +130,7 @@ export const docPages: DocPage[] = [
         id: "other-platforms",
         title: "Linux and macOS",
         body: (
-          <>
-            <p>There are no Linux or macOS release builds yet. With the .NET 10 SDK installed, run the CLI from a clone of the repository:</p>
-            <Cmd>{"dotnet run --project Awid.Cli -- http 3000"}</Cmd>
-            <p>Or pack it as a .NET tool from a local package (nothing is published to nuget.org):</p>
-            <Cmd>{"dotnet pack Awid.Cli -c Release -o ./nupkg\ndotnet tool install --global Awid.Cli --add-source ./nupkg"}</Cmd>
-          </>
+          <p>The published installer supports Windows x64 only. Linux and macOS builds are not available yet.</p>
         ),
       },
     ],
@@ -622,7 +617,7 @@ export const docPages: DocPage[] = [
           <Ref head={["Platform", "Support"]} rows={[
             ["Windows 10 and 11, x64", "Installer and release builds."],
             ["Windows 11 on ARM", "The x64 build, under emulation."],
-            ["Linux and macOS", "From source with the .NET 10 SDK, or as a locally packed .NET tool. No release builds yet."],
+            ["Linux and macOS", "Not available yet."],
           ]} />
         ),
       },

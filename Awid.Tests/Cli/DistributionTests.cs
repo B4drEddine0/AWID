@@ -29,12 +29,14 @@ public sealed class DistributionTests
     {
         var code = Code(File.ReadAllText(RepoFile("install.ps1")));
 
-        // Every URL except the '<your-gateway>' placeholder in the next-steps hint.
-        var urls = Regex.Matches(code, @"\bhttps?://(?!<)[^\s""']+").Select(m => m.Value).ToArray();
+        var urls = Regex.Matches(code, @"\bhttps?://[^\s""']+").Select(m => m.Value).ToArray();
         Assert.NotEmpty(urls);
         Assert.All(urls, url => Assert.True(url.StartsWith("https://awid.dev/", StringComparison.Ordinal), $"unexpected URL in installer: {url}"));
         Assert.Contains("$ReleasesBase = 'https://awid.dev/releases'", code);
         Assert.DoesNotMatch(@"(?i)github", File.ReadAllText(RepoFile("install.ps1")));
+        // awid.dev is the default gateway: onboarding never asks ordinary users to configure another one.
+        Assert.Contains("Write-Host 'Next steps:'", code);
+        Assert.DoesNotContain("config set gateway", code);
 
         Assert.DoesNotContain("RunAs", code, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Start-Process", code, StringComparison.OrdinalIgnoreCase);

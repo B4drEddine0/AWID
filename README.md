@@ -92,12 +92,12 @@ In the dashboard (`/dashboard`) you can see live tunnels, create and revoke acce
 Run this in PowerShell. Administrator rights are not needed:
 
 ```powershell
-irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1 | iex
+irm https://awid.dev/install.ps1 | iex
 ```
 
 The installer:
 
-1. Downloads the latest release from [GitHub Releases](https://github.com/B4drEddine0/AWID/releases) over HTTPS, and only from this repository's release downloads.
+1. Downloads the latest release from `awid.dev` over HTTPS, and only from there.
 2. Checks the file against the SHA-256 checksum published with that release.
 3. Installs `awid.exe` into `%LOCALAPPDATA%\AWID\bin`, if needed adding that folder to your user `PATH` (never twice).
 4. Runs `awid --version` to confirm it works.
@@ -110,17 +110,6 @@ The command works immediately in that window and in new terminals. Terminals tha
 * Windows 11 on ARM runs the x64 build under emulation. 32-bit Windows is not supported.
 * Windows PowerShell 5.1 (included in Windows) or PowerShell 7.
 * The executable is self-contained, so no .NET runtime is needed.
-
-### Point the CLI at a gateway
-
-The CLI uses the AWID gateway at `https://awid.dev` unless you choose another one. To use a gateway you or your team runs (see `docs/deployment.md`, or `docs/staging.md` for testing):
-
-```powershell
-awid config set gateway https://<your-gateway>     # saved in config.json
-awid config                                        # shows the gateway in use and where it comes from
-```
-
-`AWID_GATEWAY` overrides the saved gateway for one terminal, and `--gateway <url>` for one command. For a gateway on your own machine, use `http://localhost:5018`; plain `http://` is only accepted for localhost.
 
 ### Quick start: no account needed
 
@@ -173,16 +162,27 @@ Running the install command again upgrades to the latest release. Stop any runni
 
 ```powershell
 # install a specific version
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1))) -Version 0.1.0
+& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Version 0.1.0
 
 # uninstall: removes awid.exe and its PATH entry
 awid logout                      # optional: removes the stored token first
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/B4drEddine0/AWID/main/install.ps1))) -Uninstall
+& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Uninstall
 ```
 
 Uninstalling keeps `%APPDATA%\AWID` (settings and token). Delete that folder to remove them, and revoke the token in the dashboard.
 
-You can also download `awid-<version>-win-x64.zip` from the releases page yourself. Check it against the `.sha256` file next to it (`Get-FileHash <zip>`) and put `awid.exe` anywhere on your `PATH`.
+You can also download `awid-<version>-win-x64.zip` yourself from `https://awid.dev/releases/v/<version>/`. Check it against the `.sha256` file next to it (`Get-FileHash <zip>`) and put `awid.exe` anywhere on your `PATH`.
+
+### Your own gateway (advanced)
+
+The CLI uses the AWID gateway at `https://awid.dev`; there is nothing to configure. Only if you or your team run your own gateway (see `docs/deployment.md`, or `docs/staging.md` for testing):
+
+```powershell
+awid config set gateway https://<your-gateway>     # saved in config.json
+awid config                                        # shows the gateway in use and where it comes from
+```
+
+`AWID_GATEWAY` overrides the saved gateway for one terminal, and `--gateway <url>` for one command. For a gateway on your own machine, use `http://localhost:5018`; plain `http://` is only accepted for localhost.
 
 ### Other platforms, or as a .NET tool
 

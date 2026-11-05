@@ -68,6 +68,6 @@ These outputs changed name, and nothing in AWID reads them:
 
 ## Repository and external resources
 
-* The GitHub repository was renamed from `B4drEddine0/MyTunnel` to `B4drEddine0/AWID`. `$Repository` in `install.ps1` and the URLs in `README.md` name `B4drEddine0/AWID`. GitHub redirects the old URLs, but the installer accepts downloads only from the repository it names, so an `install.ps1` from before the rename refuses releases of the renamed repository. Fetch the installer from the `B4drEddine0/AWID` URL. Local clones still need `git remote set-url origin https://github.com/B4drEddine0/AWID.git`.
+* The GitHub repository was renamed from `B4drEddine0/MyTunnel` to `B4drEddine0/AWID`. The installer no longer downloads from GitHub: run `irm https://awid.dev/install.ps1 | iex`, which installs releases published on `awid.dev`. An `install.ps1` fetched from GitHub before then no longer works. Local clones still need `git remote set-url origin https://github.com/B4drEddine0/AWID.git`.
 * Azure staging resources, their IP addresses, the sslip.io hostnames and the certificates keep their names (for example the resource group `<staging-resource-group>` in `docs/staging.md`). Nothing about them needs to change for the rename.
 * Staging adds `awid.dev` and `*.awid.dev` next to the sslip.io names (`docs/staging.md`). Production still takes its domain from `PUBLIC_DOMAIN` in `deploy/.env`.
