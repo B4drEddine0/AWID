@@ -1,0 +1,50 @@
+name: OIDC preflight
+
+# Shows the claims GitHub puts in this repository's OIDC tokens on main, before (or without) any Azure setup:
+# iss, sub, aud, ref, event_name and workflow_ref. Use its "sub" as the subject of the Azure federated credential
+# (docs/distribution.md). The subject does not depend on the audience or on the workflow file, so it is the one
+# publish-release.yml receives on main.
+#
+# Safe by construction: no Azure login, no Azure resource, no cloud call. The token is requested for an audience
+# no cloud provider trusts (awid-oidc-preflight), so even it could not be exchanged for Azure access; it is masked
+# and never printed, and only the six claims above are shown.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  preflight:
+    name: Show the OIDC claims for main
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write               # request an OIDC token; nothing else
+    steps:
+      - name: Request a token and show its public claims
+        run: |
+          set -euo pipefail
+          jwt=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=awid-oidc-preflight" | jq -r '.value')
+          echo "::add-mask::$jwt"
+          payload=$(cut -d. -f2 <<< "$jwt" | tr '_-' '/+')
+          while (( ${#payload} % 4 )); do payload+="="; done
+          claims=$(base64 -d <<< "$payload" | jq '{iss, sub, aud, ref, event_name, workflow_ref}')
+          unset jwt payload
+          echo "$claims"
+
+          sub=$(jq -r '.sub' <<< "$claims")
+          immutable="repo:$GITHUB_REPOSITORY_OWNER@$GITHUB_REPOSITORY_OWNER_ID/${GITHUB_REPOSITORY#*/}@$GITHUB_REPOSITORY_ID:ref:refs/heads/main"
+          legacy="repo:$GITHUB_REPOSITORY:ref:refs/heads/main"
+          if [ "$sub" = "$immutable" ]; then format=immutable
+          elif [ "$sub" = "$legacy" ]; then format=legacy
+          else format=customized; fi
+          echo "Subject format: $format"
+          {
+            echo "### OIDC claims on main"
+            echo '```json'; echo "$claims"; echo '```'
+            echo "Subject format: **$format**. Azure federated credential subject: \`$sub\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # publish-release.yml accepts the immutable format only.
+          [ "$format" = immutable ] || { echo "::error::The subject is in the $format format; publish-release.yml expects the immutable one."; exit 1; }
