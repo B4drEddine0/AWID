@@ -75,7 +75,7 @@ export const docPages: DocPage[] = [
             <Cmd>{installCommand}</Cmd>
             <p>The installer:</p>
             <ol className="doc-steps">
-              <li>Downloads the latest release from the project's GitHub Releases over HTTPS.</li>
+              <li>Downloads the latest AWID release over HTTPS.</li>
               <li>Checks the download against the SHA-256 checksum published with that release.</li>
               <li>Installs <code>awid.exe</code> into <code>%LOCALAPPDATA%\AWID\bin</code> and adds that folder to your user <code>PATH</code> if it is not there yet.</li>
               <li>Runs <code>awid --version</code> to confirm it works.</li>
@@ -106,7 +106,7 @@ export const docPages: DocPage[] = [
         title: "Install by hand",
         body: (
           <>
-            <p>Each release on GitHub has <code>awid-&lt;version&gt;-win-x64.zip</code> and a <code>.sha256</code> file next to it. Compare the checksum before you run anything:</p>
+            <p>Each release has <code>awid-&lt;version&gt;-win-x64.zip</code> and a <code>.sha256</code> file next to it. Compare the checksum before you run anything:</p>
             <Cmd>{"Get-FileHash .\\awid-0.1.1-win-x64.zip -Algorithm SHA256"}</Cmd>
             <p>If it matches the <code>.sha256</code> file, extract <code>awid.exe</code> to any folder on your <code>PATH</code>.</p>
           </>

@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /activate
+Disallow: /api/
+
+Sitemap: https://awid.dev/sitemap.xml

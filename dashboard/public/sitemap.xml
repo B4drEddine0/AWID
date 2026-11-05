@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://awid.dev/</loc></url>
+  <url><loc>https://awid.dev/docs</loc></url>
+  <url><loc>https://awid.dev/docs/installation</loc></url>
+  <url><loc>https://awid.dev/docs/login</loc></url>
+  <url><loc>https://awid.dev/docs/tunnels</loc></url>
+  <url><loc>https://awid.dev/docs/temporary-tunnels</loc></url>
+  <url><loc>https://awid.dev/docs/subdomains</loc></url>
+  <url><loc>https://awid.dev/docs/access-tokens</loc></url>
+  <url><loc>https://awid.dev/docs/configuration</loc></url>
+  <url><loc>https://awid.dev/docs/troubleshooting</loc></url>
+  <url><loc>https://awid.dev/docs/security</loc></url>
+  <url><loc>https://awid.dev/docs/limits</loc></url>
+</urlset>

@@ -16,6 +16,13 @@ These ship with the gateway, not with the CLI; the CLI is unchanged.
 * A redesigned dashboard: responsive navigation with a phone menu, inline confirmations instead of browser
   dialogs, the access token behind each tunnel, light, dark and system themes, and self-hosted fonts.
 * The Tunnels page stops refreshing while the browser tab is hidden.
+* The landing page is an interactive 3D demo (three.js, loaded after the page): type `awid http 3000` on a
+  simulated laptop and open the address from a visitor's phone. It is a simulation; nothing connects to the
+  visitor's machine. A scroll-through of five commands (install to CI) follows.
+* One theme for the whole site: plum and apricot, Space Grotesk and IBM Plex Mono (both OFL, self-hosted),
+  dark and warm-light variants.
+* The sign-in page has a "Forgot password?" note: password reset is not available yet, and the note says so.
+* Favicons for all platforms, a social preview image, a description, `robots.txt` and `sitemap.xml`.
 
 ## 0.1.1
 
