@@ -3,7 +3,6 @@ import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import { ErrorBanner, Field } from "../components/ui";
-import { Icon } from "../components/Icon";
 import { dashboardPath } from "../routes";
 
 /** Only same-site relative paths are allowed as a post-login destination (no open redirect). */
@@ -15,7 +14,7 @@ function AuthFrame({ title, children }: { title: string; children: React.ReactNo
   return (
     <div className="auth-page">
       <header className="auth-bar">
-        <Link to="/" className="brand"><Icon name="mark" />AWID</Link>
+        <Link to="/" className="brand">AWID</Link>
       </header>
       <main className="auth-main">
         <div className="auth-card card">
@@ -35,6 +34,7 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const next = safeNext(params.get("next"));
 
   if (user) return <Navigate to={next} replace />;
@@ -63,6 +63,14 @@ export function LoginPage() {
         <Field label="Password">
           <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
+        <div className="forgot">
+          <button type="button" className="link-button" aria-expanded={forgot} aria-controls="forgot-help" onClick={() => setForgot((v) => !v)}>Forgot password?</button>
+          {/* There is no reset flow yet (no email delivery); say so plainly instead of pretending. */}
+          <div id="forgot-help" className="forgot-help" role="note" hidden={!forgot}>
+            <p><strong>Password reset is not available yet.</strong></p>
+            <p>If you are still signed in somewhere, for example in another browser, change it under <strong>Account</strong> in the dashboard.</p>
+          </div>
+        </div>
         <button className="button button-primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
       <p className="muted">No account? <Link to={`/register?next=${encodeURIComponent(next)}`}>Create one</Link></p>

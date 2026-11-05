@@ -127,6 +127,17 @@ describe("sign in", () => {
     await waitFor(() => expect(where()).toBe("/dashboard"));
   });
 
+  it("explains that password reset is not available yet", async () => {
+    mockApi(false);
+    renderAt("/login");
+    const forgot = await screen.findByRole("button", { name: "Forgot password?" });
+    expect(forgot.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(forgot);
+    expect(forgot.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("Password reset is not available yet.")).toBeTruthy();
+    expect(screen.queryByText(/github/i)).toBeNull();
+  });
+
   it("ignores an off-site next", async () => {
     mockApi(true);
     renderAt("/login?next=%2F%2Fevil.example");
