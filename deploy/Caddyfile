@@ -14,7 +14,7 @@
 	# on a tunnel subdomain these paths belong to the developer's app and go through the tunnel like any other.
 	@distribution {
 		host {$PUBLIC_DOMAIN}
-		path /install.ps1 /releases/*
+		path /install.ps1 /install.sh /releases/*
 	}
 	handle @distribution {
 		@readonly method GET HEAD
@@ -22,6 +22,7 @@
 			# Plain file reads only: the trailing "?" drops the query string, so no ?comp=list, SAS token or other
 			# storage parameter passes through. Only the first matching rewrite in a block runs.
 			rewrite /install.ps1 /releases/install.ps1?
+			rewrite /install.sh /releases/install.sh?
 			rewrite * {path}?
 			reverse_proxy https://{$RELEASES_ORIGIN} {
 				header_up Host {upstream_hostport}

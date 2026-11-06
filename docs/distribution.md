@@ -3,7 +3,13 @@
 Users install and update the CLI from `awid.dev` only:
 
 ```powershell
+# Windows (PowerShell)
 irm https://awid.dev/install.ps1 | iex
+```
+
+```sh
+# Linux / macOS
+curl -sSfL https://awid.dev/install.sh | sh
 ```
 
 The source code and the GitHub Releases stay private. GitHub Releases remain the internal source of truth;
@@ -11,36 +17,39 @@ a public copy of each release lives in Azure Blob Storage and is served under `h
 
 ## How a release reaches users
 
-1. Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`: tests, the Windows x64 build, and a private
-   GitHub Release with `awid-X.Y.Z-win-x64.zip` and its `.sha256`.
+1. Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`: tests, builds for all five target platforms
+   (`win-x64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`), and a private GitHub Release with ten
+   files — the archive and its `.sha256` for each platform.
 2. When that run succeeds, `.github/workflows/publish-release.yml` starts (`workflow_run`). GitHub runs it as it is
    on `main`, in the context of `main`, never the tagged commit's copy. It:
    1. Re-checks the upstream run through GitHub's API: `release.yml` of this repository (workflow id and path), a
       `push` that concluded `success`, for this tag's commit; the tag is on `main`; the GitHub Release is published
-      (not a draft), has the right prerelease flag, and holds exactly the archive and its `.sha256`, both uploaded
-      by GitHub Actions during that upstream run and unchanged since.
-   2. Downloads the two files from that release by tag (never from a URL given as input), checks the checksum and
-      the digest GitHub recorded for each asset, then checks its own OIDC token (subject, `ref`, `event_name`, and
+      (not a draft), has the right prerelease flag, and holds exactly the ten expected files, all uploaded by GitHub
+      Actions during that upstream run and unchanged since.
+   2. Downloads the ten files from that release by tag (never from a URL given as input), checks the checksums and
+      the digests GitHub recorded for each asset, then checks its own OIDC token (subject, `ref`, `event_name`, and
       `workflow_ref` = this file on `main`) before signing in to Azure.
    Then it runs `Awid.Release` (`awid-release publish`):
    1. Checks the downloaded files again.
-   2. Checks everything before uploading: version and tag agree, the `.sha256` line names the archive and matches
-      it, the zip holds exactly `awid.exe`, `install.ps1` is ASCII. A broken release uploads nothing.
-   3. Uploads `v/X.Y.Z/` (archive, checksum, the installer, then `manifest.json` last). Each file is created only if
-      it does not exist; an existing file must be byte-for-byte identical or the publish stops. Published files are
-      never replaced.
+   2. Checks everything before uploading: version and tag agree, each `.sha256` line names the archive and matches
+      it, the zip holds exactly `awid.exe`, each tar.gz holds exactly `awid` (with the execute bit set),
+      `install.ps1` and `install.sh` are ASCII. A broken release uploads nothing.
+   3. Uploads `v/X.Y.Z/` (archives, checksums, the installers, then `manifest.json` last). Each file is created only
+      if it does not exist; an existing file must be byte-for-byte identical or the publish stops. Published files
+      are never replaced.
    4. Reads every file back anonymously (and through `awid.dev`, once `RELEASES_PUBLIC_URL` is set) and compares it.
    5. Only for a stable release newer than the one in `latest.json` (Semantic Versioning precedence, so `0.1.10` is
-      newer than `0.1.9` and `1.0.0` newer than `1.0.0-rc.2`): replaces `install.ps1`, then `latest.json`, each with
-      an ETag condition so a concurrent change is never overwritten. Older releases and prereleases never touch
-      them. Any failure leaves `latest.json` on the previous release.
-3. Caddy serves `https://awid.dev/install.ps1` and `https://awid.dev/releases/*` from the container (exact `awid.dev`
-   host only; on tunnel subdomains these paths belong to the developer's app). The gateway answers 404 for them,
-   so a misrouted request never returns the dashboard's HTML to `irm | iex`.
+      newer than `0.1.9` and `1.0.0` newer than `1.0.0-rc.2`): replaces `install.ps1` and `install.sh`, then
+      `latest.json`, each with an ETag condition so a concurrent change is never overwritten. Older releases and
+      prereleases never touch them. Any failure leaves `latest.json` on the previous release.
+3. Caddy serves `https://awid.dev/install.ps1`, `https://awid.dev/install.sh`, and `https://awid.dev/releases/*`
+   from the container (exact `awid.dev` host only; on tunnel subdomains these paths belong to the developer's app).
+   The gateway answers 404 for them, so a misrouted request never returns the dashboard's HTML to `irm | iex` or
+   `curl | sh`.
 
 To publish an existing release again (backfill, or a retry after a failure): Actions → **Publish release to
 awid.dev** → Run workflow, branch `main` → the tag. The same checks apply (a successful `release.yml` run must exist
-for the tag's commit). It is safe to repeat. It publishes the installer from `main`. Started from any other branch
+for the tag's commit). It is safe to repeat. It publishes the installers from `main`. Started from any other branch
 it does nothing: the job is skipped, and its token's subject would not be trusted by Azure anyway.
 
 ## Layout of the `releases` container
@@ -48,10 +57,20 @@ it does nothing: the job is skipped, and its token's subject would not be truste
 | Blob | Cache-Control | Written |
 |---|---|---|
 | `install.ps1` | `no-cache` | when a release becomes latest |
+| `install.sh` | `no-cache` | when a release becomes latest |
 | `latest.json` | `no-cache` | last, when a release becomes latest |
 | `v/X.Y.Z/awid-X.Y.Z-win-x64.zip` | `public, max-age=31536000, immutable` | once |
 | `v/X.Y.Z/awid-X.Y.Z-win-x64.zip.sha256` | same | once |
+| `v/X.Y.Z/awid-X.Y.Z-linux-x64.tar.gz` | same | once |
+| `v/X.Y.Z/awid-X.Y.Z-linux-x64.tar.gz.sha256` | same | once |
+| `v/X.Y.Z/awid-X.Y.Z-linux-arm64.tar.gz` | same | once |
+| `v/X.Y.Z/awid-X.Y.Z-linux-arm64.tar.gz.sha256` | same | once |
+| `v/X.Y.Z/awid-X.Y.Z-osx-x64.tar.gz` | same | once |
+| `v/X.Y.Z/awid-X.Y.Z-osx-x64.tar.gz.sha256` | same | once |
+| `v/X.Y.Z/awid-X.Y.Z-osx-arm64.tar.gz` | same | once |
+| `v/X.Y.Z/awid-X.Y.Z-osx-arm64.tar.gz.sha256` | same | once |
 | `v/X.Y.Z/install.ps1` | same | once (the installer published with that release) |
+| `v/X.Y.Z/install.sh` | same | once (the installer published with that release) |
 | `v/X.Y.Z/manifest.json` | same | once, after the other files of the version |
 
 `manifest.json` and `latest.json`:
@@ -62,12 +81,31 @@ it does nothing: the job is skipped, and its token's subject would not be truste
   "version": "0.1.1",
   "tag": "v0.1.1",
   "prerelease": false,
-  "files": [ { "name": "awid-0.1.1-win-x64.zip", "os": "windows", "arch": "x64", "size": 12345678, "sha256": "<64 hex>" } ]
+  "files": [
+    { "name": "awid-0.1.1-linux-arm64.tar.gz", "os": "linux",   "arch": "arm64", "size": 27262976, "sha256": "<64 hex>" },
+    { "name": "awid-0.1.1-linux-x64.tar.gz",   "os": "linux",   "arch": "x64",   "size": 28311552, "sha256": "<64 hex>" },
+    { "name": "awid-0.1.1-osx-arm64.tar.gz",   "os": "darwin",  "arch": "arm64", "size": 30408704, "sha256": "<64 hex>" },
+    { "name": "awid-0.1.1-osx-x64.tar.gz",     "os": "darwin",  "arch": "x64",   "size": 29360128, "sha256": "<64 hex>" },
+    { "name": "awid-0.1.1-win-x64.zip",         "os": "windows", "arch": "x64",   "size": 31457280, "sha256": "<64 hex>" }
+  ]
 }
 ```
 
-The manifest names files, never URLs: `install.ps1` builds every URL from `https://awid.dev/releases`, the version
-and the file name, and requires the manifest's checksum and size to agree with the `.sha256` file and the download.
+The files array is sorted alphabetically by name. The manifest names files, never URLs: both installers build every
+URL from `https://awid.dev/releases`, the version and the file name, and require the manifest's checksum and size to
+agree with the `.sha256` file and the download.
+
+## macOS Gatekeeper
+
+The macOS builds are unsigned. Gatekeeper will block the binary on first run with a message that awid cannot be
+opened because it is from an unidentified developer. The installer prints a note:
+
+```sh
+xattr -d com.apple.quarantine ~/.local/bin/awid
+```
+
+Or allow it in **System Settings → Privacy & Security**. Authenticode signing for Windows and Apple code signing
+with notarization for macOS are the natural next step once the product is public.
 
 ## Access
 
@@ -98,7 +136,8 @@ and the file name, and requires the manifest's checksum and size to agree with t
 
 ## Integrity, and its limit
 
-The archive is checked against its `.sha256`, against the manifest, and by size; the zip must hold only
-`awid.exe`, whose reported version must match. This catches corrupted, truncated and mismatched downloads. All of
-these come from the same storage account, so they do not protect against someone who can write to it: that is
-what the narrow role and OIDC-only access are for. Signing `awid.exe` (Authenticode) would be the next step.
+Each archive is checked against its `.sha256`, against the manifest, and by size; the zip must hold only `awid.exe`
+and each tar.gz must hold only `awid` (with the execute bit set), whose reported version must match. This catches
+corrupted, truncated and mismatched downloads. All of these come from the same storage account, so they do not
+protect against someone who can write to it: that is what the narrow role and OIDC-only access are for. Signing
+`awid.exe` (Authenticode) and notarizing the macOS binaries would be the next step.

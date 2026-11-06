@@ -20,7 +20,7 @@ public sealed class CaddyfileTests
         Assert.Contains("host {$PUBLIC_DOMAIN}", matcher);
         Assert.DoesNotContain("*", Regex.Match(matcher, @"host ([^\n]+)").Groups[1].Value);   // never *.{$PUBLIC_DOMAIN}
         Assert.Single(Regex.Matches(matcher, @"^\s*host ", RegexOptions.Multiline));
-        Assert.Contains("path /install.ps1 /releases/*", matcher);
+        Assert.Contains("path /install.ps1 /install.sh /releases/*", matcher);
 
         // The site block covers the tunnel hosts too; nothing else may route to storage.
         Assert.Single(Regex.Matches(Caddyfile, @"RELEASES_ORIGIN"));
@@ -44,8 +44,9 @@ public sealed class CaddyfileTests
         var handler = Block("handle @distribution");
         Assert.Contains("@readonly method GET HEAD", handler);
         Assert.Contains("respond 405", handler);
-        // install.ps1 maps into the container; every query string (comp=list, SAS, ...) is dropped.
+        // Both installers and /releases/* map into the container; every query string is dropped.
         Assert.Contains("rewrite /install.ps1 /releases/install.ps1?", handler);
+        Assert.Contains("rewrite /install.sh /releases/install.sh?", handler);
         Assert.Contains("rewrite * {path}?", handler);
         Assert.Contains("reverse_proxy https://{$RELEASES_ORIGIN}", handler);
         Assert.Contains("header_up Host {upstream_hostport}", handler);

@@ -1,10 +1,10 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 runs the .NET tests on Linux against PostgreSQL 18, then builds the
-# Windows x64 CLI and publishes it as a (private) GitHub Release. When this workflow succeeds,
-# publish-release.yml (workflow_run, in the context of main) copies the release to https://awid.dev/releases.
+# Pushing a tag such as v0.1.0 runs the .NET tests on Linux against PostgreSQL 18, validates the tag, then
+# builds self-contained single-file binaries for every target platform and publishes them as a (private)
+# GitHub Release. When this workflow succeeds, publish-release.yml (workflow_run, in the context of main)
+# copies the release to https://awid.dev/releases.
 # This workflow has no Azure access and no id-token permission: it runs for a tag, and Azure trusts main only.
-# install.ps1 downloads awid-<version>-win-x64.zip from there and verifies it against the .sha256 file next to it.
 on:
   push:
     tags: ['v*']
@@ -64,16 +64,13 @@ jobs:
           path: TestResults
           retention-days: 7
 
-  build:
-    name: Build the Windows x64 AWID CLI
-    needs: test                     # the CLI is only built once the PostgreSQL tests have all run and passed
-    runs-on: windows-latest
-    timeout-minutes: 30
+  validate:
+    name: Validate tag and version
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.version.outputs.version }}
-    defaults:
-      run:
-        shell: pwsh
     steps:
       - uses: actions/checkout@v5
         with:
@@ -82,42 +79,82 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
-
       - name: Check the tag (format, matches the CLI version, commit is on main)
         id: version
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          if ($tag -notmatch '^v(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') {
-            "::error::Tag '$tag' is not of the form v<major>.<minor>.<patch>[-<prerelease>]."; exit 1
-          }
-          $version = $Matches[1]
-          $projectVersion = (dotnet msbuild Awid.Cli/Awid.Cli.csproj -getProperty:Version).Trim()
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          if ($projectVersion -ne $version) {
-            "::error::Tag $tag does not match <Version>$projectVersion</Version> in Awid.Cli/Awid.Cli.csproj. Update the project version first."; exit 1
-          }
-          git merge-base --is-ancestor $env:GITHUB_SHA origin/main
-          if ($LASTEXITCODE -ne 0) { "::error::The tagged commit is not on main. Release only reviewed commits from main."; exit 1 }
-          "version=$version" >> $env:GITHUB_OUTPUT
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            echo "::error::Tag '$tag' is not of the form v<major>.<minor>.<patch>[-<prerelease>]."
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          project_version=$(dotnet msbuild Awid.Cli/Awid.Cli.csproj -getProperty:Version | xargs)
+          if [ "$project_version" != "$version" ]; then
+            echo "::error::Tag $tag does not match <Version>$project_version</Version> in Awid.Cli/Awid.Cli.csproj. Update the project version first."
+            exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::The tagged commit is not on main. Release only reviewed commits from main."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - run: dotnet test Awid.slnx -c Release
+  build:
+    name: Build ${{ matrix.rid }}
+    needs: validate
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: linux-arm64
+            os: ubuntu-latest
+          - rid: osx-x64
+            os: macos-latest
+          - rid: osx-arm64
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      RID: ${{ matrix.rid }}
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      # Windows tests cover DPAPI-based credential storage, which is Windows-only.
+      - name: Run .NET tests (Windows — DPAPI and other Windows-specific code paths)
+        if: matrix.rid == 'win-x64'
+        run: dotnet test Awid.slnx -c Release
+        shell: pwsh
 
       - name: Publish a self-contained single-file executable
+        shell: bash
         run: >
-          dotnet publish Awid.Cli/Awid.Cli.csproj -c Release -r win-x64
+          dotnet publish Awid.Cli/Awid.Cli.csproj -c Release -r "$RID"
           --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
           -p:DebugType=none -p:DebugSymbols=false
-          -o publish/win-x64
+          -o "publish/$RID"
+
+      # ---- Windows: package as ZIP ----
 
       - name: Package awid-<version>-win-x64.zip and its SHA-256 checksum
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
         run: |
           $files = @(Get-ChildItem publish/win-x64 -Recurse -File)
           if ($files.Count -ne 1 -or $files[0].Name -cne 'awid.exe') {
-            "::error::Expected only awid.exe in the publish output, found: $($files.Name -join ', ')"; exit 1
+            "::error::Expected only awid.exe in publish/win-x64, found: $($files.Name -join ', ')"; exit 1
           }
 
           $stage = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'stage')
@@ -141,36 +178,90 @@ jobs:
           Get-ChildItem $dist | Format-Table Name, Length
           "SHA-256: $hash"
 
+      # ---- Linux / macOS: package as tar.gz ----
+
+      - name: Package awid-<version>-${{ matrix.rid }}.tar.gz and its SHA-256 checksum
+        if: matrix.rid != 'win-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="publish/$RID/awid"
+          if [ ! -f "$binary" ]; then
+            echo "::error::Expected $binary, not found."; exit 1
+          fi
+          chmod +x "$binary"
+
+          # Verify: run --version on native targets; check ELF/Mach-O arch on cross-compiled targets.
+          case "$RID" in
+            linux-x64)
+              reported=$("$binary" --version)
+              [[ "$reported" == "awid $VERSION "* ]] || { echo "::error::awid --version printed '$reported', expected $VERSION."; exit 1; }
+              echo "$reported"
+              ;;
+            linux-arm64)
+              # Cross-compiled on x64; cannot run the binary natively.
+              file "$binary" | grep -q 'ELF 64-bit.*aarch64' \
+                || { echo "::error::$binary is not an ELF AArch64 binary ($(file "$binary"))."; exit 1; }
+              file "$binary"
+              ;;
+            osx-arm64)
+              reported=$("$binary" --version)
+              [[ "$reported" == "awid $VERSION "* ]] || { echo "::error::awid --version printed '$reported', expected $VERSION."; exit 1; }
+              echo "$reported"
+              ;;
+            osx-x64)
+              # Cross-compiled on Apple Silicon; cannot run the x64 binary natively.
+              file "$binary" | grep -qE 'Mach-O 64-bit.*x86_64' \
+                || { echo "::error::$binary is not a Mach-O x86_64 binary ($(file "$binary"))."; exit 1; }
+              file "$binary"
+              ;;
+          esac
+
+          mkdir -p dist
+          name="awid-$VERSION-$RID.tar.gz"
+          tar czf "dist/$name" -C "publish/$RID" awid
+          if command -v sha256sum >/dev/null 2>&1; then
+            hash=$(sha256sum "dist/$name" | cut -d' ' -f1)
+          else
+            hash=$(shasum -a 256 "dist/$name" | cut -d' ' -f1)
+          fi
+          printf '%s  %s\n' "$hash" "$name" > "dist/$name.sha256"
+          ls -la dist/
+          echo "SHA-256: $hash"
+
       - uses: actions/upload-artifact@v5
         with:
-          name: awid-win-x64
+          name: awid-dist-${{ matrix.rid }}
           path: dist/
           if-no-files-found: error
           retention-days: 7
 
   release:
     name: Create the GitHub Release
-    needs: build
+    needs: [validate, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write               # only this job can create the release
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: awid-win-x64
+          pattern: awid-dist-*
           path: dist
+          merge-multiple: true
 
-      - name: Create the release and attach the archive
+      - name: Verify all checksums and create the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          (cd dist && sha256sum --check --strict "awid-$VERSION-win-x64.zip.sha256")
+          (cd dist && sha256sum --check --strict *.sha256)
           prerelease=()
           case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          mapfile -t files < <(find dist -type f | sort)
           # Fails if a release for this tag already exists: published assets are never replaced.
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
@@ -178,5 +269,4 @@ jobs:
             --title "AWID CLI $VERSION" \
             --generate-notes \
             "${prerelease[@]}" \
-            "dist/awid-$VERSION-win-x64.zip" \
-            "dist/awid-$VERSION-win-x64.zip.sha256"
+            "${files[@]}"

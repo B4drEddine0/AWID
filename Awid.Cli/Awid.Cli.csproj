@@ -14,7 +14,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>awid</ToolCommandName>
     <PackageId>Awid.Cli</PackageId>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <Description>AWID CLI: expose a local HTTP application through a public URL via an AWID gateway.</Description>
   </PropertyGroup>
 

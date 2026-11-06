@@ -15,6 +15,7 @@ namespace Awid.Tests.Release;
 public sealed class PublishWorkflowJqTests
 {
     private const string Tag = "v0.1.0";
+    private const string Version = "0.1.0";
     private const string Zip = "awid-0.1.0-win-x64.zip";
     private const string RunStarted = "2026-11-04T09:58:12Z";
     private const string RunFinished = "2026-11-04T10:06:40Z";
@@ -24,10 +25,10 @@ public sealed class PublishWorkflowJqTests
 
     private static readonly string Workflow = File.ReadAllText(RepoFile(".github/workflows/publish-release.yml")).ReplaceLineEndings("\n");
 
-    // ---- the GitHub Release: exactly the two uploaded files ----
+    // ---- the GitHub Release: exactly the ten uploaded files (5 platforms × archive + checksum) ----
 
     [JqFact]
-    public void Release_files_check_accepts_the_two_uploaded_files_next_to_the_source_code_links()
+    public void Release_files_check_accepts_the_ten_uploaded_files_next_to_the_source_code_links()
     {
         var release = Release();
         Assert.NotNull(release["zipball_url"]);   // what the "Source code" links are: release fields, not assets
@@ -39,7 +40,7 @@ public sealed class PublishWorkflowJqTests
 
     [JqTheory]
     [MemberData(nameof(WrongFiles))]
-    public void Release_files_check_rejects_anything_but_exactly_the_two_uploaded_files(string change)
+    public void Release_files_check_rejects_anything_but_exactly_the_ten_uploaded_files(string change)
     {
         var release = Release();
         var assets = release["assets"]!.AsArray();
@@ -185,12 +186,19 @@ public sealed class PublishWorkflowJqTests
         ["prerelease"] = false,
         ["created_at"] = "2026-11-04T09:58:00Z",
         ["published_at"] = "2026-11-04T10:05:30Z",
-        ["assets"] = new JsonArray(Asset(Zip, size: 31457280), Asset(Zip + ".sha256", size: 89)),
+        ["assets"] = new JsonArray(
+            Asset(Zip, size: 31457280), Asset(Zip + ".sha256", size: 89),
+            Asset(TarGz("linux-x64"), size: 28311552), Asset(TarGz("linux-x64") + ".sha256", size: 93),
+            Asset(TarGz("linux-arm64"), size: 27262976), Asset(TarGz("linux-arm64") + ".sha256", size: 95),
+            Asset(TarGz("osx-x64"), size: 29360128), Asset(TarGz("osx-x64") + ".sha256", size: 91),
+            Asset(TarGz("osx-arm64"), size: 30408704), Asset(TarGz("osx-arm64") + ".sha256", size: 93)),
         // The "Source code (zip)" and "Source code (tar.gz)" links on the release page.
         ["tarball_url"] = $"https://api.github.com/repos/{Repo}/tarball/{Tag}",
         ["zipball_url"] = $"https://api.github.com/repos/{Repo}/zipball/{Tag}",
         ["body"] = "**Full Changelog**: ...",
     };
+
+    private static string TarGz(string rid) => $"awid-{Version}-{rid}.tar.gz";
 
     private static JsonObject Asset(string name, long size = 100) => new()
     {
@@ -246,7 +254,7 @@ public sealed class PublishWorkflowJqTests
     // ---- running the workflow's own programs ----
 
     private static int FilesCheck(JsonObject release) =>
-        Jq(release, Program("jq -e --arg zip \"awid-$version-win-x64.zip\""), "-e", "--arg", "zip", Zip).Exit;
+        Jq(release, Program("jq -e --arg v \"$version\""), "-e", "--arg", "v", Version).Exit;
 
     private static int ProvenanceCheck(JsonObject release) =>
         Jq(release, Program("jq -e --arg from \"$run_started\" --arg to \"$run_finished\""), "-e", "--arg", "from", RunStarted, "--arg", "to", RunFinished).Exit;

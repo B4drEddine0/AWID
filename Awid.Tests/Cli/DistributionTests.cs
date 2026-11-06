@@ -13,8 +13,10 @@ public sealed class DistributionTests
     public void Installer_and_release_workflow_agree_on_the_asset_names()
     {
         var installer = File.ReadAllText(RepoFile("install.ps1"));
+        var installerSh = File.ReadAllText(RepoFile("install.sh"));
         var workflow = File.ReadAllText(RepoFile(".github/workflows/release.yml"));
 
+        // Windows installer and workflow
         Assert.Contains("$archiveName = \"awid-$releaseVersion-win-$arch.zip\"", installer);
         Assert.Contains("$checksumName = \"$archiveName.sha256\"", installer);
         Assert.Contains("$name = \"awid-$env:VERSION-win-x64.zip\"", workflow);
@@ -22,6 +24,14 @@ public sealed class DistributionTests
         Assert.Contains("Join-Path $stage 'awid.exe'", workflow);
         Assert.Contains("$ExeName = 'awid.exe'", installer);
         Assert.Contains(@"Join-Path $env:LOCALAPPDATA 'AWID\bin'", installer);
+
+        // Unix installer and workflow
+        Assert.Contains("archive_name=\"awid-$release_version-$PLATFORM_RID.tar.gz\"", installerSh);
+        Assert.Contains("checksum_name=\"$archive_name.sha256\"", installerSh);
+        Assert.Contains("name=\"awid-$VERSION-$RID.tar.gz\"", workflow);
+        Assert.Contains("printf '%s  %s\\n' \"$hash\" \"$name\"", workflow);
+        Assert.Contains("EXE_NAME='awid'", installerSh);
+        Assert.Contains("${HOME:-/tmp}/.local/bin", installerSh);
     }
 
     [Fact]
@@ -103,6 +113,12 @@ public sealed class DistributionTests
         Assert.Contains("-p:PublishSingleFile=true", text);
         Assert.Contains("--self-contained true", text);
         Assert.Contains("tags: ['v*']", text);
+        // All five target platforms are in the matrix.
+        Assert.Contains("win-x64", text);
+        Assert.Contains("linux-x64", text);
+        Assert.Contains("linux-arm64", text);
+        Assert.Contains("osx-x64", text);
+        Assert.Contains("osx-arm64", text);
     }
 
     [Fact]
@@ -182,10 +198,11 @@ public sealed class DistributionTests
             Assert.Contains(condition, text);
         Assert.Contains("gh api \"repos/$repo/compare/$sha...main\"", text);
         Assert.Contains(".draft == false and .prerelease == $pre", text);
-        // Exactly the two release files, all uploaded. Both sides parenthesised: "|" binds loosest in jq, and without
-        // them ".assets" was evaluated on the list of names, so the check failed for every release
-        // (PublishWorkflowJqTests runs these programs).
-        Assert.Contains("'((.assets | map(.name) | sort) == ([$zip, $zip + \".sha256\"] | sort))\n             and (.assets | all(.state == \"uploaded\"))'", text);
+        // Exactly the ten release files (five platforms × archive + checksum), all uploaded. Both sides parenthesised:
+        // "|" binds loosest in jq, and without them ".assets" was evaluated on the list of names, so the check failed
+        // for every release (PublishWorkflowJqTests runs these programs).
+        Assert.Contains("\"win-x64.zip\",\"linux-x64.tar.gz\",\"linux-arm64.tar.gz\",\"osx-x64.tar.gz\",\"osx-arm64.tar.gz\"", text);
+        Assert.Contains("($plat | map(. as $p | [\"awid-\\($v)-\\($p)\", \"awid-\\($v)-\\($p).sha256\"]) | flatten | sort)", text);
         Assert.DoesNotContain("| sort == (", text);
         // Asset provenance: uploaded by GitHub Actions within the upstream run, not changed since.
         Assert.Contains(".uploader.login == \"github-actions[bot]\"", text);
@@ -218,6 +235,7 @@ public sealed class DistributionTests
         Assert.DoesNotMatch(@"(?i)client-secret|AZURE_CREDENTIALS|secrets\.AZURE|account-key|sas", text);
         Assert.Contains("echo \"::add-mask::$token\"", text);
         Assert.Contains("--installer install.ps1", text);
+        Assert.Contains("--installer-sh install.sh", text);
         Assert.Contains("group: publish-releases", text);
         Assert.Contains("cancel-in-progress: false", text);
     }

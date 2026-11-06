@@ -6,7 +6,7 @@ using Awid.Release;
 
 if (args.Length == 0 || args[0] != "publish")
 {
-    Console.Error.WriteLine("usage: awid-release publish --tag <vX.Y.Z> --dist <dir> --installer <install.ps1> --container-url <url> [--public-url <url>]");
+    Console.Error.WriteLine("usage: awid-release publish --tag <vX.Y.Z> --dist <dir> --installer <install.ps1> [--installer-sh <install.sh>] --container-url <url> [--public-url <url>]");
     return 2;
 }
 
@@ -26,12 +26,13 @@ try
     var containerUrl = new Uri(Require("container-url"));
     if (containerUrl.Scheme != Uri.UriSchemeHttps || containerUrl.Query.Length > 0) throw new ReleaseException("--container-url must be an https URL without a query string.");
     Uri? publicUrl = options.TryGetValue("public-url", out var p) && p.Length > 0 ? new Uri(p) : null;
+    string? posixInstallerPath = options.TryGetValue("installer-sh", out var pish) && pish.Length > 0 ? pish : null;
     var token = Environment.GetEnvironmentVariable("AWID_STORAGE_TOKEN");
     if (string.IsNullOrWhiteSpace(token)) throw new ReleaseException("AWID_STORAGE_TOKEN is not set.");
 
     using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
     var publisher = new Publisher(new BlobContainer(http, containerUrl, token), Console.WriteLine);
-    var result = await publisher.PublishAsync(new PublishRequest(tag[1..], tag, Require("dist"), Require("installer"), publicUrl));
+    var result = await publisher.PublishAsync(new PublishRequest(tag[1..], tag, Require("dist"), Require("installer"), posixInstallerPath, publicUrl));
     Console.WriteLine($"Published {result.Version}: {result.Created.Count} new, {result.AlreadyPresent.Count} already present, latest.json: {result.Latest}.");
     return 0;
 }

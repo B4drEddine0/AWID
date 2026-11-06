@@ -1,8 +1,9 @@
 name: Publish release to awid.dev
 
-# Copies a published (private) GitHub Release to the public distribution behind https://awid.dev/releases and
-# https://awid.dev/install.ps1 (docs/distribution.md). Publishing the same release twice is harmless: files that
-# are already there must match byte for byte, and latest.json never moves backwards.
+# Copies a published (private) GitHub Release to the public distribution behind https://awid.dev/releases,
+# https://awid.dev/install.ps1 and https://awid.dev/install.sh (docs/distribution.md). Publishing the same
+# release twice is harmless: files that are already there must match byte for byte, and latest.json never
+# moves backwards.
 #
 # Two triggers, both running in the context of main:
 #   * workflow_run: after a "Release" run (release.yml, a v* tag push) completes. GitHub runs this file as it is on
@@ -29,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  # One publish at a time across all tags: latest.json and install.ps1 are shared.
+  # One publish at a time across all tags: latest.json and the installers are shared.
   group: publish-releases
   cancel-in-progress: false
 
@@ -105,7 +106,7 @@ jobs:
           echo "Upstream Release run: $run_id ($run_started to $run_finished), tag $TAG at $sha"
 
           # The GitHub Release itself: published, for this tag, flagged as a prerelease exactly when the version is
-          # one, with exactly the two expected files.
+          # one, with exactly the ten expected files (five platforms × archive + checksum).
           prerelease=false; case "$version" in *-*) prerelease=true ;; esac
           gh api "repos/$repo/releases/tags/$TAG" > "$RUNNER_TEMP/release.json" || fail "There is no GitHub Release for $TAG."
           jq -e --arg tag "$TAG" --argjson pre "$prerelease" \
@@ -113,11 +114,13 @@ jobs:
             || fail "The GitHub Release for $TAG is a draft, or its tag or prerelease flag is wrong."
           # GitHub's "Source code" archives are not assets (they are the release's zipball_url and tarball_url), so
           # .assets holds only uploaded files. Each side is parenthesised: "|" binds loosest in jq.
-          jq -e --arg zip "awid-$version-win-x64.zip" \
-            '((.assets | map(.name) | sort) == ([$zip, $zip + ".sha256"] | sort))
-             and (.assets | all(.state == "uploaded"))' "$RUNNER_TEMP/release.json" > /dev/null \
-            || fail "The GitHub Release for $TAG must have exactly awid-$version-win-x64.zip and its .sha256."
-          # Provenance: both files were uploaded by the upstream run itself (GitHub Actions, inside that run's time
+          jq -e --arg v "$version" \
+            '["win-x64.zip","linux-x64.tar.gz","linux-arm64.tar.gz","osx-x64.tar.gz","osx-arm64.tar.gz"] as $plat
+             | ((.assets | map(.name) | sort)
+                == ($plat | map(. as $p | ["awid-\($v)-\($p)", "awid-\($v)-\($p).sha256"]) | flatten | sort))
+               and (.assets | all(.state == "uploaded"))' "$RUNNER_TEMP/release.json" > /dev/null \
+            || fail "The GitHub Release for $TAG must have exactly the ten release files (five platforms × archive + checksum), all uploaded."
+          # Provenance: all files were uploaded by the upstream run itself (GitHub Actions, inside that run's time
           # window) and not changed since. An asset replaced or re-uploaded later by anyone fails here.
           jq -e --arg from "$run_started" --arg to "$run_finished" \
             '.assets | all(.uploader.login == "github-actions[bot]"
@@ -125,8 +128,8 @@ jobs:
               and (.updated_at | fromdateiso8601) <= ($to | fromdateiso8601))' "$RUNNER_TEMP/release.json" > /dev/null \
             || fail "The files of the GitHub Release for $TAG were not uploaded by Release run $run_id, or changed after it."
 
-      # The installer and the publishing tool come from main (this run's commit), never from the tagged commit,
-      # so a backfill of an old release publishes the current installer.
+      # The installers and the publishing tool come from main (this run's commit), never from the tagged commit,
+      # so a backfill of an old release publishes the current installers.
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -142,10 +145,10 @@ jobs:
           version="${TAG#v}"
           # Downloaded by tag from this repository's release only; no URL comes from any input.
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
-            --pattern "awid-$version-win-x64.zip" --pattern "awid-$version-win-x64.zip.sha256"
-          (cd dist && sha256sum --check --strict "awid-$version-win-x64.zip.sha256")
+            --pattern "awid-$version-*"
+          (cd dist && sha256sum --check --strict *.sha256)
           # GitHub records a SHA-256 digest for each uploaded asset; where it has one, the download must match it.
-          for name in "awid-$version-win-x64.zip" "awid-$version-win-x64.zip.sha256"; do
+          for name in $(jq -r '.assets[].name' "$RUNNER_TEMP/release.json"); do
             digest=$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest // empty' "$RUNNER_TEMP/release.json")
             if [ -n "$digest" ]; then
               [ "$digest" = "sha256:$(sha256sum "dist/$name" | cut -d' ' -f1)" ] \
@@ -193,6 +196,6 @@ jobs:
           # A short-lived token for Blob Storage only. Masked before use; never echoed.
           token=$(az account get-access-token --resource https://storage.azure.com/ --query accessToken --output tsv)
           echo "::add-mask::$token"
-          args=(publish --tag "$TAG" --dist dist --installer install.ps1 --container-url "$CONTAINER_URL")
+          args=(publish --tag "$TAG" --dist dist --installer install.ps1 --installer-sh install.sh --container-url "$CONTAINER_URL")
           if [ -n "$PUBLIC_URL" ]; then args+=(--public-url "$PUBLIC_URL"); fi
           AWID_STORAGE_TOKEN="$token" dotnet run --project Awid.Release -c Release -- "${args[@]}"
