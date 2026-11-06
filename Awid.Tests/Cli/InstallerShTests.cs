@@ -153,6 +153,103 @@ public sealed class InstallerShTests
         Assert.True(listAt < extractAt, "tar tzf must run before tar xzf");
     }
 
+    // Extracts the lines of a named sh function from Code (comment lines already stripped).
+    private static string ExtractShFunction(string name)
+    {
+        var lines = Code.Split('\n');
+        var startIdx = Array.FindIndex(lines, l => Regex.IsMatch(l, $@"^{Regex.Escape(name)}\(\)"));
+        if (startIdx < 0) return string.Empty;
+        var sb = new System.Text.StringBuilder();
+        int depth = 0;
+        for (var i = startIdx; i < lines.Length; i++)
+        {
+            sb.Append(lines[i]).Append('\n');
+            foreach (var ch in lines[i]) { if (ch == '{') depth++; else if (ch == '}') depth--; }
+            if (i > startIdx && depth == 0) break;
+        }
+        return sb.ToString();
+    }
+
+    [Fact]
+    public void Installer_writes_to_shell_specific_config_before_dot_profile()
+    {
+        // shell_config_files must list zsh-specific and bash-specific files before .profile,
+        // so the installer never writes only to .profile (which zsh does not source by default).
+        var func = ExtractShFunction("shell_config_files");
+        Assert.False(string.IsNullOrEmpty(func), "shell_config_files function not found");
+
+        // For zsh: ~/.zshrc must appear before ~/.profile.
+        var zshrcIdx = func.IndexOf(".zshrc", StringComparison.Ordinal);
+        var profileAfterZsh = func.IndexOf(".profile", zshrcIdx >= 0 ? zshrcIdx : 0, StringComparison.Ordinal);
+        Assert.True(zshrcIdx >= 0, ".zshrc not in shell_config_files");
+        Assert.True(profileAfterZsh > zshrcIdx, ".profile must come after .zshrc in zsh branch");
+
+        // For bash on Linux: .bashrc must appear before .profile.
+        // The Linux path is under '*)', so find the closing of the Darwin branch first.
+        var darwinIdx = func.IndexOf("Darwin)", StringComparison.Ordinal);
+        Assert.True(darwinIdx >= 0, "Darwin branch not in shell_config_files bash section");
+        var linuxBranchStart = func.IndexOf(";;", darwinIdx, StringComparison.Ordinal);
+        Assert.True(linuxBranchStart >= 0, "Linux branch not found after Darwin branch");
+        var linuxBranch = func[linuxBranchStart..];
+        var bashrcInLinux = linuxBranch.IndexOf(".bashrc", StringComparison.Ordinal);
+        var profileInLinux = linuxBranch.IndexOf(".profile", StringComparison.Ordinal);
+        Assert.True(bashrcInLinux >= 0, ".bashrc not in Linux bash branch");
+        Assert.True(profileInLinux > bashrcInLinux, ".profile must come after .bashrc in Linux bash branch");
+    }
+
+    [Fact]
+    public void Installer_on_macos_bash_prioritizes_bash_profile_over_bashrc()
+    {
+        // macOS Terminal opens login shells, which read ~/.bash_profile, not ~/.bashrc.
+        // The Darwin branch must list ~/.bash_profile before ~/.bashrc.
+        var func = ExtractShFunction("shell_config_files");
+        Assert.False(string.IsNullOrEmpty(func), "shell_config_files function not found");
+
+        var darwinIdx = func.IndexOf("Darwin)", StringComparison.Ordinal);
+        Assert.True(darwinIdx >= 0, "Darwin branch not in shell_config_files");
+        // End of Darwin branch is the first ;; after the Darwin) line.
+        var darwinBranchEnd = func.IndexOf(";;", darwinIdx, StringComparison.Ordinal);
+        Assert.True(darwinBranchEnd >= 0, "Darwin branch end not found");
+        var darwinBranch = func[darwinIdx..darwinBranchEnd];
+
+        var bashProfileIdx = darwinBranch.IndexOf(".bash_profile", StringComparison.Ordinal);
+        var bashrcIdx = darwinBranch.IndexOf(".bashrc", StringComparison.Ordinal);
+        var profileIdx = darwinBranch.IndexOf(".profile", StringComparison.Ordinal);
+        Assert.True(bashProfileIdx >= 0, ".bash_profile not in Darwin branch");
+        Assert.True(bashrcIdx >= 0, ".bashrc not in Darwin branch");
+        Assert.True(profileIdx >= 0, ".profile not in Darwin branch");
+        Assert.True(bashProfileIdx < bashrcIdx, ".bash_profile must come before .bashrc on Darwin");
+        Assert.True(bashrcIdx < profileIdx, ".bashrc must come before .profile on Darwin");
+    }
+
+    [Fact]
+    public void Installer_checks_whether_install_dir_is_already_in_path_before_writing_config()
+    {
+        // A dir_in_path helper must exist and must be called inside add_to_path.
+        Assert.Contains("dir_in_path()", Code);
+        Assert.Contains("dir_in_path \"$dir\"", Code);
+        // It must split PATH on ':' (IFS=:) to compare components exactly.
+        Assert.Contains("IFS=:", Code);
+        // add_to_path must call dir_in_path before attempting to write to any config file.
+        var addFuncMatch = Regex.Match(Code, @"add_to_path\(\)[^}]+\}", RegexOptions.Singleline);
+        Assert.True(addFuncMatch.Success, "add_to_path function not found");
+        var addFunc = addFuncMatch.Value;
+        var dirCheckAt = addFunc.IndexOf("dir_in_path", StringComparison.Ordinal);
+        var writeAt = addFunc.IndexOf("AWID installer", StringComparison.Ordinal);
+        Assert.True(dirCheckAt >= 0, "dir_in_path call not found inside add_to_path");
+        Assert.True(writeAt >= 0, "AWID installer write not found inside add_to_path");
+        Assert.True(dirCheckAt < writeAt, "dir_in_path must be checked before writing config");
+    }
+
+    [Fact]
+    public void Installer_prints_restart_instructions_after_writing_path_config()
+    {
+        // After writing the PATH export, the installer must tell the user how to activate it.
+        Assert.Contains("new terminal", Code);
+        // It must also offer an inline source command.
+        Assert.Contains(". %s", Code);
+    }
+
     private static string RepoFile(string relativePath, [CallerFilePath] string thisFile = "") =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", relativePath));
 }

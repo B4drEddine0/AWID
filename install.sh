@@ -209,42 +209,76 @@ path_line() {
 }
 
 shell_config_files() {
-    # Returns a space-separated list of config files to update, based on $SHELL.
-    files="${HOME:-/nonexistent}/.profile"
+    # Returns a space-separated list of config files to update, in priority order.
+    # Shell-specific files come first; .profile is the POSIX fallback that zsh does not source by default.
+    # On macOS, bash login shells read ~/.bash_profile (not ~/.bashrc), so it comes first on Darwin.
     shell_name=$(basename "${SHELL:-/bin/sh}" 2>/dev/null || printf 'sh')
+    _os=$(uname -s 2>/dev/null || printf '')
     case "$shell_name" in
-        bash) files="$files ${HOME:-/nonexistent}/.bashrc ${HOME:-/nonexistent}/.bash_profile" ;;
-        zsh)  files="$files ${HOME:-/nonexistent}/.zshrc" ;;
+        bash)
+            case "$_os" in
+                Darwin) printf '%s' "${HOME:-/nonexistent}/.bash_profile ${HOME:-/nonexistent}/.bashrc ${HOME:-/nonexistent}/.profile" ;;
+                *)      printf '%s' "${HOME:-/nonexistent}/.bashrc ${HOME:-/nonexistent}/.bash_profile ${HOME:-/nonexistent}/.profile" ;;
+            esac
+            ;;
+        zsh)  printf '%s' "${HOME:-/nonexistent}/.zshrc ${HOME:-/nonexistent}/.profile" ;;
+        *)    printf '%s' "${HOME:-/nonexistent}/.profile" ;;
     esac
-    printf '%s' "$files"
+}
+
+dir_in_path() {
+    # Returns 0 if dir is an exact component of PATH, 1 otherwise.
+    dir="$1"
+    old_ifs="$IFS"; IFS=:
+    for component in $PATH; do
+        if [ "$component" = "$dir" ]; then
+            IFS="$old_ifs"; return 0
+        fi
+    done
+    IFS="$old_ifs"; return 1
 }
 
 add_to_path() {
     dir="$1"
     line=$(path_line "$dir")
-    already=0
+
+    # 1. Already reachable in this session - nothing to do.
+    if dir_in_path "$dir"; then
+        step "$dir is already in PATH."
+        PATH="$dir:$PATH"; export PATH
+        return
+    fi
+
+    # 2. Already written to a config file by a previous install - just need a new shell.
     for f in $(shell_config_files); do
         if [ -f "$f" ] && grep -qF "AWID installer" "$f" 2>/dev/null; then
-            already=1; break
+            step "$dir is configured in $(basename "$f"). Open a new terminal or run:"
+            printf '    . %s\n' "$f"
+            PATH="$dir:$PATH"; export PATH
+            return
         fi
     done
-    if [ "$already" = "1" ]; then
-        step "$dir is already in your shell configuration."
-    else
-        added=0
-        for f in $(shell_config_files); do
-            dir_f=$(dirname "$f")
-            if [ -d "$dir_f" ]; then
-                printf '\n# Added by AWID installer\n%s\n' "$line" >> "$f" 2>/dev/null && added=1 && break
+
+    # 3. Try to write to the first writable config file.
+    added=0
+    added_to=''
+    for f in $(shell_config_files); do
+        dir_f=$(dirname "$f")
+        if [ -d "$dir_f" ]; then
+            if printf '\n# Added by AWID installer\n%s\n' "$line" >> "$f" 2>/dev/null; then
+                added=1; added_to="$f"; break
             fi
-        done
-        if [ "$added" = "1" ]; then
-            step "Added $dir to PATH in shell configuration."
-        else
-            warn "Could not update shell configuration. Add this to your shell's rc file manually:"
-            warn "  $line"
         fi
+    done
+    if [ "$added" = "1" ]; then
+        step "Added $dir to PATH in $added_to."
+        printf '    Run: . %s\n' "$added_to"
+        printf '    Or open a new terminal to use awid.\n'
+    else
+        warn "Could not update shell configuration. Add this to your shell's rc file manually:"
+        warn "  $line"
     fi
+
     # Update PATH for this session too.
     PATH="$dir:$PATH"
     export PATH
