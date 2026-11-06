@@ -212,7 +212,20 @@ shell_config_files() {
     # Returns a space-separated list of config files to update, in priority order.
     # Shell-specific files come first; .profile is the POSIX fallback that zsh does not source by default.
     # On macOS, bash login shells read ~/.bash_profile (not ~/.bashrc), so it comes first on Darwin.
-    shell_name=$(basename "${SHELL:-/bin/sh}" 2>/dev/null || printf 'sh')
+    #
+    # Detection uses $SHELL (the user's configured login shell).  When $SHELL is unset or a generic
+    # 'sh' - as can happen when the script is piped through 'curl ... | sh' - /etc/passwd is
+    # consulted as a fallback so that the correct RC file is selected even in that case.
+    _scf_path="${SHELL:-}"
+    case "$(basename "$_scf_path" 2>/dev/null || printf '')" in
+        zsh|bash) ;;
+        *)
+            _scf_user=$(id -un 2>/dev/null || printf '')
+            _scf_pw=$(awk -F: -v u="$_scf_user" '$1 == u { print $7; exit }' /etc/passwd 2>/dev/null || printf '')
+            [ -n "$_scf_pw" ] && _scf_path="$_scf_pw"
+            ;;
+    esac
+    shell_name=$(basename "${_scf_path:-/bin/sh}" 2>/dev/null || printf 'sh')
     _os=$(uname -s 2>/dev/null || printf '')
     case "$shell_name" in
         bash)
@@ -249,20 +262,26 @@ add_to_path() {
         return
     fi
 
-    # 2. Already written to a config file by a previous install - just need a new shell.
-    for f in $(shell_config_files); do
-        if [ -f "$f" ] && grep -qF "AWID installer" "$f" 2>/dev/null; then
-            step "$dir is configured in $(basename "$f"). Open a new terminal or run:"
-            printf '    . %s\n' "$f"
-            PATH="$dir:$PATH"; export PATH
-            return
-        fi
-    done
+    # Compute the config file list once; reused by both checks below.
+    _atp_files=$(shell_config_files)
+    # The preferred file is the first (highest-priority) entry.
+    _atp_preferred=''
+    for _f in $_atp_files; do _atp_preferred="$_f"; break; done
+
+    # 2. Already written to the preferred config file by a previous install - just need a new shell.
+    #    Only the preferred file is checked: an AWID marker in a lower-priority file (e.g. ~/.profile
+    #    written by an older install on a zsh system) must not suppress writing to ~/.zshrc.
+    if [ -f "$_atp_preferred" ] && grep -qF "AWID installer" "$_atp_preferred" 2>/dev/null; then
+        step "$dir is configured in $(basename "$_atp_preferred"). Open a new terminal or run:"
+        printf '    . %s\n' "$_atp_preferred"
+        PATH="$dir:$PATH"; export PATH
+        return
+    fi
 
     # 3. Try to write to the first writable config file.
     added=0
     added_to=''
-    for f in $(shell_config_files); do
+    for f in $_atp_files; do
         dir_f=$(dirname "$f")
         if [ -d "$dir_f" ]; then
             if printf '\n# Added by AWID installer\n%s\n' "$line" >> "$f" 2>/dev/null; then

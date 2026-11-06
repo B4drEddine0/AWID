@@ -37,7 +37,8 @@ public sealed class InstallerShTests
     public void Installer_never_executes_downloaded_content()
     {
         // The installer must not pipe downloads into a shell or eval them.
-        Assert.DoesNotMatch(@"\|\s*(sh|bash|dash|ash)\b", Code);
+        // The negative lookbehind excludes sh case-pattern alternation (e.g. "zsh|bash)").
+        Assert.DoesNotMatch(@"(?<![A-Za-z_])\|\s*(sh|bash|dash|ash)\b", Code);
         Assert.DoesNotMatch(@"\beval\b", Code);
         // No backtick execution of a shell with a file argument.
         Assert.DoesNotMatch(@"`\s*(sh|bash)\s+[^`]+`", Code);
@@ -248,6 +249,52 @@ public sealed class InstallerShTests
         Assert.Contains("new terminal", Code);
         // It must also offer an inline source command.
         Assert.Contains(". %s", Code);
+    }
+
+    [Fact]
+    public void Installer_upgrade_writes_to_preferred_config_even_when_legacy_profile_has_entry()
+    {
+        // Root cause of v0.1.3 macOS bug: a previous install (v0.1.2) wrote the AWID PATH entry
+        // to ~/.profile (the wrong file for zsh).  On reinstall the old "already written" check
+        // looped all config files, found the marker in ~/.profile, and returned early without ever
+        // writing to ~/.zshrc.  The fix: only the preferred (first) config file is checked.
+        var addFunc = ExtractShFunction("add_to_path");
+        Assert.False(string.IsNullOrEmpty(addFunc), "add_to_path function not found");
+
+        // The grep check for the AWID marker must reference the preferred-file variable, not 'f'.
+        Assert.Contains("grep -qF \"AWID installer\" \"$_atp_preferred\"", addFunc);
+
+        // The preferred variable must be set to the first element of the config file list.
+        Assert.Contains("_atp_preferred", addFunc);
+        Assert.Contains("_atp_files", addFunc);
+
+        // The write loop must iterate $_atp_files (the cached list), not re-invoke shell_config_files.
+        // We identify the write section by 'added=0', which appears after the preferred-file check.
+        var addedZeroIdx = addFunc.IndexOf("added=0", StringComparison.Ordinal);
+        Assert.True(addedZeroIdx >= 0, "added=0 sentinel not found in add_to_path");
+        var writeLoopIdx = addFunc.IndexOf("for f in $_atp_files", addedZeroIdx, StringComparison.Ordinal);
+        Assert.True(writeLoopIdx >= 0, "write loop must iterate $_atp_files");
+    }
+
+    [Fact]
+    public void Installer_falls_back_to_etc_passwd_when_shell_variable_is_generic()
+    {
+        // When $SHELL is unset or /bin/sh (e.g. piped through 'curl ... | sh'), the installer must
+        // read the user's login shell from /etc/passwd so it still writes to ~/.zshrc on a zsh system.
+        var func = ExtractShFunction("shell_config_files");
+        Assert.False(string.IsNullOrEmpty(func), "shell_config_files function not found");
+
+        // The fallback reads the 7th colon-delimited field (the login shell) from /etc/passwd.
+        Assert.Contains("/etc/passwd", func);
+        Assert.Contains("awk -F:", func);
+        Assert.Contains("print $7", func);
+
+        // The fallback is only triggered when $SHELL is not a recognised interactive shell.
+        // Verify zsh and bash are listed as the recognised cases that bypass the lookup.
+        var caseIdx = func.IndexOf("zsh|bash", StringComparison.Ordinal);
+        Assert.True(caseIdx >= 0, "recognised-shell fast path (zsh|bash) not found in shell_config_files");
+        var passwdIdx = func.IndexOf("/etc/passwd", StringComparison.Ordinal);
+        Assert.True(passwdIdx > caseIdx, "/etc/passwd fallback must come after the recognised-shell check");
     }
 
     private static string RepoFile(string relativePath, [CallerFilePath] string thisFile = "") =>
