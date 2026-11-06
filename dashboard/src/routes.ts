@@ -7,3 +7,4 @@ export const legacyDashboardPaths = ["tunnels", "projects", "tokens", "usage", "
 
 export const docsUrl = "/docs";
 export const installCommand = "irm https://awid.dev/install.ps1 | iex";
+export const installCommandUnix = "curl -sSfL https://awid.dev/install.sh | sh";

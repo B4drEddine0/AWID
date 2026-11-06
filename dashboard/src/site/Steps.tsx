@@ -13,8 +13,8 @@ interface Step { n: string; title: string; body: ReactNode; cmd: string; out: st
 const steps: Step[] = [
   {
     n: "01", title: "Install the CLI", cmd: installCommand,
-    body: <>One line in PowerShell. It downloads the latest release, checks its SHA-256 and adds <code>awid</code> to your PATH, without administrator rights. Windows x64 only for now: <Link to="/docs/installation#other-platforms">Linux and macOS</Link> builds are not available yet.</>,
-    out: ["==> Looking up the latest AWID release...", "==> Downloading awid-0.1.1-win-x64.zip...", "==> Checksum verified (SHA-256).", "", "AWID CLI 0.1.1 is installed. 'awid --version' works in this window and in new terminals."],
+    body: <>One line in PowerShell. It downloads the latest release, checks its SHA-256 and adds <code>awid</code> to your PATH, without administrator rights. macOS and Linux users: <Link to="/docs/installation#macos-linux">see the installation docs</Link>.</>,
+    out: ["==> Looking up the latest AWID release...", "==> Downloading awid-0.1.4-win-x64.zip...", "==> Checksum verified (SHA-256).", "", "AWID CLI 0.1.4 is installed. 'awid --version' works in this window and in new terminals."],
   },
   {
     n: "02", title: "Expose a port", cmd: "awid http 3000",

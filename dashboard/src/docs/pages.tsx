@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { installCommand } from "../routes";
+import { installCommand, installCommandUnix } from "../routes";
 import { Cmd, Note, Output, Ref } from "./blocks";
 
 // Every command, option, message and default here comes from the CLI (Awid.Cli/CliApp.cs), the gateway
@@ -9,8 +9,9 @@ import { Cmd, Note, Output, Ref } from "./blocks";
 export interface DocSection { id: string; title: string; body: ReactNode }
 export interface DocPage { slug: string; title: string; summary: string; sections: DocSection[] }
 
-const installVersion = "& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Version 0.1.1";
+const installVersion = "& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Version 0.1.4";
 const uninstall = "& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Uninstall";
+const installVersionUnix = "curl -sSfL https://awid.dev/install.sh | sh -s -- -v 0.1.4";
 
 export const docPages: DocPage[] = [
   {
@@ -64,7 +65,7 @@ export const docPages: DocPage[] = [
   {
     slug: "installation",
     title: "Installation",
-    summary: "Install the CLI on Windows, check it, upgrade, pin a version or uninstall.",
+    summary: "Install the CLI on Windows, macOS or Linux, check it, upgrade, pin a version or uninstall.",
     sections: [
       {
         id: "windows",
@@ -90,12 +91,36 @@ export const docPages: DocPage[] = [
         ),
       },
       {
+        id: "macos-linux",
+        title: "Install on macOS and Linux",
+        body: (
+          <>
+            <p>Run this in a terminal. No administrator rights are needed.</p>
+            <Cmd>{installCommandUnix}</Cmd>
+            <p>The installer:</p>
+            <ol className="doc-steps">
+              <li>Downloads the latest AWID release from <code>awid.dev</code> over HTTPS.</li>
+              <li>Checks the download against the SHA-256 checksum published with that release.</li>
+              <li>Installs <code>awid</code> into <code>~/.local/bin</code> and adds that folder to your shell's startup file if it is not already on your <code>PATH</code>.</li>
+              <li>Runs <code>awid --version</code> to confirm it works.</li>
+            </ol>
+            <p>Open a new terminal for the <code>PATH</code> change to take effect, or run the <code>source</code> command the installer prints.</p>
+            <Ref head={["Requirement", "Details"]} rows={[
+              ["macOS", "macOS 10.15 (Catalina) or later. Native builds for Intel (x64) and Apple Silicon (ARM64)."],
+              ["Linux", "x64 or ARM64, with glibc 2.17 or later (compatible with Amazon Linux 2, Ubuntu 18.04, Debian 10, and later)."],
+              [".NET", "Not needed: the executable is self-contained."],
+            ]} />
+            <Note>On macOS, Gatekeeper may block the binary the first time you run it because AWID does not currently have an Apple Developer signature. If macOS shows a warning that the binary cannot be opened or the developer cannot be verified, run <code>xattr -d com.apple.quarantine ~/.local/bin/awid</code> in the terminal, then run <code>awid --version</code> again.</Note>
+          </>
+        ),
+      },
+      {
         id: "verify",
         title: "Check the installation",
         body: (
           <>
             <Cmd>awid --version</Cmd>
-            <Output>{"awid 0.1.1 (protocol 1)"}</Output>
+            <Output>{"awid 0.1.4 (protocol 1)"}</Output>
             <p><code>awid status</code> also checks that the gateway is reachable and whether you are signed in:</p>
             <Cmd>awid status</Cmd>
           </>
@@ -106,9 +131,10 @@ export const docPages: DocPage[] = [
         title: "Install by hand",
         body: (
           <>
-            <p>Each release is at <code>https://awid.dev/releases/v/&lt;version&gt;/</code>: <code>awid-&lt;version&gt;-win-x64.zip</code> and a <code>.sha256</code> file next to it. Compare the checksum before you run anything:</p>
-            <Cmd>{"Get-FileHash .\\awid-0.1.1-win-x64.zip -Algorithm SHA256"}</Cmd>
-            <p>If it matches the <code>.sha256</code> file, extract <code>awid.exe</code> to any folder on your <code>PATH</code>.</p>
+            <p>Each release is at <code>https://awid.dev/releases/v/&lt;version&gt;/</code>. Available archives: <code>awid-&lt;version&gt;-win-x64.zip</code>, <code>awid-&lt;version&gt;-osx-x64.tar.gz</code>, <code>awid-&lt;version&gt;-osx-arm64.tar.gz</code>, <code>awid-&lt;version&gt;-linux-x64.tar.gz</code> and <code>awid-&lt;version&gt;-linux-arm64.tar.gz</code>. A <code>.sha256</code> file is published next to each archive. Compare the checksum before you extract anything.</p>
+            <p>On Windows:</p>
+            <Cmd>{"Get-FileHash .\\awid-0.1.4-win-x64.zip -Algorithm SHA256"}</Cmd>
+            <p>On Linux and macOS, use <code>sha256sum</code> or <code>shasum -a 256</code>. If the checksum matches, extract the binary to any folder on your <code>PATH</code>. On macOS, also run <code>xattr -d com.apple.quarantine</code> on the extracted binary before running it.</p>
           </>
         ),
       },
@@ -118,19 +144,17 @@ export const docPages: DocPage[] = [
         body: (
           <>
             <p>Running the install command again upgrades to the latest release. Stop any running <code>awid</code> first (Ctrl+C): Windows does not allow replacing a running executable.</p>
-            <p>To install a specific version:</p>
+            <p>To install a specific version (Windows):</p>
             <Cmd>{installVersion}</Cmd>
-            <p>To uninstall, which removes <code>awid.exe</code> and its <code>PATH</code> entry:</p>
+            <p>To install a specific version (macOS and Linux):</p>
+            <Cmd>{installVersionUnix}</Cmd>
+            <p>To uninstall on Windows, which removes <code>awid.exe</code> and its <code>PATH</code> entry:</p>
             <Cmd>{`awid logout\n${uninstall}`}</Cmd>
-            <p>Uninstalling keeps your settings and stored token in <code>%APPDATA%\AWID</code>. Delete that folder to remove them, and revoke the token under <Link to="/dashboard/tokens">Access tokens</Link>.</p>
+            <p>To uninstall on macOS and Linux, sign out first, then delete the binary and remove the PATH export line the installer added to your shell startup file (<code>~/.zshrc</code>, <code>~/.bash_profile</code>, or similar):</p>
+            <Cmd>awid logout</Cmd>
+            <p>Then delete <code>~/.local/bin/awid</code> and open the startup file shown at install time to remove the AWID PATH line. Alternatively, re-run the installer and pass its uninstall flag.</p>
+            <p>Uninstalling keeps your settings in <code>%APPDATA%\AWID</code> (Windows) or <code>~/.config/awid</code> (macOS and Linux). Delete that folder to remove them, and revoke the token under <Link to="/dashboard/tokens">Access tokens</Link>.</p>
           </>
-        ),
-      },
-      {
-        id: "other-platforms",
-        title: "Linux and macOS",
-        body: (
-          <p>The published installer supports Windows x64 only. Linux and macOS builds are not available yet.</p>
         ),
       },
     ],
@@ -411,6 +435,8 @@ export const docPages: DocPage[] = [
           <>
             <p>Store the token as a secret in your CI system and expose it as <code>AWID_TOKEN</code> to the step that runs the tunnel. On a Windows runner with PowerShell:</p>
             <Cmd>{`${installCommand}\nawid http 3000 --subdomain my-app-preview`}</Cmd>
+            <p>On a Linux or macOS runner:</p>
+            <Cmd>{`${installCommandUnix}\nawid http 3000 --subdomain my-app-preview`}</Cmd>
             <p>With a token from <code>AWID_TOKEN</code> the CLI never falls back to a temporary tunnel: a revoked or expired token stops it with an error.</p>
           </>
         ),
@@ -472,7 +498,7 @@ export const docPages: DocPage[] = [
         title: "Files",
         body: (
           <>
-            <p>Settings live in <code>config.json</code> in the configuration folder: <code>%APPDATA%\AWID</code> on Windows, or <code>AWID_CONFIG_DIR</code> when set. The stored token is next to it (see <Link to="/docs/login#storage">Where the token is stored</Link>).</p>
+            <p>Settings live in <code>config.json</code> in the configuration folder: <code>%APPDATA%\AWID</code> on Windows, <code>~/.config/awid</code> on macOS and Linux, or <code>AWID_CONFIG_DIR</code> when set. The stored token is next to it (see <Link to="/docs/login#storage">Where the token is stored</Link>).</p>
             <Note>AWID used to be called MyTunnel. Settings from <code>%APPDATA%\MyTunnel</code> are copied over once, and the older <code>MYTUNNEL_*</code> variables still work; when both are set, the <code>AWID_*</code> name wins.</Note>
           </>
         ),
@@ -536,6 +562,17 @@ export const docPages: DocPage[] = [
             <li><strong>Hot reload does not connect.</strong> WebSocket upgrades through a tunnel return 501. The page still loads; reload it by hand after changes.</li>
             <li><strong>The dev server rejects the host name.</strong> Some servers only answer requests for <code>localhost</code>. Allow the tunnel's host name in its settings (for example Vite's <code>server.allowedHosts</code>).</li>
             <li><strong>Your app uses HTTPS locally.</strong> Add <code>--https</code>, and make sure your machine trusts its certificate.</li>
+          </ul>
+        ),
+      },
+      {
+        id: "macos-linux",
+        title: "macOS and Linux",
+        body: (
+          <ul className="doc-list">
+            <li><strong>awid: command not found after install.</strong> The installer updated your shell startup file but the current terminal has not reloaded it. Open a new terminal, or run the <code>source</code> command the installer printed (for example <code>source ~/.zshrc</code>).</li>
+            <li><strong>macOS: Gatekeeper warning about an unverified developer.</strong> Gatekeeper blocked the binary because it does not carry an Apple Developer signature. Run <code>xattr -d com.apple.quarantine ~/.local/bin/awid</code> once to remove the quarantine flag, then run <code>awid --version</code> again.</li>
+            <li><strong>Unsupported operating system or architecture.</strong> AWID supports Linux and macOS on x64 and ARM64. Run <code>uname -s</code> and <code>uname -m</code> to check your system.</li>
           </ul>
         ),
       },
@@ -617,7 +654,10 @@ export const docPages: DocPage[] = [
           <Ref head={["Platform", "Support"]} rows={[
             ["Windows 10 and 11, x64", "Installer and release builds."],
             ["Windows 11 on ARM", "The x64 build, under emulation."],
-            ["Linux and macOS", "Not available yet."],
+            ["macOS 10.15 or later, Intel (x64)", "Installer and release builds."],
+            ["macOS 10.15 or later, Apple Silicon (ARM64)", "Installer and release builds."],
+            ["Linux x64", "Installer and release builds. glibc 2.17 or later required."],
+            ["Linux ARM64", "Installer and release builds. glibc 2.17 or later required."],
           ]} />
         ),
       },
