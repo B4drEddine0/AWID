@@ -16,6 +16,7 @@ export interface Tunnel {
 export interface Usage { day: string; subdomain: string; requests: number; errors: number; bytesIn: number; bytesOut: number }
 export interface AuditEvent { type: string; createdAt: string; ipAddress: string | null; detail: string | null }
 export interface DeviceRequest { userCode: string; clientName: string | null; createdAt: string; expiresAt: string }
+export interface PublicConfig { turnstileEnabled: boolean; turnstileSiteKey: string }
 
 export class ApiError extends Error {
   constructor(public readonly status: number, message: string, public readonly fieldErrors: Record<string, string[]> = {}) {
@@ -51,8 +52,11 @@ export function toError(status: number, data: unknown): ApiError {
 
 export const api = {
   me: () => request<User>("GET", "/me"),
-  register: (email: string, password: string, displayName?: string) => request<User>("POST", "/auth/register", { email, password, displayName }),
-  login: (email: string, password: string) => request<User>("POST", "/auth/login", { email, password }),
+  publicConfig: () => request<PublicConfig>("GET", "/config"),
+  register: (email: string, password: string, displayName?: string, turnstileToken?: string) =>
+    request<User>("POST", "/auth/register", { email, password, displayName, turnstileToken }),
+  login: (email: string, password: string, turnstileToken?: string) =>
+    request<User>("POST", "/auth/login", { email, password, turnstileToken }),
   logout: () => request<void>("POST", "/auth/logout"),
   changePassword: (currentPassword: string, newPassword: string) => request<void>("POST", "/account/password", { currentPassword, newPassword }),
 

@@ -109,8 +109,10 @@ public static class GatewayApplication
         var app = builder.Build();
         var settings = app.Services.GetRequiredService<IOptions<GatewayOptions>>().Value;
 
-        // Build CSP at startup. Turnstile widget loads from challenges.cloudflare.com; include it only when configured.
-        var turnstileConfigured = !string.IsNullOrWhiteSpace(app.Configuration["ControlPlane:TurnstileSecretKey"]);
+        // Build CSP at startup. Turnstile widget loads from challenges.cloudflare.com; include it only when
+        // both keys are configured. Missing either key means no widget loads, so no Cloudflare requests are needed.
+        var turnstileConfigured = !string.IsNullOrWhiteSpace(app.Configuration["ControlPlane:TurnstileSiteKey"])
+            && !string.IsNullOrWhiteSpace(app.Configuration["ControlPlane:TurnstileSecretKey"]);
         var csp = turnstileConfigured
             ? "default-src 'self'; img-src 'self' data:; style-src 'self'; " +
               "script-src 'self' https://challenges.cloudflare.com; " +
@@ -182,6 +184,23 @@ public static class GatewayApplication
             app.UseAuthorization();
             app.MapControlPlaneApi();
         }
+
+        // Public configuration for the browser dashboard. Served regardless of whether the control plane
+        // is enabled. Only explicitly approved public fields are returned; secrets never appear here.
+        app.MapGet("/api/config", (IConfiguration config, HttpContext context) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var siteKey = config["ControlPlane:TurnstileSiteKey"];
+            // Turnstile is active end-to-end only when both keys are present. The site key is public;
+            // the secret key is checked only for presence here — its value is never sent to the browser.
+            var enabled = !string.IsNullOrWhiteSpace(siteKey)
+                && !string.IsNullOrWhiteSpace(config["ControlPlane:TurnstileSecretKey"]);
+            return Results.Json(new
+            {
+                turnstileEnabled = enabled,
+                turnstileSiteKey = enabled ? siteKey : "",
+            });
+        });
 
         app.MapGet("/health", () => Results.Ok(new
         {

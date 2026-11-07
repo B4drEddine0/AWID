@@ -120,9 +120,12 @@ public static class ApiEndpoints
 
     private static async Task<IResult> RegisterAsync(RegisterRequest body, HttpContext context, AccountService accounts, TurnstileService turnstile, CancellationToken ct)
     {
-        if (!await turnstile.ValidateAsync(body.TurnstileToken, Ip(context), ct))
+        switch (await turnstile.ValidateAsync(body.TurnstileToken, Ip(context), ct))
         {
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "CAPTCHA verification failed. Please try again.");
+            case TurnstileResult.Failed:
+                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "CAPTCHA verification failed. Please try again.");
+            case TurnstileResult.Unavailable:
+                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "CAPTCHA service is temporarily unavailable. Please try again in a moment.");
         }
 
         if (accounts.ValidatePassword(body.Password) is { } passwordProblem)
@@ -142,9 +145,12 @@ public static class ApiEndpoints
 
     private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext context, AccountService accounts, TurnstileService turnstile, CancellationToken ct)
     {
-        if (!await turnstile.ValidateAsync(body.TurnstileToken, Ip(context), ct))
+        switch (await turnstile.ValidateAsync(body.TurnstileToken, Ip(context), ct))
         {
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "CAPTCHA verification failed. Please try again.");
+            case TurnstileResult.Failed:
+                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "CAPTCHA verification failed. Please try again.");
+            case TurnstileResult.Unavailable:
+                return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "CAPTCHA service is temporarily unavailable. Please try again in a moment.");
         }
 
         var result = await accounts.AuthenticateAsync(body.Email ?? "", body.Password ?? "", Ip(context), ct);

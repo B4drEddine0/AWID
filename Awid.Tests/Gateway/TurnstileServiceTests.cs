@@ -50,9 +50,9 @@ public sealed class TurnstileServiceTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("some-token")]
-    public async Task Returns_true_when_key_not_configured(string? token)
+    public async Task Returns_passed_when_key_not_configured(string? token)
     {
-        Assert.True(await Build(null).ValidateAsync(token, null, default));
+        Assert.Equal(TurnstileResult.Passed, await Build(null).ValidateAsync(token, null, default));
     }
 
     // ---- Key configured, token absent: immediate reject --------------------------
@@ -61,72 +61,73 @@ public sealed class TurnstileServiceTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public async Task Returns_false_when_key_set_but_no_token(string? token)
+    public async Task Returns_failed_when_key_set_but_no_token(string? token)
     {
         // No HTTP call is made in this path; a broken handler would not affect the result.
-        Assert.False(await Build("secret").ValidateAsync(token, null, default));
+        Assert.Equal(TurnstileResult.Failed, await Build("secret").ValidateAsync(token, null, default));
     }
 
     // ---- Cloudflare response: success --------------------------------------------
 
     [Fact]
-    public async Task Returns_true_when_cloudflare_success_no_hostname()
+    public async Task Returns_passed_when_cloudflare_success_no_hostname()
     {
         // Cloudflare omits "hostname" for localhost/test mode; must still accept.
         var svc = Build("secret", httpBody: """{"success":true}""");
-        Assert.True(await svc.ValidateAsync("tok", null, default));
+        Assert.Equal(TurnstileResult.Passed, await svc.ValidateAsync("tok", null, default));
     }
 
     [Fact]
-    public async Task Returns_true_when_cloudflare_success_hostname_matches()
+    public async Task Returns_passed_when_cloudflare_success_hostname_matches()
     {
         var svc = Build("secret", httpBody: """{"success":true,"hostname":"awid.dev"}""");
-        Assert.True(await svc.ValidateAsync("tok", "1.2.3.4", default));
+        Assert.Equal(TurnstileResult.Passed, await svc.ValidateAsync("tok", "1.2.3.4", default));
     }
 
     [Fact]
-    public async Task Returns_true_when_hostname_comparison_is_case_insensitive()
+    public async Task Returns_passed_when_hostname_comparison_is_case_insensitive()
     {
         var svc = Build("secret", publicDomain: "Awid.Dev", httpBody: """{"success":true,"hostname":"awid.dev"}""");
-        Assert.True(await svc.ValidateAsync("tok", null, default));
+        Assert.Equal(TurnstileResult.Passed, await svc.ValidateAsync("tok", null, default));
     }
 
     // ---- Cloudflare response: failure --------------------------------------------
 
     [Fact]
-    public async Task Returns_false_when_cloudflare_success_false()
+    public async Task Returns_failed_when_cloudflare_success_false()
     {
         var svc = Build("secret", httpBody: """{"success":false,"error-codes":["invalid-input-response"]}""");
-        Assert.False(await svc.ValidateAsync("bad-tok", null, default));
+        Assert.Equal(TurnstileResult.Failed, await svc.ValidateAsync("bad-tok", null, default));
     }
 
     [Fact]
-    public async Task Returns_false_on_hostname_mismatch()
+    public async Task Returns_failed_on_hostname_mismatch()
     {
         // Token was issued on a different site — must not be reused here.
         var svc = Build("secret", httpBody: """{"success":true,"hostname":"evil.example.com"}""");
-        Assert.False(await svc.ValidateAsync("tok-from-evil", "1.2.3.4", default));
+        Assert.Equal(TurnstileResult.Failed, await svc.ValidateAsync("tok-from-evil", "1.2.3.4", default));
     }
 
-    // ---- Failure modes: fail open (rate limiting remains active) -----------------
+    // ---- Failure modes: fail closed (Cloudflare unreachable → 503, not silently allowed) ---------
 
     [Fact]
-    public async Task Fails_open_on_non_success_http_status()
+    public async Task Returns_unavailable_on_non_success_http_status()
     {
-        // A 503 from Cloudflare must not lock out every user.
+        // A 503 from Cloudflare returns Unavailable so the caller returns 503 to the browser;
+        // the check is not bypassed silently.
         var svc = Build("secret", httpStatus: HttpStatusCode.ServiceUnavailable, httpBody: "");
-        Assert.True(await svc.ValidateAsync("tok", null, default));
+        Assert.Equal(TurnstileResult.Unavailable, await svc.ValidateAsync("tok", null, default));
     }
 
     [Fact]
-    public async Task Fails_open_on_network_error()
+    public async Task Returns_unavailable_on_network_error()
     {
         var cp = Options.Create(new ControlPlaneOptions { TurnstileSecretKey = "secret" });
         var gw = Options.Create(new GatewayOptions { PublicDomain = "awid.dev" });
         var svc = new TurnstileService(
             new FakeHttpClientFactory(new HttpClient(new ThrowingHandler())),
             cp, gw, NullLogger<TurnstileService>.Instance);
-        Assert.True(await svc.ValidateAsync("tok", null, default));
+        Assert.Equal(TurnstileResult.Unavailable, await svc.ValidateAsync("tok", null, default));
     }
 
     // ---- Fakes -------------------------------------------------------------------

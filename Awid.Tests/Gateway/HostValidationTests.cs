@@ -358,11 +358,14 @@ public sealed class HostValidationIntegrationTests
     }
 
     [Fact]
-    public async Task Csp_includes_cloudflare_script_and_frame_when_turnstile_key_is_configured()
+    public async Task Csp_includes_cloudflare_script_and_frame_when_both_turnstile_keys_are_configured()
     {
+        // Both site key and secret key must be set for Cloudflare to appear in the CSP.
+        // The site key drives the frontend widget; the secret key enables backend verification.
         await using var gateway = await GatewayHost.StartAsync(
             TestTokens.GatewaySettings(new Dictionary<string, string?>
             {
+                ["ControlPlane:TurnstileSiteKey"]   = "1x00000000000000000000AA",
                 ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
             }));
         using var http = new HttpClient { BaseAddress = gateway.BaseUri };
@@ -374,6 +377,98 @@ public sealed class HostValidationIntegrationTests
         // Unrelated directives must not be weakened.
         Assert.Contains("frame-ancestors 'none'", csp);
         Assert.Contains("object-src 'none'", csp);
+    }
+
+    [Fact]
+    public async Task Csp_does_not_include_cloudflare_when_only_secret_key_is_set()
+    {
+        // Secret key alone is not enough; without a site key the widget never loads.
+        await using var gateway = await GatewayHost.StartAsync(
+            TestTokens.GatewaySettings(new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
+            }));
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+        using var response = await http.GetAsync("/health");
+        var csp = response.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.DoesNotContain("cloudflare", csp, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+/// <summary>Tests for the <c>GET /api/config</c> public configuration endpoint.</summary>
+public sealed class PublicConfigTests
+{
+    [Fact]
+    public async Task Config_returns_turnstile_disabled_when_no_keys_set()
+    {
+        await using var gateway = await GatewayHost.StartAsync(TestTokens.GatewaySettings());
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+        using var response = await http.GetAsync("/api/config");
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("\"turnstileEnabled\":false", body);
+        // Site key must be empty when disabled.
+        Assert.Contains("\"turnstileSiteKey\":\"\"", body);
+    }
+
+    [Fact]
+    public async Task Config_returns_turnstile_disabled_when_only_secret_key_is_set()
+    {
+        // Secret key alone does not enable the full end-to-end flow.
+        await using var gateway = await GatewayHost.StartAsync(
+            TestTokens.GatewaySettings(new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
+            }));
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+        using var response = await http.GetAsync("/api/config");
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("\"turnstileEnabled\":false", body);
+        Assert.Contains("\"turnstileSiteKey\":\"\"", body);
+    }
+
+    [Fact]
+    public async Task Config_returns_turnstile_enabled_with_site_key_when_both_keys_are_set()
+    {
+        await using var gateway = await GatewayHost.StartAsync(
+            TestTokens.GatewaySettings(new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSiteKey"]   = "1x00000000000000000000AA",
+                ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
+            }));
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+        using var response = await http.GetAsync("/api/config");
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("\"turnstileEnabled\":true", body);
+        Assert.Contains("\"turnstileSiteKey\":\"1x00000000000000000000AA\"", body);
+    }
+
+    [Fact]
+    public async Task Config_never_exposes_the_secret_key()
+    {
+        // The secret value must never appear in any config response, regardless of configuration.
+        const string secretValue = "0x000000000000000000000000000000000000000";
+        await using var gateway = await GatewayHost.StartAsync(
+            TestTokens.GatewaySettings(new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSiteKey"]   = "1x00000000000000000000AA",
+                ["ControlPlane:TurnstileSecretKey"] = secretValue,
+            }));
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+        using var response = await http.GetAsync("/api/config");
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secretValue, body);
+        Assert.DoesNotContain("TurnstileSecretKey", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("secretKey", body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Config_has_no_store_cache_control()
+    {
+        await using var gateway = await GatewayHost.StartAsync(TestTokens.GatewaySettings());
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+        using var response = await http.GetAsync("/api/config");
+        Assert.True(response.Headers.CacheControl?.NoStore, "Cache-Control: no-store must be set");
     }
 }
 

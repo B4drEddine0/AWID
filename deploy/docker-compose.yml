@@ -49,6 +49,10 @@ services:
       Gateway__AnonymousTunnels__Enabled: ${ANONYMOUS_TUNNELS_ENABLED:-false}
       # SHA-256 (hex) of the operator token for DELETE /api/operator/tunnels/{subdomain}; empty disables it.
       Gateway__OperatorTokenSha256: ${OPERATOR_TOKEN_SHA256:-}
+      # Cloudflare Turnstile (docs/deployment.md). Both keys must be set to enable CAPTCHA on register/login.
+      # The secret key is private; never put it in a build argument or the frontend. The site key is public.
+      ControlPlane__TurnstileSecretKey: ${TURNSTILE_SECRET_KEY:-}
+      ControlPlane__TurnstileSiteKey: ${TURNSTILE_SITE_KEY:-}
       Database__MigrateOnStartup: "false"
     depends_on:
       postgres: { condition: service_healthy }

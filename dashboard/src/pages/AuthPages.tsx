@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
-import { ErrorBanner, Field } from "../components/ui";
+import { ErrorBanner, Field, useAsync } from "../components/ui";
+import { TurnstileWidget } from "../components/Turnstile";
 import { dashboardPath } from "../routes";
 
 /** Only same-site relative paths are allowed as a post-login destination (no open redirect). */
@@ -35,18 +36,29 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [forgot, setForgot] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [widgetKey, setWidgetKey] = useState(0);
   const next = safeNext(params.get("next"));
 
+  const { data: config } = useAsync(() => api.publicConfig(), []);
+  const turnstileEnabled = config?.turnstileEnabled ?? false;
+  const turnstileSiteKey = config?.turnstileSiteKey ?? "";
+
   if (user) return <Navigate to={next} replace />;
+
+  const canSubmit = !busy && (!turnstileEnabled || turnstileToken !== null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      setUser(await api.login(email, password));
+      setUser(await api.login(email, password, turnstileToken ?? undefined));
       navigate(next, { replace: true });
     } catch (e) {
+      // Reset the widget after any failure so the user gets a fresh token.
+      setTurnstileToken(null);
+      setWidgetKey((k) => k + 1);
       setError(e instanceof ApiError ? e.message : "Could not reach the server.");
     } finally {
       setBusy(false);
@@ -63,6 +75,14 @@ export function LoginPage() {
         <Field label="Password">
           <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
+        {turnstileEnabled && turnstileSiteKey && (
+          <TurnstileWidget
+            key={widgetKey}
+            siteKey={turnstileSiteKey}
+            onToken={setTurnstileToken}
+            onExpire={() => setTurnstileToken(null)}
+          />
+        )}
         <div className="forgot">
           <button type="button" className="link-button" aria-expanded={forgot} aria-controls="forgot-help" onClick={() => setForgot((v) => !v)}>Forgot password?</button>
           {/* There is no reset flow yet (no email delivery); say so plainly instead of pretending. */}
@@ -71,7 +91,9 @@ export function LoginPage() {
             <p>If you are still signed in somewhere, for example in another browser, change it under <strong>Account</strong> in the dashboard.</p>
           </div>
         </div>
-        <button className="button button-primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        <button className="button button-primary" disabled={!canSubmit}>
+          {busy ? "Signing in…" : turnstileEnabled && turnstileToken === null ? "Complete the security check above" : "Sign in"}
+        </button>
       </form>
       <p className="muted">No account? <Link to={`/register?next=${encodeURIComponent(next)}`}>Create one</Link></p>
     </AuthFrame>
@@ -88,9 +110,17 @@ export function RegisterPage() {
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [widgetKey, setWidgetKey] = useState(0);
   const next = safeNext(params.get("next"));
 
+  const { data: config } = useAsync(() => api.publicConfig(), []);
+  const turnstileEnabled = config?.turnstileEnabled ?? false;
+  const turnstileSiteKey = config?.turnstileSiteKey ?? "";
+
   if (user) return <Navigate to={next} replace />;
+
+  const canSubmit = !busy && (!turnstileEnabled || turnstileToken !== null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -102,9 +132,12 @@ export function RegisterPage() {
     setErrors({});
     setError(null);
     try {
-      setUser(await api.register(email, password, displayName || undefined));
+      setUser(await api.register(email, password, displayName || undefined, turnstileToken ?? undefined));
       navigate(next, { replace: true });
     } catch (e) {
+      // Reset the widget after any failure so the user gets a fresh token.
+      setTurnstileToken(null);
+      setWidgetKey((k) => k + 1);
       if (e instanceof ApiError && Object.keys(e.fieldErrors).length > 0) setErrors(e.fieldErrors);
       else setError(e instanceof Error ? e.message : "Registration failed.");
     } finally {
@@ -125,7 +158,17 @@ export function RegisterPage() {
         <Field label="Password" error={errors.password?.[0]} hint="At least 10 characters. A passphrase works well.">
           <input type="password" autoComplete="new-password" required minLength={10} maxLength={256} value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
-        <button className="button button-primary" disabled={busy}>{busy ? "Creating…" : "Create account"}</button>
+        {turnstileEnabled && turnstileSiteKey && (
+          <TurnstileWidget
+            key={widgetKey}
+            siteKey={turnstileSiteKey}
+            onToken={setTurnstileToken}
+            onExpire={() => setTurnstileToken(null)}
+          />
+        )}
+        <button className="button button-primary" disabled={!canSubmit}>
+          {busy ? "Creating…" : turnstileEnabled && turnstileToken === null ? "Complete the security check above" : "Create account"}
+        </button>
       </form>
       <p className="muted">Already registered? <Link to={`/login?next=${encodeURIComponent(next)}`}>Sign in</Link></p>
     </AuthFrame>
