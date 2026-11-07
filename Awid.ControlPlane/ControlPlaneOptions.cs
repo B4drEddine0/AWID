@@ -25,7 +25,7 @@ public sealed class ControlPlaneOptions
 
     public int MaxReservedSubdomainsPerUser { get; set; } = 10;
 
-    public int MinPasswordLength { get; set; } = 10;
+    public int MinPasswordLength { get; set; } = 12;
 
     /// <summary>Subdomains that can never be reserved (kept in sync with the gateway's list).</summary>
     public string[] ReservedSubdomains { get; set; } = [];

@@ -48,9 +48,33 @@ public sealed class GatewayOptions
 
     public TimeSpan KeepAliveTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Subdomains that can never be claimed by a tunnel and are served by the gateway itself.</summary>
+    /// <summary>
+    /// Subdomains that can never be claimed by a tunnel and are served by the gateway itself.
+    /// Covers: gateway infrastructure, authentication/account names, payment/billing names,
+    /// email infrastructure, security/abuse reporting, and names that could impersonate AWID.
+    /// All comparisons are case-insensitive; normalisation to lowercase happens before the check.
+    /// </summary>
     public string[] ReservedSubdomains { get; set; } =
-        ["www", "api", "app", "admin", "dashboard", "gateway", "tunnel", "status", "docs", "mail", "static", "auth", "login"];
+    [
+        // Gateway infrastructure
+        "www", "api", "app", "admin", "dashboard", "gateway", "tunnel", "status", "docs", "static",
+        // Authentication and account management
+        "auth", "login", "logout", "account", "accounts", "register", "signup", "verify", "confirm",
+        // Identity and SSO
+        "id", "identity", "sso", "oauth", "saml",
+        // Security and abuse
+        "security", "abuse", "cert", "pki", "ssl", "tls",
+        // Email infrastructure
+        "mail", "smtp", "imap", "pop", "mx", "email", "webmail", "noreply", "mailer", "bounce",
+        // Support and documentation
+        "help", "support",
+        // Payments and billing
+        "pay", "payment", "billing", "checkout", "invoice",
+        // Infrastructure and monitoring
+        "health", "monitor", "metrics", "cdn", "assets", "media", "files",
+        // Operations
+        "ops", "internal",
+    ];
 
     /// <summary>
     /// Development only: lets a CLI register without a token as a shared "anonymous" user that may also choose a

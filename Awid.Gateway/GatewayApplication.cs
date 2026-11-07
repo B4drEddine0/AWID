@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -53,7 +54,20 @@ public static class GatewayApplication
 
         builder.Services.AddRateLimiter(limiter =>
         {
-            limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            // Return 429 and a Retry-After hint on every rejected request.
+            limiter.OnRejected = static async (ctx, ct) =>
+            {
+                ctx.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                if (ctx.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+                {
+                    ctx.HttpContext.Response.Headers.RetryAfter =
+                        ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
+                }
+
+                ctx.HttpContext.Response.ContentType = "text/plain; charset=utf-8";
+                await ctx.HttpContext.Response.WriteAsync("Rate limit exceeded. Try again later.", ct);
+            };
+
             limiter.AddPolicy(TunnelConnectPolicy, context => PerIp(context, gatewaySettings.TunnelConnectionsPerMinutePerIp));
             limiter.AddPolicy(AuthPolicy, context => PerIp(context, gatewaySettings.AuthRequestsPerMinutePerIp));
             limiter.AddPolicy(SensitivePolicy, context => PerIp(context, 20));
@@ -97,6 +111,13 @@ public static class GatewayApplication
             app.UseForwardedHeaders();
         }
 
+        // Host validation: reject requests for unknown authorities with 421. Active only when HTTPS
+        // (production/staging) since development and tests use HTTP with IP-based hosts.
+        if (settings.PublicScheme == "https")
+        {
+            app.UseMiddleware<HostValidationMiddleware>();
+        }
+
         app.UseWebSockets();
         app.UseRateLimiter();
         // Before authentication: tunnel hosts are served entirely by the developer's application.
@@ -110,6 +131,12 @@ public static class GatewayApplication
             headers["Referrer-Policy"] = "same-origin";
             headers.XFrameOptions = "DENY";
             headers.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+            // Prevent cross-origin openers from accessing this window (e.g. via opener.document).
+            headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            // Prevent cross-origin loads of gateway resources (dashboard, API responses) from other origins.
+            headers["Cross-Origin-Resource-Policy"] = "same-origin";
+            // Restrict browser features the AWID dashboard does not use.
+            headers["Permissions-Policy"] = "accelerometer=(), ambient-light-sensor=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()";
             if (settings.PublicScheme == "https")
             {
                 headers.StrictTransportSecurity = "max-age=31536000";
@@ -157,6 +184,22 @@ public static class GatewayApplication
             return Results.Ok(new { status = "Ready" });
         });
 
+        // RFC 9116 security contact — served before the SPA fallback so it always returns the real file.
+        app.MapGet("/.well-known/security.txt", (IOptions<GatewayOptions> opts) =>
+        {
+            var o = opts.Value;
+            var baseUrl = $"{o.PublicScheme}://{o.PublicDomain}";
+            var content = $"""
+                Contact: {baseUrl}/security
+                Canonical: {baseUrl}/.well-known/security.txt
+                Expires: 2028-11-07T00:00:00.000Z
+                Preferred-Languages: en
+                Policy: {baseUrl}/security
+
+                """;
+            return Results.Text(content, "text/plain; charset=utf-8");
+        });
+
         app.Map(TunnelProtocol.TunnelPath, (HttpContext context, TunnelConnectionHandler handler) => handler.HandleAsync(context))
             .RequireRateLimiting(TunnelConnectPolicy);
 
@@ -172,11 +215,15 @@ public static class GatewayApplication
             // Client-side routes (/tokens, /activate, ...) load the SPA; unknown API paths stay 404. So do the CLI
             // distribution paths, which Caddy serves from the release storage: if one ever reaches the gateway,
             // 'irm https://awid.dev/install.ps1 | iex' must fail cleanly, not try to run the dashboard's HTML.
+            // /.well-known/* paths must not fall through to the SPA either — security.txt and future well-known
+            // resources have dedicated endpoints and return 404 when not found, not a stale SPA shell.
             app.MapFallback(async context =>
             {
                 if (context.Request.Path.StartsWithSegments("/api")
                     || context.Request.Path.Equals("/install.ps1", StringComparison.OrdinalIgnoreCase)
+                    || context.Request.Path.Equals("/install.sh", StringComparison.OrdinalIgnoreCase)
                     || context.Request.Path.StartsWithSegments("/releases")
+                    || context.Request.Path.StartsWithSegments("/.well-known")
                     || !HttpMethods.IsGet(context.Request.Method))
                 {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -217,8 +264,38 @@ public static class GatewayApplication
         }
     }
 
-    private static RateLimitPartition<string> PerIp(HttpContext context, int permitsPerMinute) =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-            _ => new FixedWindowRateLimiterOptions { PermitLimit = permitsPerMinute, Window = TimeSpan.FromMinutes(1) });
+    /// <summary>
+    /// Rate-limit partition keyed on the client IP, with IPv6 /64 bucketing (one host typically controls a /64).
+    /// Uses a sliding window to prevent burst attacks at minute boundaries.
+    /// </summary>
+    private static RateLimitPartition<string> PerIp(HttpContext context, int permitsPerMinute)
+    {
+        var ip = context.Connection.RemoteIpAddress;
+        string key;
+        if (ip is null)
+        {
+            key = "unknown";
+        }
+        else if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            // Group the entire /64 prefix; a single host usually controls a /64 block.
+            var bytes = ip.GetAddressBytes(); // 16 bytes
+            for (var i = 8; i < 16; i++) bytes[i] = 0;
+            key = $"v6:64/{new IPAddress(bytes)}";
+        }
+        else
+        {
+            key = ip.ToString();
+        }
+
+        return RateLimitPartition.GetSlidingWindowLimiter(key,
+            _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = permitsPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                SegmentsPerWindow = 6, // 10-second segments; smoother than a pure fixed window
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0,
+            });
+    }
 }

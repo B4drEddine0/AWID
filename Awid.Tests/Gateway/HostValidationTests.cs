@@ -1,0 +1,243 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
+using Awid.Gateway;
+using Awid.Tests.Infrastructure;
+
+namespace Awid.Tests.Gateway;
+
+/// <summary>
+/// Unit tests for <see cref="HostValidationMiddleware"/>.
+/// The middleware is only wired up when PublicScheme=="https", so these tests exercise its logic directly
+/// without going through the full gateway pipeline.
+/// </summary>
+public sealed class HostValidationTests
+{
+    private static HostValidationMiddleware BuildMiddleware(
+        string publicDomain = "awid.dev",
+        string publicScheme = "https",
+        int nextStatus = 200)
+    {
+        var options = Options.Create(new GatewayOptions
+        {
+            PublicDomain = publicDomain,
+            PublicScheme = publicScheme,
+        });
+
+        return new HostValidationMiddleware(
+            ctx => { ctx.Response.StatusCode = nextStatus; return Task.CompletedTask; },
+            options);
+    }
+
+    private static DefaultHttpContext MakeContext(string host)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Host = new HostString(host);
+        return context;
+    }
+
+    // ---- Hosts that must pass through -------------------------------------------------------
+
+    [Fact]
+    public async Task Allows_exact_public_domain()
+    {
+        var middleware = BuildMiddleware();
+        var context = MakeContext("awid.dev");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(200, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Allows_valid_tunnel_subdomain()
+    {
+        var middleware = BuildMiddleware();
+        var context = MakeContext("abc123.awid.dev");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(200, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Allows_reserved_subdomain_on_public_domain()
+    {
+        var middleware = BuildMiddleware();
+        var context = MakeContext("api.awid.dev");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(200, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Normalises_trailing_dot_on_apex()
+    {
+        var middleware = BuildMiddleware();
+        var context = MakeContext("awid.dev."); // fully-qualified DNS format
+        await middleware.InvokeAsync(context);
+        Assert.Equal(200, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Normalises_trailing_dot_on_subdomain()
+    {
+        var middleware = BuildMiddleware();
+        var context = MakeContext("sub.awid.dev.");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(200, context.Response.StatusCode);
+    }
+
+    // Kestrel strips the port from Request.Host.Host, so "awid.dev:9999" is seen as "awid.dev".
+    [Fact]
+    public async Task Allows_apex_with_port_as_seen_by_kestrel()
+    {
+        var middleware = BuildMiddleware();
+        // Kestrel exposes only the host part via Request.Host.Host; simulate that here.
+        var context = MakeContext("awid.dev");
+        context.Request.Host = new HostString("awid.dev", 9999); // port on the HostString
+        await middleware.InvokeAsync(context);
+        Assert.Equal(200, context.Response.StatusCode);
+    }
+
+    // ---- Hosts that must be rejected with 421 -----------------------------------------------
+
+    [Fact]
+    public async Task Rejects_unrelated_domain_with_421()
+    {
+        var middleware = BuildMiddleware();
+        var context = MakeContext("evil.example.com");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(StatusCodes.Status421MisdirectedRequest, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rejects_suffix_confusion_with_421()
+    {
+        // "awid.dev.evil.example" ends with neither "awid.dev" nor is a subdomain of it.
+        var middleware = BuildMiddleware();
+        var context = MakeContext("awid.dev.evil.example");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(StatusCodes.Status421MisdirectedRequest, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rejects_prefix_confusion_with_421()
+    {
+        // "evilawid.dev" does not end with ".awid.dev".
+        var middleware = BuildMiddleware();
+        var context = MakeContext("evilawid.dev");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(StatusCodes.Status421MisdirectedRequest, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rejects_deep_subdomain_with_421()
+    {
+        // Multi-label subdomain: a.b.awid.dev has two labels, not one.
+        var middleware = BuildMiddleware();
+        var context = MakeContext("a.b.awid.dev");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(StatusCodes.Status421MisdirectedRequest, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rejects_empty_host_with_421()
+    {
+        var middleware = BuildMiddleware();
+        var context = new DefaultHttpContext();
+        // No Host header set — Host.Host is empty string.
+        await middleware.InvokeAsync(context);
+        Assert.Equal(StatusCodes.Status421MisdirectedRequest, context.Response.StatusCode);
+    }
+
+    // ---- HSTS on 421 responses ---------------------------------------------------------------
+
+    [Fact]
+    public async Task Adds_hsts_to_421_response()
+    {
+        var middleware = BuildMiddleware(publicScheme: "https");
+        var context = MakeContext("evil.example.com");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(StatusCodes.Status421MisdirectedRequest, context.Response.StatusCode);
+        Assert.True(context.Response.Headers.ContainsKey("Strict-Transport-Security"),
+            "HSTS must be present on 421 responses");
+    }
+}
+
+/// <summary>Integration-level checks: host validation is active when PublicScheme == "https".</summary>
+public sealed class HostValidationIntegrationTests
+{
+    [Fact]
+    public async Task Gateway_with_https_scheme_includes_new_security_headers()
+    {
+        // Start gateway with http (default for tests): host validation skipped, headers still present.
+        await using var gateway = await GatewayHost.StartAsync(
+            TestTokens.GatewaySettings());
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        using var response = await http.GetAsync("/health");
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+
+        // These headers must be present on all gateway-host responses.
+        Assert.True(response.Headers.Contains("Cross-Origin-Opener-Policy"),
+            "Cross-Origin-Opener-Policy must be present");
+        Assert.True(response.Headers.Contains("Cross-Origin-Resource-Policy"),
+            "Cross-Origin-Resource-Policy must be present");
+        Assert.True(response.Headers.Contains("Permissions-Policy"),
+            "Permissions-Policy must be present");
+    }
+
+    [Fact]
+    public async Task Security_txt_is_served_at_well_known_path()
+    {
+        await using var gateway = await GatewayHost.StartAsync(
+            TestTokens.GatewaySettings());
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        using var response = await http.GetAsync("/.well-known/security.txt");
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Contact:", text);
+        Assert.Contains("Expires:", text);
+        Assert.Contains("Policy:", text);
+    }
+
+    [Fact]
+    public async Task Unknown_well_known_path_returns_404_not_spa()
+    {
+        var root = Directory.CreateTempSubdirectory("awid-dash-wk").FullName;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "index.html"), "<title>SPA</title>");
+            await using var gateway = await GatewayHost.StartAsync(
+                TestTokens.GatewaySettings(new Dictionary<string, string?> { ["Gateway:DashboardPath"] = root }));
+            using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+            using var response = await http.GetAsync("/.well-known/does-not-exist");
+            Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("<title>SPA</title>", body);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Install_sh_on_gateway_host_returns_404_not_spa()
+    {
+        var root = Directory.CreateTempSubdirectory("awid-dash-sh").FullName;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "index.html"), "<title>SPA</title>");
+            await using var gateway = await GatewayHost.StartAsync(
+                TestTokens.GatewaySettings(new Dictionary<string, string?> { ["Gateway:DashboardPath"] = root }));
+            using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+            using var response = await http.GetAsync("/install.sh");
+            Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("<title>SPA</title>", body);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+}
