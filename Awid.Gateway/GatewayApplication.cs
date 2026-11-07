@@ -38,6 +38,19 @@ public static class GatewayApplication
                 "Gateway:AnonymousTunnels:BlockedNetworks must contain CIDR ranges such as 198.51.100.0/24.")
             .Validate(o => string.IsNullOrEmpty(o.OperatorTokenSha256) || OperatorEndpoints.IsValidDigest(o.OperatorTokenSha256),
                 "Gateway:OperatorTokenSha256 must be a SHA-256 digest in hex (64 characters).")
+            .Validate(o =>
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var publicNorm = o.PublicDomain.Trim().TrimEnd('.').ToLowerInvariant();
+                foreach (var d in o.AltDomains)
+                {
+                    if (!IsValidAltDomainEntry(d, out var n)) return false;
+                    if (!seen.Add(n!)) return false;
+                    if (n!.Equals(publicNorm, StringComparison.OrdinalIgnoreCase)) return false;
+                }
+                return true;
+            },
+            "Gateway:AltDomains entries must be distinct, valid plain hostnames (no scheme, path, port, or wildcard), and must not duplicate Gateway:PublicDomain.")
             .ValidateOnStart();
 
         builder.Services.TryAddSingleton(TimeProvider.System);
@@ -95,6 +108,17 @@ public static class GatewayApplication
 
         var app = builder.Build();
         var settings = app.Services.GetRequiredService<IOptions<GatewayOptions>>().Value;
+
+        // Build CSP at startup. Turnstile widget loads from challenges.cloudflare.com; include it only when configured.
+        var turnstileConfigured = !string.IsNullOrWhiteSpace(app.Configuration["ControlPlane:TurnstileSecretKey"]);
+        var csp = turnstileConfigured
+            ? "default-src 'self'; img-src 'self' data:; style-src 'self'; " +
+              "script-src 'self' https://challenges.cloudflare.com; " +
+              "connect-src 'self'; " +
+              "frame-src https://challenges.cloudflare.com; " +
+              "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+            : "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
+              "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
         if (settings.AllowAnonymousTunnels && !(app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing")))
         {
             throw new InvalidOperationException("Gateway:AllowAnonymousTunnels may only be enabled in the Development environment.");
@@ -130,7 +154,7 @@ public static class GatewayApplication
             headers.XContentTypeOptions = "nosniff";
             headers["Referrer-Policy"] = "same-origin";
             headers.XFrameOptions = "DENY";
-            headers.ContentSecurityPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+            headers.ContentSecurityPolicy = csp;
             // Prevent cross-origin openers from accessing this window (e.g. via opener.document).
             headers["Cross-Origin-Opener-Policy"] = "same-origin";
             // Prevent cross-origin loads of gateway resources (dashboard, API responses) from other origins.
@@ -264,6 +288,34 @@ public static class GatewayApplication
         {
             await app.MigrateControlPlaneDatabaseAsync();
         }
+    }
+
+    /// <summary>
+    /// Validates a single <c>Gateway:AltDomains</c> entry and, on success, writes the normalized
+    /// (lowercased, trailing-dot-stripped) hostname to <paramref name="normalized"/>.
+    /// </summary>
+    private static bool IsValidAltDomainEntry(string? entry, out string? normalized)
+    {
+        normalized = null;
+        if (string.IsNullOrWhiteSpace(entry)) return false;
+        var h = entry.Trim().TrimEnd('.');
+        if (h.Length == 0) return false;
+        if (h.Contains("://", StringComparison.Ordinal)) return false; // scheme
+        if (h.Contains('/')) return false;                             // path
+        if (h.Contains('*')) return false;                             // wildcard
+        if (h.Contains(':')) return false;                             // port or IPv6 literal
+        if (h.StartsWith('.') || h.EndsWith('.')) return false;        // empty label
+        foreach (var label in h.Split('.'))
+        {
+            if (label.Length == 0 || label.Length > 63) return false;
+            foreach (var c in label)
+                if (!char.IsAsciiLetterOrDigit(c) && c != '-') return false;
+            if (label[0] == '-' || label[^1] == '-') return false;
+        }
+        // Reject IP addresses — handled by the IP-bypass in HostValidationMiddleware, not via AltDomains.
+        if (IPAddress.TryParse(h, out _)) return false;
+        normalized = h.ToLowerInvariant();
+        return true;
     }
 
     /// <summary>

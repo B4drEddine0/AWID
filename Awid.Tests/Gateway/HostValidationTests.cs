@@ -346,4 +346,96 @@ public sealed class HostValidationIntegrationTests
             Directory.Delete(root, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Csp_does_not_include_cloudflare_when_turnstile_key_is_absent()
+    {
+        await using var gateway = await GatewayHost.StartAsync(TestTokens.GatewaySettings());
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+        using var response = await http.GetAsync("/health");
+        var csp = response.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.DoesNotContain("cloudflare", csp, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Csp_includes_cloudflare_script_and_frame_when_turnstile_key_is_configured()
+    {
+        await using var gateway = await GatewayHost.StartAsync(
+            TestTokens.GatewaySettings(new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
+            }));
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+        using var response = await http.GetAsync("/health");
+        var csp = response.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.Contains("https://challenges.cloudflare.com", csp);
+        Assert.Matches(@"script-src[^;]*https://challenges\.cloudflare\.com", csp);
+        Assert.Matches(@"frame-src[^;]*https://challenges\.cloudflare\.com", csp);
+        // Unrelated directives must not be weakened.
+        Assert.Contains("frame-ancestors 'none'", csp);
+        Assert.Contains("object-src 'none'", csp);
+    }
+}
+
+/// <summary>Startup-validation tests for <see cref="GatewayOptions.AltDomains"/>.</summary>
+public sealed class GatewayOptionsValidationTests
+{
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("https://example.com")]   // has scheme
+    [InlineData("example.com/path")]      // has path
+    [InlineData("*.example.com")]         // wildcard
+    [InlineData("example.com:8080")]      // has port
+    [InlineData(".example.com")]          // leading dot
+    [InlineData("192.168.1.1")]           // IP address
+    [InlineData("::1")]                   // IPv6
+    [InlineData("-a.com")]                // leading hyphen in label
+    [InlineData("a-.com")]                // trailing hyphen in label
+    public async Task Invalid_alt_domain_entry_fails_startup_validation(string? entry)
+    {
+        await Assert.ThrowsAsync<OptionsValidationException>(() =>
+            GatewayHost.StartAsync(TestTokens.GatewaySettings(new Dictionary<string, string?>
+            {
+                ["Gateway:AltDomains:0"] = entry,
+            })));
+    }
+
+    [Fact]
+    public async Task Duplicate_alt_domain_entries_fail_startup_validation()
+    {
+        await Assert.ThrowsAsync<OptionsValidationException>(() =>
+            GatewayHost.StartAsync(TestTokens.GatewaySettings(new Dictionary<string, string?>
+            {
+                ["Gateway:AltDomains:0"] = "example.com",
+                ["Gateway:AltDomains:1"] = "EXAMPLE.COM",  // case-insensitive duplicate
+            })));
+    }
+
+    [Fact]
+    public async Task Alt_domain_equal_to_public_domain_fails_startup_validation()
+    {
+        await Assert.ThrowsAsync<OptionsValidationException>(() =>
+            GatewayHost.StartAsync(TestTokens.GatewaySettings(new Dictionary<string, string?>
+            {
+                ["Gateway:AltDomains:0"] = "localhost",  // same as default PublicDomain in tests
+            })));
+    }
+
+    [Theory]
+    [InlineData("example.com")]
+    [InlineData("my-host.sslip.io")]
+    [InlineData("203-0-113-10.sslip.io")]
+    [InlineData("EXAMPLE.COM")]          // uppercase normalized to lowercase
+    [InlineData("example.com.")]         // trailing dot stripped
+    public async Task Valid_alt_domain_entry_passes_startup_validation(string entry)
+    {
+        await using var gateway = await GatewayHost.StartAsync(TestTokens.GatewaySettings(new Dictionary<string, string?>
+        {
+            ["Gateway:AltDomains:0"] = entry,
+        }));
+        // If we get here, startup succeeded — validation passed.
+        Assert.NotNull(gateway);
+    }
 }
