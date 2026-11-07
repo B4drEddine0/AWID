@@ -33,4 +33,12 @@ public sealed class ControlPlaneOptions
     public int UsageRetentionDays { get; set; } = 400;
 
     public int AuditRetentionDays { get; set; } = 365;
+
+    /// <summary>
+    /// Cloudflare Turnstile secret key (<c>ControlPlane:TurnstileSecretKey</c>).
+    /// When set, the browser-facing registration and login endpoints require a valid <c>cf-turnstile-response</c>
+    /// token in the request body. CLI and device-code flows are never challenged.
+    /// Leave empty (the default) to disable CAPTCHA entirely in dev and staging environments.
+    /// </summary>
+    public string? TurnstileSecretKey { get; set; }
 }

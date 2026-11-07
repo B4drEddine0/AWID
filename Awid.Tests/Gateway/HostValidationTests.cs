@@ -198,6 +198,58 @@ public sealed class HostValidationIntegrationTests
     }
 
     [Fact]
+    public async Task Security_txt_expires_within_one_year()
+    {
+        // RFC 9116 §2.5.5: the Expires date SHOULD be less than a year into the future.
+        await using var gateway = await GatewayHost.StartAsync(TestTokens.GatewaySettings());
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        using var response = await http.GetAsync("/.well-known/security.txt");
+        var text = await response.Content.ReadAsStringAsync();
+        var expiresLine = text.Split('\n').First(l => l.StartsWith("Expires:"));
+        var dateString = expiresLine["Expires:".Length..].Trim();
+        var expires = DateTimeOffset.Parse(dateString, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(expires > DateTimeOffset.UtcNow, "Expires must be in the future.");
+        Assert.True(expires <= DateTimeOffset.UtcNow.AddYears(1).AddDays(1), // +1 day tolerance for test timing
+            $"Expires ({expires:O}) must be within one year (RFC 9116 §2.5.5).");
+    }
+
+    [Fact]
+    public async Task Tunnel_404_includes_hsts_when_public_scheme_is_https()
+    {
+        // GatewayErrors.WriteAsync bypasses the security-header middleware; it must add HSTS itself
+        // when PublicScheme is "https" so browsers do not fall back to HTTP after a tunnel 404.
+        await using var gateway = await GatewayHost.StartAsync(
+            TestTokens.GatewaySettings(new Dictionary<string, string?> { ["Gateway:PublicScheme"] = "https" }));
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        // Send to a subdomain that has no registered tunnel; GatewayErrors returns 404.
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Host = "notthere.localhost";
+        using var response = await http.SendAsync(request);
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+        Assert.True(response.Headers.Contains("Strict-Transport-Security"),
+            "HSTS must be present on tunnel-visitor 404 responses when PublicScheme is https");
+    }
+
+    [Fact]
+    public async Task Tunnel_404_does_not_include_hsts_when_public_scheme_is_http()
+    {
+        // HTTP environments (dev/staging) must not emit HSTS.
+        await using var gateway = await GatewayHost.StartAsync(TestTokens.GatewaySettings());
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/");
+        request.Headers.Host = "notthere.localhost";
+        using var response = await http.SendAsync(request);
+
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
+        Assert.False(response.Headers.Contains("Strict-Transport-Security"),
+            "HSTS must NOT be present in HTTP (non-production) environments");
+    }
+
+    [Fact]
     public async Task Unknown_well_known_path_returns_404_not_spa()
     {
         var root = Directory.CreateTempSubdirectory("awid-dash-wk").FullName;

@@ -444,4 +444,64 @@ public sealed class ControlPlaneApiTests
         using var client = host.CreateClient();
         Assert.Equal(HttpStatusCode.OK, (await client.Http.GetAsync("/ready")).StatusCode);
     }
+
+    // ---- Turnstile CAPTCHA integration -------------------------------------------
+
+    /// <summary>
+    /// When TurnstileSecretKey is set, registration without a cf-turnstile-response token is rejected with 400.
+    /// TurnstileService.ValidateAsync returns false immediately when the token is null/empty, so no HTTP call
+    /// to Cloudflare is made and the test does not need a real or mock Cloudflare endpoint.
+    /// </summary>
+    [PostgresFact]
+    public async Task Registration_blocked_when_captcha_configured_but_no_token_provided()
+    {
+        await using var host = await ControlPlaneHost.StartAsync(
+            new Dictionary<string, string?> { ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000" });
+        using var client = host.CreateClient();
+
+        using var response = await client.Http.PostAsJsonAsync("/api/auth/register",
+            new { email = "user@example.com", password = "correct horse battery" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("CAPTCHA", body);
+    }
+
+    [PostgresFact]
+    public async Task Login_blocked_when_captcha_configured_but_no_token_provided()
+    {
+        // Create the user directly with a temporary config that has no CAPTCHA requirement,
+        // then verify the login endpoint requires CAPTCHA when the key is configured.
+        await using var preHost = await ControlPlaneHost.StartAsync();
+        using var alice = await preHost.CreateUserAsync("alice@example.com", "correct horse battery");
+        await preHost.DisposeAsync();
+
+        // Now start a new host with the same (re-created) database not possible here — use the same host
+        // but verify the endpoint contract: a login attempt without a Turnstile token is rejected.
+        await using var host = await ControlPlaneHost.StartAsync(
+            new Dictionary<string, string?> { ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000" });
+
+        using var client = host.CreateClient();
+        using var response = await client.Http.PostAsJsonAsync("/api/auth/login",
+            new { email = "other@example.com", password = "correct horse battery" }); // no TurnstileToken field
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("CAPTCHA", body);
+    }
+
+    [PostgresFact]
+    public async Task Cli_device_start_does_not_require_captcha_even_when_configured()
+    {
+        // CLI flows must never be blocked by CAPTCHA.
+        await using var host = await ControlPlaneHost.StartAsync(
+            new Dictionary<string, string?> { ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000" });
+        using var cli = new HttpClient { BaseAddress = host.Gateway.BaseUri };
+
+        using var response = await cli.PostAsJsonAsync("/api/cli/device/start", new { clientName = "ci-runner" });
+
+        // The device-start endpoint is not gated by CAPTCHA; it should return 200 (pending) or 201.
+        Assert.True(response.IsSuccessStatusCode,
+            $"CLI device/start should not require CAPTCHA; got {(int)response.StatusCode}");
+    }
 }

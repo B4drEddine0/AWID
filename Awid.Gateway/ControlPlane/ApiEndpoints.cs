@@ -11,8 +11,19 @@ using Awid.Gateway.Tunnels;
 
 namespace Awid.Gateway.ControlPlane;
 
-public sealed record RegisterRequest(string? Email, string? Password, string? DisplayName);
-public sealed record LoginRequest(string? Email, string? Password);
+/// <param name="TurnstileToken">
+/// The <c>cf-turnstile-response</c> widget token from Cloudflare Turnstile.
+/// Required when <c>ControlPlane:TurnstileSecretKey</c> is set; ignored otherwise.
+/// Never send from CLI or device-code flows.
+/// </param>
+public sealed record RegisterRequest(string? Email, string? Password, string? DisplayName, string? TurnstileToken);
+
+/// <param name="TurnstileToken">
+/// The <c>cf-turnstile-response</c> widget token from Cloudflare Turnstile.
+/// Required when <c>ControlPlane:TurnstileSecretKey</c> is set; ignored otherwise.
+/// Never send from CLI or device-code flows.
+/// </param>
+public sealed record LoginRequest(string? Email, string? Password, string? TurnstileToken);
 public sealed record ChangePasswordRequest(string? CurrentPassword, string? NewPassword);
 public sealed record CreateTokenRequest(string? Name, int? ExpiresInDays);
 public sealed record CreateProjectRequest(string? Name);
@@ -107,8 +118,13 @@ public static class ApiEndpoints
 
     // ---- Accounts ----------------------------------------------------------------------------
 
-    private static async Task<IResult> RegisterAsync(RegisterRequest body, HttpContext context, AccountService accounts, CancellationToken ct)
+    private static async Task<IResult> RegisterAsync(RegisterRequest body, HttpContext context, AccountService accounts, TurnstileService turnstile, CancellationToken ct)
     {
+        if (!await turnstile.ValidateAsync(body.TurnstileToken, Ip(context), ct))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "CAPTCHA verification failed. Please try again.");
+        }
+
         if (accounts.ValidatePassword(body.Password) is { } passwordProblem)
         {
             return Invalid("password", passwordProblem);
@@ -124,8 +140,13 @@ public static class ApiEndpoints
         };
     }
 
-    private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext context, AccountService accounts, CancellationToken ct)
+    private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext context, AccountService accounts, TurnstileService turnstile, CancellationToken ct)
     {
+        if (!await turnstile.ValidateAsync(body.TurnstileToken, Ip(context), ct))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "CAPTCHA verification failed. Please try again.");
+        }
+
         var result = await accounts.AuthenticateAsync(body.Email ?? "", body.Password ?? "", Ip(context), ct);
         return result.Status switch
         {

@@ -1,0 +1,153 @@
+using System.Net;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Awid.ControlPlane;
+using Awid.Gateway;
+using Awid.Gateway.ControlPlane;
+
+namespace Awid.Tests.Gateway;
+
+/// <summary>
+/// Unit tests for <see cref="TurnstileService"/>.
+/// No real HTTP calls are made — a fake <see cref="IHttpClientFactory"/> drives each scenario.
+/// </summary>
+public sealed class TurnstileServiceTests
+{
+    // ---- Helpers ------------------------------------------------------------------
+
+    private static TurnstileService Build(
+        string? secretKey,
+        HttpStatusCode httpStatus = HttpStatusCode.OK,
+        string httpBody = """{"success":true}""",
+        string publicDomain = "awid.dev")
+    {
+        var controlPlane = Options.Create(new ControlPlaneOptions { TurnstileSecretKey = secretKey });
+        var gateway = Options.Create(new GatewayOptions { PublicDomain = publicDomain });
+        return new TurnstileService(
+            FakeFactory(httpStatus, httpBody),
+            controlPlane,
+            gateway,
+            NullLogger<TurnstileService>.Instance);
+    }
+
+    private static IHttpClientFactory FakeFactory(HttpStatusCode status, string json) =>
+        new FakeHttpClientFactory(new HttpClient(new FakeHttpHandler(status, json)));
+
+    // ---- IsEnabled ---------------------------------------------------------------
+
+    [Fact]
+    public void IsEnabled_false_when_key_is_null() => Assert.False(Build(null).IsEnabled);
+
+    [Fact]
+    public void IsEnabled_false_when_key_is_whitespace() => Assert.False(Build("   ").IsEnabled);
+
+    [Fact]
+    public void IsEnabled_true_when_key_is_set() => Assert.True(Build("0x123").IsEnabled);
+
+    // ---- Key not configured: always pass through ---------------------------------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("some-token")]
+    public async Task Returns_true_when_key_not_configured(string? token)
+    {
+        Assert.True(await Build(null).ValidateAsync(token, null, default));
+    }
+
+    // ---- Key configured, token absent: immediate reject --------------------------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Returns_false_when_key_set_but_no_token(string? token)
+    {
+        // No HTTP call is made in this path; a broken handler would not affect the result.
+        Assert.False(await Build("secret").ValidateAsync(token, null, default));
+    }
+
+    // ---- Cloudflare response: success --------------------------------------------
+
+    [Fact]
+    public async Task Returns_true_when_cloudflare_success_no_hostname()
+    {
+        // Cloudflare omits "hostname" for localhost/test mode; must still accept.
+        var svc = Build("secret", httpBody: """{"success":true}""");
+        Assert.True(await svc.ValidateAsync("tok", null, default));
+    }
+
+    [Fact]
+    public async Task Returns_true_when_cloudflare_success_hostname_matches()
+    {
+        var svc = Build("secret", httpBody: """{"success":true,"hostname":"awid.dev"}""");
+        Assert.True(await svc.ValidateAsync("tok", "1.2.3.4", default));
+    }
+
+    [Fact]
+    public async Task Returns_true_when_hostname_comparison_is_case_insensitive()
+    {
+        var svc = Build("secret", publicDomain: "Awid.Dev", httpBody: """{"success":true,"hostname":"awid.dev"}""");
+        Assert.True(await svc.ValidateAsync("tok", null, default));
+    }
+
+    // ---- Cloudflare response: failure --------------------------------------------
+
+    [Fact]
+    public async Task Returns_false_when_cloudflare_success_false()
+    {
+        var svc = Build("secret", httpBody: """{"success":false,"error-codes":["invalid-input-response"]}""");
+        Assert.False(await svc.ValidateAsync("bad-tok", null, default));
+    }
+
+    [Fact]
+    public async Task Returns_false_on_hostname_mismatch()
+    {
+        // Token was issued on a different site — must not be reused here.
+        var svc = Build("secret", httpBody: """{"success":true,"hostname":"evil.example.com"}""");
+        Assert.False(await svc.ValidateAsync("tok-from-evil", "1.2.3.4", default));
+    }
+
+    // ---- Failure modes: fail open (rate limiting remains active) -----------------
+
+    [Fact]
+    public async Task Fails_open_on_non_success_http_status()
+    {
+        // A 503 from Cloudflare must not lock out every user.
+        var svc = Build("secret", httpStatus: HttpStatusCode.ServiceUnavailable, httpBody: "");
+        Assert.True(await svc.ValidateAsync("tok", null, default));
+    }
+
+    [Fact]
+    public async Task Fails_open_on_network_error()
+    {
+        var cp = Options.Create(new ControlPlaneOptions { TurnstileSecretKey = "secret" });
+        var gw = Options.Create(new GatewayOptions { PublicDomain = "awid.dev" });
+        var svc = new TurnstileService(
+            new FakeHttpClientFactory(new HttpClient(new ThrowingHandler())),
+            cp, gw, NullLogger<TurnstileService>.Instance);
+        Assert.True(await svc.ValidateAsync("tok", null, default));
+    }
+
+    // ---- Fakes -------------------------------------------------------------------
+
+    private sealed class FakeHttpHandler(HttpStatusCode status, string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+            });
+    }
+
+    private sealed class ThrowingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            throw new HttpRequestException("Simulated network failure");
+    }
+
+    private sealed class FakeHttpClientFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
+    }
+}

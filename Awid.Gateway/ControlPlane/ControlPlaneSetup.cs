@@ -56,6 +56,10 @@ public static class ControlPlaneSetup
         services.AddHostedService(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService<RetentionWorker>();
 
+        services.AddHttpClient("turnstile")
+            .SetHandlerLifetime(TimeSpan.FromMinutes(5));
+        services.AddSingleton<TurnstileService>();
+
         services.AddDataProtection()
             // Unchanged by the AWID rename: the name isolates the keys protecting cookies, and changing it invalidates them.
             .SetApplicationName("MyTunnel")

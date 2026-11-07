@@ -185,14 +185,16 @@ public static class GatewayApplication
         });
 
         // RFC 9116 security contact — served before the SPA fallback so it always returns the real file.
-        app.MapGet("/.well-known/security.txt", (IOptions<GatewayOptions> opts) =>
+        app.MapGet("/.well-known/security.txt", (IOptions<GatewayOptions> opts, TimeProvider clock) =>
         {
             var o = opts.Value;
             var baseUrl = $"{o.PublicScheme}://{o.PublicDomain}";
+            // RFC 9116 §2.5.5: the Expires date SHOULD be less than a year into the future.
+            var expires = clock.GetUtcNow().AddYears(1).ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
             var content = $"""
                 Contact: {baseUrl}/security
                 Canonical: {baseUrl}/.well-known/security.txt
-                Expires: 2028-11-07T00:00:00.000Z
+                Expires: {expires}
                 Preferred-Languages: en
                 Policy: {baseUrl}/security
 
