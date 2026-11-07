@@ -94,6 +94,22 @@ public sealed class HostValidationTests
         Assert.Equal(200, context.Response.StatusCode);
     }
 
+    // ---- IP-address hosts must pass through (Docker health checks, test connections) ----------
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    [InlineData("172.30.0.10")]
+    public async Task Allows_ip_address_host(string ip)
+    {
+        // Docker health checks and test-infrastructure tunnel clients connect via a numeric IP.
+        // Caddy never forwards external requests with an IP host in production, so this is safe.
+        var middleware = BuildMiddleware();
+        var context = MakeContext(ip);
+        await middleware.InvokeAsync(context);
+        Assert.Equal(200, context.Response.StatusCode);
+    }
+
     // ---- Hosts that must be rejected with 421 -----------------------------------------------
 
     [Fact]

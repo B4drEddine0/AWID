@@ -28,14 +28,23 @@ public sealed class HostValidationMiddleware(RequestDelegate next, IOptions<Gate
             host = host[..^1];
         }
 
-        // 1. Exact match: the gateway's own domain (dashboard, API, distribution paths).
+        // 1. IP-address-based host: Docker health checks, test clients, and direct-to-socket
+        //    connections always use a numeric IP as the Host. In production, Caddy never forwards
+        //    external requests with an IP host, so passing these through is safe.
+        if (System.Net.IPAddress.TryParse(host, out _))
+        {
+            await next(context);
+            return;
+        }
+
+        // 2. Exact match: the gateway's own domain (dashboard, API, distribution paths).
         if (host.Equals(opts.PublicDomain, StringComparison.OrdinalIgnoreCase))
         {
             await next(context);
             return;
         }
 
-        // 2. Single-label subdomain: a valid tunnel host (or a reserved-subdomain request that falls
+        // 3. Single-label subdomain: a valid tunnel host (or a reserved-subdomain request that falls
         //    through to the gateway).
         if (Subdomains.TryExtract(host, opts.PublicDomain, out _))
         {
@@ -43,7 +52,7 @@ public sealed class HostValidationMiddleware(RequestDelegate next, IOptions<Gate
             return;
         }
 
-        // 3. Unknown or malformed authority — 421 Misdirected Request.
+        // 4. Unknown or malformed authority — 421 Misdirected Request.
         //    RFC 7540 §9.1.2: "An origin server MUST NOT provide a response ... for a request that
         //    is not intended for that server."
         context.Response.StatusCode = StatusCodes.Status421MisdirectedRequest;
