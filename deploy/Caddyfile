@@ -39,6 +39,11 @@
 		reverse_proxy gateway:8080 {
 			health_uri /ready
 			health_interval 15s
+			# HostValidationMiddleware rejects requests whose Host is the Docker service name ("gateway"),
+			# so health checks must carry the public domain so the middleware accepts them.
+			health_headers {
+				Host {$PUBLIC_DOMAIN}
+			}
 			# Long-lived tunnel WebSockets and streaming responses.
 			flush_interval -1
 			stream_close_delay 5m
