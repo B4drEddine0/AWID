@@ -110,6 +110,44 @@ public sealed class HostValidationTests
         Assert.Equal(200, context.Response.StatusCode);
     }
 
+    // ---- AltDomains: secondary apex hostnames (staging sslip.io scenario) --------------------
+
+    [Fact]
+    public async Task Allows_alt_domain_apex()
+    {
+        // Staging: Caddy proxies both awid.dev and 203-0-113-10.sslip.io to the same gateway.
+        var options = Options.Create(new GatewayOptions
+        {
+            PublicDomain = "awid.dev",
+            PublicScheme = "https",
+            AltDomains = ["203-0-113-10.sslip.io"],
+        });
+        var middleware = new HostValidationMiddleware(
+            ctx => { ctx.Response.StatusCode = 200; return Task.CompletedTask; },
+            options);
+        var context = MakeContext("203-0-113-10.sslip.io");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(200, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rejects_subdomain_of_alt_domain_with_421()
+    {
+        // A subdomain of an AltDomain is NOT accepted — only the exact apex is.
+        var options = Options.Create(new GatewayOptions
+        {
+            PublicDomain = "awid.dev",
+            PublicScheme = "https",
+            AltDomains = ["203-0-113-10.sslip.io"],
+        });
+        var middleware = new HostValidationMiddleware(
+            ctx => { ctx.Response.StatusCode = 200; return Task.CompletedTask; },
+            options);
+        var context = MakeContext("demo.203-0-113-10.sslip.io");
+        await middleware.InvokeAsync(context);
+        Assert.Equal(StatusCodes.Status421MisdirectedRequest, context.Response.StatusCode);
+    }
+
     // ---- Hosts that must be rejected with 421 -----------------------------------------------
 
     [Fact]

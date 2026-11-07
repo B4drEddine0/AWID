@@ -38,6 +38,14 @@ public sealed class GatewayOptions
     /// <summary>Directory containing the built dashboard (index.html). Defaults to wwwroot.</summary>
     public string? DashboardPath { get; set; }
 
+    /// <summary>
+    /// Additional apex domains the gateway also answers to. Use this when a secondary hostname (for
+    /// example a sslip.io IP-embedding name in staging) is proxied to the same backend as
+    /// <see cref="PublicDomain"/>. Only the exact apex hostname is accepted; subdomains of AltDomains
+    /// are not routed or validated.
+    /// </summary>
+    public string[] AltDomains { get; set; } = [];
+
     /// <summary>CIDR ranges of reverse proxies (e.g. the Docker network "172.18.0.0/16") whose forwarding headers are trusted.</summary>
     public string[] TrustedNetworks { get; set; } = [];
 

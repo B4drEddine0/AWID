@@ -52,7 +52,15 @@ public sealed class HostValidationMiddleware(RequestDelegate next, IOptions<Gate
             return;
         }
 
-        // 4. Unknown or malformed authority — 421 Misdirected Request.
+        // 4. Alternative apex domains (e.g. the sslip.io IP-embedding name in staging). Apex only;
+        //    subdomains of AltDomains are not routed and must not be accepted here.
+        if (opts.AltDomains.Any(d => host.Equals(d, StringComparison.OrdinalIgnoreCase)))
+        {
+            await next(context);
+            return;
+        }
+
+        // 5. Unknown or malformed authority — 421 Misdirected Request.
         //    RFC 7540 §9.1.2: "An origin server MUST NOT provide a response ... for a request that
         //    is not intended for that server."
         context.Response.StatusCode = StatusCodes.Status421MisdirectedRequest;

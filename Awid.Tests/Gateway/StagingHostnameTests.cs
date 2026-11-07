@@ -110,6 +110,9 @@ public sealed class StagingHostnameTests
         {
             ["Gateway:PublicDomain"] = AwidDomain,
             ["Gateway:PublicScheme"] = "https",
+            // In staging, Caddy also proxies the sslip.io IP-embedding name to this gateway;
+            // declare it so HostValidationMiddleware accepts requests arriving with that Host.
+            ["Gateway:AltDomains:0"] = StagingDomain,
         }));
         await using var local = await LocalApp.StartAsync();
         await using var tunnel = await RunningTunnel.StartAsync(gateway, local.Origin);
