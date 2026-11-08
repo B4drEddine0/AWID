@@ -456,7 +456,11 @@ public sealed class ControlPlaneApiTests
     public async Task Registration_blocked_when_captcha_configured_but_no_token_provided()
     {
         await using var host = await ControlPlaneHost.StartAsync(
-            new Dictionary<string, string?> { ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000" });
+            new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
+                ["ControlPlane:TurnstileSiteKey"]   = "1x00000000000000000000AA",
+            });
         using var client = host.CreateClient();
 
         using var response = await client.Http.PostAsJsonAsync("/api/auth/register",
@@ -479,7 +483,11 @@ public sealed class ControlPlaneApiTests
         // Now start a new host with the same (re-created) database not possible here — use the same host
         // but verify the endpoint contract: a login attempt without a Turnstile token is rejected.
         await using var host = await ControlPlaneHost.StartAsync(
-            new Dictionary<string, string?> { ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000" });
+            new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
+                ["ControlPlane:TurnstileSiteKey"]   = "1x00000000000000000000AA",
+            });
 
         using var client = host.CreateClient();
         using var response = await client.Http.PostAsJsonAsync("/api/auth/login",
@@ -495,7 +503,11 @@ public sealed class ControlPlaneApiTests
     {
         // CLI flows must never be blocked by CAPTCHA.
         await using var host = await ControlPlaneHost.StartAsync(
-            new Dictionary<string, string?> { ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000" });
+            new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
+                ["ControlPlane:TurnstileSiteKey"]   = "1x00000000000000000000AA",
+            });
         using var cli = new HttpClient { BaseAddress = host.Gateway.BaseUri };
 
         using var response = await cli.PostAsJsonAsync("/api/cli/device/start", new { clientName = "ci-runner" });
