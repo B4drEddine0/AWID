@@ -33,7 +33,7 @@ declare global {
 }
 
 const SCRIPT_ID = "cf-turnstile-script";
-const SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v1/api.js?render=explicit";
+const SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 
 /** Load the Cloudflare Turnstile script once, then invoke onReady. */
 function loadScript(onReady: () => void): void {

@@ -45,7 +45,11 @@ public static class ControlPlaneSetup
         services.AddOptions<ControlPlaneOptions>()
             .Bind(builder.Configuration.GetSection(ControlPlaneOptions.SectionName))
             .PostConfigure<IOptions<GatewayOptions>>((controlPlane, gatewayOptions) =>
-                controlPlane.ReservedSubdomains = gatewayOptions.Value.ReservedSubdomains);
+                controlPlane.ReservedSubdomains = gatewayOptions.Value.ReservedSubdomains)
+            .Validate(
+                o => string.IsNullOrWhiteSpace(o.TurnstileSecretKey) == string.IsNullOrWhiteSpace(o.TurnstileSiteKey),
+                "ControlPlane:TurnstileSecretKey and ControlPlane:TurnstileSiteKey must both be set or both be empty.")
+            .ValidateOnStart();
 
         // Later registrations win: these replace the standalone defaults.
         services.AddSingleton<StaticTokenAuthenticator>();

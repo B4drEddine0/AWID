@@ -472,6 +472,54 @@ public sealed class PublicConfigTests
     }
 }
 
+/// <summary>
+/// Startup-validation tests for <c>ControlPlane:TurnstileSiteKey</c> / <c>ControlPlane:TurnstileSecretKey</c>.
+/// These require a real database connection (the validation fires inside <see cref="ControlPlaneSetup.AddGatewayControlPlane"/>).
+/// </summary>
+public sealed class ControlPlaneOptionsValidationTests
+{
+    [PostgresFact]
+    public async Task Only_secret_key_set_fails_startup_validation()
+    {
+        await Assert.ThrowsAsync<OptionsValidationException>(() =>
+            ControlPlaneHost.StartAsync(new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
+                // TurnstileSiteKey intentionally absent → partial config
+            }));
+    }
+
+    [PostgresFact]
+    public async Task Only_site_key_set_fails_startup_validation()
+    {
+        await Assert.ThrowsAsync<OptionsValidationException>(() =>
+            ControlPlaneHost.StartAsync(new Dictionary<string, string?>
+            {
+                ["ControlPlane:TurnstileSiteKey"] = "1x00000000000000000000AA",
+                // TurnstileSecretKey intentionally absent → partial config
+            }));
+    }
+
+    [PostgresFact]
+    public async Task Both_keys_set_passes_startup_validation()
+    {
+        await using var host = await ControlPlaneHost.StartAsync(new Dictionary<string, string?>
+        {
+            ["ControlPlane:TurnstileSiteKey"]   = "1x00000000000000000000AA",
+            ["ControlPlane:TurnstileSecretKey"] = "0x000000000000000000000000000000000000000",
+        });
+        Assert.NotNull(host);
+    }
+
+    [PostgresFact]
+    public async Task Neither_key_set_passes_startup_validation()
+    {
+        // The default: Turnstile is fully disabled; no keys required.
+        await using var host = await ControlPlaneHost.StartAsync();
+        Assert.NotNull(host);
+    }
+}
+
 /// <summary>Startup-validation tests for <see cref="GatewayOptions.AltDomains"/>.</summary>
 public sealed class GatewayOptionsValidationTests
 {

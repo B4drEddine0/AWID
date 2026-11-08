@@ -121,7 +121,8 @@ describe("TurnstileWidget", () => {
     render(<TurnstileWidget siteKey="1xABCD" onToken={vi.fn()} />);
     const script = document.getElementById("cf-turnstile-script") as HTMLScriptElement;
     expect(script).toBeTruthy();
-    expect(script.src).toContain("challenges.cloudflare.com/turnstile/v1/api.js");
+    // Regression: the script URL must use /v0/ — Cloudflare's /v1/ path returns 404.
+    expect(script.src).toBe("https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit");
   });
 
   it("does not inject a second script tag if one is already in the DOM", () => {
