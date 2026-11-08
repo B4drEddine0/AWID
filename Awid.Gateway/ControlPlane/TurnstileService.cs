@@ -40,7 +40,7 @@ public sealed class TurnstileService(
     IOptions<GatewayOptions> gateway,
     ILogger<TurnstileService> logger)
 {
-    private const string SiteVerifyUrl = "https://challenges.cloudflare.com/turnstile/v1/siteverify";
+    private const string SiteVerifyUrl = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
     /// <summary><c>true</c> when <c>ControlPlane:TurnstileSecretKey</c> is configured.</summary>
     public bool IsEnabled => !string.IsNullOrWhiteSpace(controlPlane.Value.TurnstileSecretKey);

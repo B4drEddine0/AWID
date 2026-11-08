@@ -130,6 +130,27 @@ public sealed class TurnstileServiceTests
         Assert.Equal(TurnstileResult.Unavailable, await svc.ValidateAsync("tok", null, default));
     }
 
+    // ---- Siteverify URL regression -----------------------------------------------
+
+    [Fact]
+    public async Task Posts_to_v0_siteverify_endpoint()
+    {
+        // Regression: the backend previously used /v1/siteverify (404). The correct path is /v0/siteverify.
+        var capturing = new CapturingHandler(HttpStatusCode.OK, """{"success":true}""");
+        var cp = Options.Create(new ControlPlaneOptions { TurnstileSecretKey = "secret" });
+        var gw = Options.Create(new GatewayOptions { PublicDomain = "awid.dev" });
+        var svc = new TurnstileService(
+            new FakeHttpClientFactory(new HttpClient(capturing)),
+            cp, gw, NullLogger<TurnstileService>.Instance);
+
+        await svc.ValidateAsync("tok", null, default);
+
+        Assert.NotNull(capturing.LastRequestUri);
+        Assert.Equal(
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+            capturing.LastRequestUri!.AbsoluteUri);
+    }
+
     // ---- Fakes -------------------------------------------------------------------
 
     private sealed class FakeHttpHandler(HttpStatusCode status, string json) : HttpMessageHandler
@@ -139,6 +160,21 @@ public sealed class TurnstileServiceTests
             {
                 Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
             });
+    }
+
+    /// <summary>Like <see cref="FakeHttpHandler"/> but also records the request URI for assertion.</summary>
+    private sealed class CapturingHandler(HttpStatusCode status, string json) : HttpMessageHandler
+    {
+        public Uri? LastRequestUri { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            LastRequestUri = request.RequestUri;
+            return Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+            });
+        }
     }
 
     private sealed class ThrowingHandler : HttpMessageHandler
