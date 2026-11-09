@@ -18,6 +18,10 @@ public static class AuditTypes
     public const string SubdomainReserved = "subdomain.reserved";
     public const string SubdomainReleased = "subdomain.released";
     public const string TunnelStopped = "tunnel.stopped";
+    public const string PasswordResetRequested = "user.password_reset_requested";
+    public const string PasswordResetCompleted = "user.password_reset_completed";
+    public const string EmailVerificationSent = "user.email_verification_sent";
+    public const string EmailVerified = "user.email_verified";
 }
 
 /// <summary>Adds audit rows to the current unit of work so they commit atomically with the action they describe.</summary>

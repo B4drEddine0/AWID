@@ -78,4 +78,12 @@ export const api = {
   device: (code: string) => request<DeviceRequest>("GET", `/device/${encodeURIComponent(code)}`),
   approveDevice: (code: string) => request<void>("POST", `/device/${encodeURIComponent(code)}/approve`),
   denyDevice: (code: string) => request<void>("POST", `/device/${encodeURIComponent(code)}/deny`),
+
+  requestPasswordReset: (email: string) =>
+    request<void>("POST", "/auth/password-reset/request", { email }),
+  confirmPasswordReset: (token: string, newPassword: string) =>
+    request<void>("POST", "/auth/password-reset/confirm", { token, newPassword }),
+  requestEmailVerification: () => request<void>("POST", "/account/email/verify/request"),
+  confirmEmailVerification: (token: string) =>
+    request<void>("POST", "/account/email/verify/confirm", { token }),
 };

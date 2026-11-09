@@ -1,5 +1,7 @@
 using System.Net.Http.Json;
+using Awid.ControlPlane.Email;
 using Awid.Gateway.ControlPlane;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Awid.Tests.Infrastructure;
@@ -73,14 +75,19 @@ public sealed class ControlPlaneHost : IAsyncDisposable
     public GatewayHost Gateway { get; }
 
     public static async Task<ControlPlaneHost> StartAsync(
-        IDictionary<string, string?>? overrides = null, string connectionStringName = ControlPlaneSetup.ConnectionStringName)
+        IDictionary<string, string?>? overrides = null,
+        string connectionStringName = ControlPlaneSetup.ConnectionStringName,
+        IEmailSender? emailSender = null)
     {
         var database = await PostgresTestDatabase.CreateAsync();
         var settings = TestTokens.GatewaySettings(overrides);
         settings[$"ConnectionStrings:{connectionStringName}"] = database.ConnectionString;
         settings["Database:MigrateOnStartup"] = "true";
         settings.TryAdd("Gateway:AuthRequestsPerMinutePerIp", "1000");
-        return new ControlPlaneHost(database, await GatewayHost.StartAsync(settings));
+        Action<IServiceCollection>? configureServices = emailSender is null
+            ? null
+            : services => services.AddSingleton(emailSender);
+        return new ControlPlaneHost(database, await GatewayHost.StartAsync(settings, 0, configureServices));
     }
 
     /// <summary>A browser-like API client: keeps cookies and sends the CSRF header.</summary>

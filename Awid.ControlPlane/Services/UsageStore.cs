@@ -52,6 +52,8 @@ public sealed class RetentionService(AwidDbContext db, Microsoft.Extensions.Opti
         deleted += await db.AuditEvents.Where(a => a.CreatedAt < now.AddDays(-settings.AuditRetentionDays)).ExecuteDeleteAsync(cancellationToken);
         deleted += await db.DeviceAuthorizations.Where(d => d.ExpiresAt < now.AddDays(-1)).ExecuteDeleteAsync(cancellationToken);
         deleted += await db.UserSessions.Where(s => s.ExpiresAt < now.AddDays(-30)).ExecuteDeleteAsync(cancellationToken);
+        deleted += await db.PasswordResetTokens.Where(t => t.ExpiresAt < now.AddDays(-1)).ExecuteDeleteAsync(cancellationToken);
+        deleted += await db.EmailVerificationTokens.Where(t => t.ExpiresAt < now.AddDays(-7)).ExecuteDeleteAsync(cancellationToken);
         return deleted;
     }
 }

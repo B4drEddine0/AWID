@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using AcsEmail = Azure.Communication.Email;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
@@ -6,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Awid.ControlPlane;
 using Awid.ControlPlane.Data;
+using Awid.ControlPlane.Email;
 using Awid.ControlPlane.Services;
 using Awid.Gateway.Tunnels;
 
@@ -59,6 +61,39 @@ public static class ControlPlaneSetup
         services.AddSingleton<IUsageSink>(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService<RetentionWorker>();
+
+        // Email sender: ACS in production, DevEmailSender in development, DisabledEmailSender when opted out.
+        var emailSection = builder.Configuration.GetSection(EmailOptions.SectionName);
+        var emailConfig = emailSection.Get<EmailOptions>() ?? new EmailOptions();
+        var isDev = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing");
+
+        services.AddOptions<EmailOptions>().Bind(emailSection);
+
+        if (!emailConfig.Enabled)
+        {
+            services.AddSingleton<IEmailSender, DisabledEmailSender>();
+        }
+        else if (!string.IsNullOrWhiteSpace(emailConfig.ConnectionString)
+            && !string.IsNullOrWhiteSpace(emailConfig.SenderAddress))
+        {
+            var acsClient = new AcsEmail.EmailClient(emailConfig.ConnectionString);
+            services.AddSingleton(acsClient);
+            services.AddSingleton<IEmailSender, AcsEmailSender>();
+        }
+        else if (isDev)
+        {
+            services.AddSingleton<IEmailSender, DevEmailSender>();
+        }
+        else
+        {
+            // Non-development with no ACS config: register a placeholder and fail at startup.
+            services.AddSingleton<IEmailSender, DisabledEmailSender>();
+            services.AddOptions<EmailOptions>()
+                .Validate(_ => false,
+                    "Email:ConnectionString and Email:SenderAddress are required in non-Development environments " +
+                    "when Email:Enabled is true. Set Email:Enabled=false to disable email delivery.")
+                .ValidateOnStart();
+        }
 
         services.AddHttpClient("turnstile")
             .SetHandlerLifetime(TimeSpan.FromMinutes(5));

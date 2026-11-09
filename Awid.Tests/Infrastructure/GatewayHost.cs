@@ -26,7 +26,10 @@ public sealed class GatewayHost : IAsyncDisposable
 
     public Uri WebSocketUri => new($"ws://{BaseUri.Authority}/tunnel");
 
-    public static async Task<GatewayHost> StartAsync(IDictionary<string, string?>? settings = null, int port = 0)
+    public static async Task<GatewayHost> StartAsync(
+        IDictionary<string, string?>? settings = null,
+        int port = 0,
+        Action<IServiceCollection>? configureServices = null)
     {
         var app = GatewayApplication.Create(
             ["--environment", "Testing"],
@@ -34,6 +37,8 @@ public sealed class GatewayHost : IAsyncDisposable
             {
                 builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
                 builder.Configuration.AddInMemoryCollection(settings ?? new Dictionary<string, string?>());
+                // Register test overrides after the main configuration so they take precedence.
+                configureServices?.Invoke(builder.Services);
             });
 
         await GatewayApplication.MigrateIfConfiguredAsync(app);

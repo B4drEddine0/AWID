@@ -21,6 +21,10 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
 
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
 
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+
+    public DbSet<EmailVerificationToken> EmailVerificationTokens => Set<EmailVerificationToken>();
+
     /// <summary>ASP.NET Core Data Protection keys, so auth cookies survive restarts and work across instances.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -101,6 +105,30 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
             e.HasOne<User>().WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(a => new { a.UserId, a.CreatedAt });
             e.HasIndex(a => a.CreatedAt);
+        });
+
+        model.Entity<PasswordResetToken>(e =>
+        {
+            e.ToTable("password_reset_tokens");
+            e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(t => t.TokenHash).HasMaxLength(32);
+            // Fast token lookup by hash (also acts as a uniqueness constraint for the hash value itself).
+            e.HasIndex(t => t.TokenHash).IsUnique();
+            e.HasIndex(t => t.ExpiresAt);
+            // Partial unique index: at most one unconsumed token per user at a time.
+            // Prevents concurrent duplicate creation; the application catches the resulting DbUpdateException.
+            e.HasIndex(t => t.UserId).HasFilter("used_at IS NULL").IsUnique();
+        });
+
+        model.Entity<EmailVerificationToken>(e =>
+        {
+            e.ToTable("email_verification_tokens");
+            e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(t => t.TokenHash).HasMaxLength(32);
+            e.HasIndex(t => t.TokenHash).IsUnique();
+            e.HasIndex(t => t.ExpiresAt);
+            // Partial unique index: at most one unconsumed verification token per user at a time.
+            e.HasIndex(t => t.UserId).HasFilter("used_at IS NULL").IsUnique();
         });
 
         model.Entity<DataProtectionKey>().ToTable("data_protection_keys");

@@ -35,6 +35,12 @@ public sealed class ControlPlaneOptions
     public int AuditRetentionDays { get; set; } = 365;
 
     /// <summary>
+    /// Maximum number of password-reset-request attempts accepted per email address per hour.
+    /// Enforced by an in-process <see cref="Services.PasswordResetEmailLimiter"/>; resets on restart.
+    /// </summary>
+    public int PasswordResetEmailRequestsPerHour { get; set; } = 5;
+
+    /// <summary>
     /// Cloudflare Turnstile secret key (<c>ControlPlane:TurnstileSecretKey</c>). Keep this secret.
     /// When both this and <see cref="TurnstileSiteKey"/> are set, the browser-facing registration and login
     /// endpoints require a valid <c>cf-turnstile-response</c> token. CLI and device-code flows are never challenged.

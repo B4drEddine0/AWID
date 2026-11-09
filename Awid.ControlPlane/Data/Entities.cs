@@ -161,3 +161,50 @@ public sealed class AuditEvent
 
     public DateTimeOffset CreatedAt { get; set; }
 }
+
+/// <summary>
+/// One-time token for the password-reset flow.
+/// At most one unconsumed token (UsedAt IS NULL) exists per user at a time — enforced by a partial unique index.
+/// </summary>
+public sealed class PasswordResetToken
+{
+    public Guid Id { get; set; }
+
+    public Guid UserId { get; set; }
+
+    public User User { get; set; } = null!;
+
+    /// <summary>SHA-256 of the opaque token string sent to the user. Never store the plaintext.</summary>
+    public required byte[] TokenHash { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public DateTimeOffset ExpiresAt { get; set; }
+
+    /// <summary>Set when the token is consumed (either successfully or as part of invalidation). Null = still valid.</summary>
+    public DateTimeOffset? UsedAt { get; set; }
+}
+
+/// <summary>
+/// One-time token for the email-verification flow.
+/// At most one unconsumed token (UsedAt IS NULL) exists per user at a time — enforced by a partial unique index.
+/// Email verification is informational: a null <c>User.EmailVerifiedAt</c> never blocks login or API access.
+/// </summary>
+public sealed class EmailVerificationToken
+{
+    public Guid Id { get; set; }
+
+    public Guid UserId { get; set; }
+
+    public User User { get; set; } = null!;
+
+    /// <summary>SHA-256 of the opaque token string sent to the user. Never store the plaintext.</summary>
+    public required byte[] TokenHash { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public DateTimeOffset ExpiresAt { get; set; }
+
+    /// <summary>Set when the token is consumed. Null = still valid.</summary>
+    public DateTimeOffset? UsedAt { get; set; }
+}

@@ -35,7 +35,6 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [forgot, setForgot] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [widgetKey, setWidgetKey] = useState(0);
   const next = safeNext(params.get("next"));
@@ -84,12 +83,7 @@ export function LoginPage() {
           />
         )}
         <div className="forgot">
-          <button type="button" className="link-button" aria-expanded={forgot} aria-controls="forgot-help" onClick={() => setForgot((v) => !v)}>Forgot password?</button>
-          {/* There is no reset flow yet (no email delivery); say so plainly instead of pretending. */}
-          <div id="forgot-help" className="forgot-help" role="note" hidden={!forgot}>
-            <p><strong>Password reset is not available yet.</strong></p>
-            <p>If you are still signed in somewhere, for example in another browser, change it under <strong>Account</strong> in the dashboard.</p>
-          </div>
+          <Link to="/forgot-password" className="link-button">Forgot password?</Link>
         </div>
         <button className="button button-primary" disabled={!canSubmit}>
           {busy ? "Signing in…" : turnstileEnabled && turnstileToken === null ? "Complete the security check above" : "Sign in"}

@@ -4,6 +4,7 @@ import { useAuth } from "./auth";
 import { Layout } from "./components/Layout";
 import { Loading } from "./components/ui";
 import { LoginPage, RegisterPage } from "./pages/AuthPages";
+import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from "./pages/PasswordResetPages";
 import { dashboardPath, legacyDashboardPaths } from "./routes";
 
 // The landing page and the dashboard are separate chunks: visitors to one do not download the other.
@@ -41,6 +42,9 @@ export function App() {
         <Route path="/docs/*" element={<DocsPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
         <Route element={<RequireAuth><Layout /></RequireAuth>}>
           <Route path={dashboardPath}>
             <Route index element={<OverviewPage />} />

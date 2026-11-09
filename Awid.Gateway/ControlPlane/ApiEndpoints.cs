@@ -30,6 +30,9 @@ public sealed record CreateProjectRequest(string? Name);
 public sealed record ReserveSubdomainRequest(string? Subdomain);
 public sealed record DeviceStartRequest(string? ClientName);
 public sealed record DeviceTokenRequest(string? DeviceCode);
+public sealed record PasswordResetRequestBody(string? Email);
+public sealed record PasswordResetConfirmBody(string? Token, string? NewPassword);
+public sealed record EmailVerifyConfirmBody(string? Token);
 
 public sealed record UserDto(Guid Id, string Email, string? DisplayName, DateTimeOffset CreatedAt);
 public sealed record TokenDto(Guid Id, string Name, string Prefix, DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt, DateTimeOffset? LastUsedAt, DateTimeOffset? RevokedAt, bool Active);
@@ -56,11 +59,15 @@ public static class ApiEndpoints
         var browser = api.MapGroup("").AddEndpointFilter(RequireCsrfHeader);
         browser.MapPost("/auth/register", RegisterAsync).RequireRateLimiting(GatewayApplication.AuthPolicy);
         browser.MapPost("/auth/login", LoginAsync).RequireRateLimiting(GatewayApplication.AuthPolicy);
+        browser.MapPost("/auth/password-reset/request", PasswordResetRequestAsync).RequireRateLimiting(GatewayApplication.AuthPolicy);
+        browser.MapPost("/auth/password-reset/confirm", PasswordResetConfirmAsync).RequireRateLimiting(GatewayApplication.AuthPolicy);
 
         var dashboard = browser.MapGroup("").RequireAuthorization();
         dashboard.MapPost("/auth/logout", LogoutAsync);
         dashboard.MapGet("/me", MeAsync);
         dashboard.MapPost("/account/password", ChangePasswordAsync).RequireRateLimiting(GatewayApplication.AuthPolicy);
+        dashboard.MapPost("/account/email/verify/request", EmailVerifyRequestAsync);
+        browser.MapPost("/account/email/verify/confirm", EmailVerifyConfirmAsync);
 
         dashboard.MapGet("/tokens", ListTokensAsync);
         dashboard.MapPost("/tokens", CreateTokenAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
@@ -191,6 +198,49 @@ public static class ApiEndpoints
         var problem = await accounts.ChangePasswordAsync(
             context.User.GetUserId(), body.CurrentPassword ?? "", body.NewPassword ?? "", context.User.GetSessionId(), Ip(context), ct);
         return problem is null ? Results.NoContent() : Invalid("password", problem);
+    }
+
+    // ---- Password reset (unauthenticated) ----------------------------------------------------
+
+    private static async Task<IResult> PasswordResetRequestAsync(
+        PasswordResetRequestBody body, HttpContext context, PasswordResetService resetService, CancellationToken ct)
+    {
+        // Always respond 200: enumeration resistance — callers cannot infer whether the address is registered.
+        await resetService.RequestAsync(body.Email ?? "", Ip(context), ct);
+        return Results.Ok();
+    }
+
+    private static async Task<IResult> PasswordResetConfirmAsync(
+        PasswordResetConfirmBody body, HttpContext context, PasswordResetService resetService, CancellationToken ct)
+    {
+        var error = await resetService.ConfirmAsync(body.Token ?? "", body.NewPassword ?? "", Ip(context), ct);
+        return error switch
+        {
+            PasswordResetError.WeakPassword => Invalid("newPassword", $"Password does not meet the minimum requirements."),
+            PasswordResetError.InvalidToken => Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "This reset link is invalid or has already been used. Please request a new one."),
+            _ => Results.NoContent(),
+        };
+    }
+
+    // ---- Email verification (request = authenticated; confirm = unauthenticated) -----------
+
+    private static async Task<IResult> EmailVerifyRequestAsync(
+        HttpContext context, EmailVerificationService verifyService, CancellationToken ct)
+    {
+        await verifyService.SendVerificationAsync(context.User.GetUserId(), Ip(context), ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> EmailVerifyConfirmAsync(
+        EmailVerifyConfirmBody body, HttpContext context, EmailVerificationService verifyService, CancellationToken ct)
+    {
+        return await verifyService.ConfirmAsync(body.Token ?? "", Ip(context), ct)
+            ? Results.NoContent()
+            : Results.Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: "This verification link is invalid or has already been used.");
     }
 
     // ---- Access tokens -----------------------------------------------------------------------
