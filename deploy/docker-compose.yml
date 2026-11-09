@@ -53,9 +53,13 @@ services:
       # The secret key is private; never put it in a build argument or the frontend. The site key is public.
       ControlPlane__TurnstileSecretKey: ${TURNSTILE_SECRET_KEY:-}
       ControlPlane__TurnstileSiteKey: ${TURNSTILE_SITE_KEY:-}
-      # Email delivery is opt-in. When Email__Enabled is omitted the default (true) triggers startup validation
-      # that requires ConnectionString + SenderAddress. Set to false here and override in .env when ACS is configured.
+      # Email delivery (password reset, email verification) via Azure Communication Services.
+      # Email__Enabled defaults to false so the gateway boots without credentials. To enable ACS delivery,
+      # set EMAIL_ENABLED=true, ACS_EMAIL_CONNECTION_STRING, and optionally EMAIL_SENDER_ADDRESS in deploy/.env.
+      # With Email__Enabled=true and no ConnectionString the gateway refuses to start (startup validation).
       Email__Enabled: ${EMAIL_ENABLED:-false}
+      Email__ConnectionString: ${ACS_EMAIL_CONNECTION_STRING:-}
+      Email__SenderAddress: ${EMAIL_SENDER_ADDRESS:-DoNotReply@awid.dev}
       Database__MigrateOnStartup: "false"
     depends_on:
       postgres: { condition: service_healthy }

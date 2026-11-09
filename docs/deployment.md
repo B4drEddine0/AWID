@@ -96,6 +96,30 @@ Gateway settings use environment variables (`Gateway__Name`). See the README tab
 
 Data Protection keys (which sign session cookies) are stored in PostgreSQL. Sessions therefore survive restarts.
 
+### Email (optional)
+
+AWID sends transactional email (password reset, email verification) through Azure Communication Services (ACS). Email is **disabled by default** — `EMAIL_ENABLED` defaults to `false` and the gateway starts without any email credentials.
+
+To enable, add the following three keys to `deploy/.env` (chmod 600, never commit the real file):
+
+```bash
+EMAIL_ENABLED=true
+ACS_EMAIL_CONNECTION_STRING=endpoint=https://<resource>.communication.azure.com/;accesskey=<key>
+EMAIL_SENDER_ADDRESS=DoNotReply@<your-verified-acs-domain>
+```
+
+| Variable | Meaning |
+|---|---|
+| `EMAIL_ENABLED` | Master switch. `false` (default) starts with `DisabledEmailSender` — no ACS credentials needed. |
+| `ACS_EMAIL_CONNECTION_STRING` | Connection string from **Azure portal → Communication Services resource → Settings → Keys**. Keep this secret — it grants full send rights on the resource. |
+| `EMAIL_SENDER_ADDRESS` | The "From" address. Must be a verified sender domain in your ACS resource. `DoNotReply@awid.dev` is the default if the variable is unset. |
+
+If `EMAIL_ENABLED=true` is set but `ACS_EMAIL_CONNECTION_STRING` or `EMAIL_SENDER_ADDRESS` is missing, the gateway refuses to start in Production with:
+
+> `Email:ConnectionString and Email:SenderAddress are required in non-Development environments when Email:Enabled is true. Set Email:Enabled=false to disable email delivery.`
+
+**Staging:** use a separate, dedicated ACS resource for staging. Never copy the production connection string into `deploy/.env.staging`. With email disabled (the default), all email-flow tests pass using `DisabledEmailSender`.
+
 ### Anonymous (temporary) tunnels, optional
 
 With `ANONYMOUS_TUNNELS_ENABLED=true`, anyone can run `awid http <port>` without an account. Each tunnel gets a random subdomain that stops working when it disconnects or expires.
