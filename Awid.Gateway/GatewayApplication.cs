@@ -18,7 +18,7 @@ public static class GatewayApplication
     public const string DevicePollPolicy = "device-poll";
     private const string TunnelConnectPolicy = "tunnel-connect";
 
-    public static WebApplication Create(string[] args, Action<WebApplicationBuilder>? configure = null)
+    public static WebApplication Create(string[] args, Action<WebApplicationBuilder>? configure = null, Action<IServiceCollection>? postConfigure = null)
     {
         var builder = WebApplication.CreateBuilder(args);
         configure?.Invoke(builder);
@@ -64,6 +64,7 @@ public static class GatewayApplication
 
         var gatewaySettings = builder.Configuration.GetSection(GatewayOptions.SectionName).Get<GatewayOptions>() ?? new GatewayOptions();
         var controlPlaneEnabled = builder.AddGatewayControlPlane(gatewaySettings);
+        postConfigure?.Invoke(builder.Services);
 
         builder.Services.AddRateLimiter(limiter =>
         {

@@ -53,6 +53,9 @@ services:
       # The secret key is private; never put it in a build argument or the frontend. The site key is public.
       ControlPlane__TurnstileSecretKey: ${TURNSTILE_SECRET_KEY:-}
       ControlPlane__TurnstileSiteKey: ${TURNSTILE_SITE_KEY:-}
+      # Email delivery is opt-in. When Email__Enabled is omitted the default (true) triggers startup validation
+      # that requires ConnectionString + SenderAddress. Set to false here and override in .env when ACS is configured.
+      Email__Enabled: ${EMAIL_ENABLED:-false}
       Database__MigrateOnStartup: "false"
     depends_on:
       postgres: { condition: service_healthy }

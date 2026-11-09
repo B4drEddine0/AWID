@@ -37,9 +37,9 @@ public sealed class GatewayHost : IAsyncDisposable
             {
                 builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
                 builder.Configuration.AddInMemoryCollection(settings ?? new Dictionary<string, string?>());
-                // Register test overrides after the main configuration so they take precedence.
-                configureServices?.Invoke(builder.Services);
-            });
+            },
+            // postConfigure runs after AddGatewayControlPlane so test overrides win over production registrations.
+            configureServices);
 
         await GatewayApplication.MigrateIfConfiguredAsync(app);
         await app.StartAsync();
