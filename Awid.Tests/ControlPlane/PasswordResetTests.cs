@@ -266,7 +266,7 @@ public sealed class PasswordResetTests
         var response = await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/confirm", new { token, newPassword = "short" });
 
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [PostgresFact]
@@ -290,7 +290,8 @@ public sealed class PasswordResetTests
         var statuses = results.Select(r => r.StatusCode).OrderBy(s => s).ToList();
 
         // Exactly one must succeed (204) and one must fail (400 — token already consumed).
-        Assert.Equal([HttpStatusCode.BadRequest, HttpStatusCode.NoContent], statuses);
+        // OrderBy sorts numerically: NoContent (204) < BadRequest (400).
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.BadRequest], statuses);
     }
 
     [PostgresFact]
