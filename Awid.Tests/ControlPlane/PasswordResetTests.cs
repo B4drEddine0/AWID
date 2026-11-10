@@ -31,11 +31,15 @@ public sealed class PasswordResetTests
     }
 
     private static async Task<ApiClient> RegisterAsync(
-        ControlPlaneHost host, string email = TestEmail, string password = DefaultPassword)
+        ControlPlaneHost host, string email = TestEmail, string password = DefaultPassword,
+        FakeEmailSender? clearSenderAfter = null)
     {
         var client = host.CreateClient();
         var response = await client.Http.PostAsJsonAsync("/api/auth/register", new { email, password });
         response.EnsureSuccessStatusCode();
+        // Registration now sends a verification email; callers that test only password-reset emails pass
+        // their FakeEmailSender here so the registration email is discarded before assertions.
+        clearSenderAfter?.Clear();
         return client;
     }
 
@@ -59,7 +63,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         var response = await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
 
@@ -88,7 +92,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         var client = host.CreateClient();
 
         await client.Http.PostAsJsonAsync("/api/auth/password-reset/request", new { email = TestEmail });
@@ -104,7 +108,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
 
@@ -121,7 +125,7 @@ public sealed class PasswordResetTests
         });
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
 
@@ -148,7 +152,7 @@ public sealed class PasswordResetTests
         });
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
 
@@ -167,7 +171,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
 
@@ -184,7 +188,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
         var token = ExtractToken(emailSender.Sent[0].TextBody);
@@ -202,7 +206,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
         var token = ExtractToken(emailSender.Sent[0].TextBody);
@@ -220,7 +224,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        var userClient = await RegisterAsync(host);
+        var userClient = await RegisterAsync(host, clearSenderAfter: emailSender);
 
         // Confirm the user is signed in.
         Assert.Equal(HttpStatusCode.OK, (await userClient.Http.GetAsync("/api/me")).StatusCode);
@@ -243,7 +247,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        var userClient = await RegisterAsync(host);
+        var userClient = await RegisterAsync(host, clearSenderAfter: emailSender);
 
         // Create a personal access token.
         var createResponse = await userClient.Http.PostAsJsonAsync("/api/tokens", new { name = "ci-token" });
@@ -283,7 +287,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
         var token = ExtractToken(emailSender.Sent[0].TextBody);
@@ -305,7 +309,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
         var token = ExtractToken(emailSender.Sent[0].TextBody);
@@ -322,7 +326,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         await host.CreateClient().Http.PostAsJsonAsync(
             "/api/auth/password-reset/request", new { email = TestEmail });
         var token = ExtractToken(emailSender.Sent[0].TextBody);
@@ -347,7 +351,7 @@ public sealed class PasswordResetTests
         var (host, emailSender) = await StartAsync();
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
 
         // First cycle: request → confirm.
         await host.CreateClient().Http.PostAsJsonAsync(
@@ -470,7 +474,7 @@ public sealed class PasswordResetTests
         });
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         var client = host.CreateClient();
 
         // First request: permit acquired, email sent.
@@ -501,8 +505,8 @@ public sealed class PasswordResetTests
         const string emailA = "alice@example.com";
         const string emailB = "bob@example.com";
 
-        await RegisterAsync(host, emailA, DefaultPassword);
-        await RegisterAsync(host, emailB, DefaultPassword);
+        await RegisterAsync(host, emailA, DefaultPassword, emailSender);
+        await RegisterAsync(host, emailB, DefaultPassword, emailSender);
 
         var client = host.CreateClient();
 
@@ -538,7 +542,7 @@ public sealed class PasswordResetTests
         await using var _ = host;
 
         // Register with lowercase.
-        await RegisterAsync(host, TestEmail, DefaultPassword);
+        await RegisterAsync(host, TestEmail, DefaultPassword, emailSender);
         var client = host.CreateClient();
 
         // First request (lowercase) uses the single permit.
@@ -569,7 +573,7 @@ public sealed class PasswordResetTests
         });
         await using var _ = host;
 
-        await RegisterAsync(host);
+        await RegisterAsync(host, clearSenderAfter: emailSender);
         var client = host.CreateClient();
 
         // Use up the single permit.

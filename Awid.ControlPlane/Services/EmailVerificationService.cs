@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Awid.ControlPlane.Data;
 using Awid.ControlPlane.Email;
@@ -21,7 +22,8 @@ public sealed class EmailVerificationService(
     IEmailSender email,
     AuditLog audit,
     IOptions<ControlPlaneOptions> options,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<EmailVerificationService> logger)
 {
     private static readonly TimeSpan TokenLifetime = TimeSpan.FromDays(7);
 
@@ -76,7 +78,11 @@ public sealed class EmailVerificationService(
 
         // Email verification failure is non-critical: the user can re-request via the dashboard.
         // We do not delete the token on failure — the token remains valid for the full 7 days.
-        await email.SendAsync(message, cancellationToken);
+        var result = await email.SendAsync(message, cancellationToken);
+        if (result != EmailSendResult.Sent)
+        {
+            logger.LogWarning("Email verification send for user {UserId} completed with result {Result}", userId, result);
+        }
     }
 
     /// <summary>

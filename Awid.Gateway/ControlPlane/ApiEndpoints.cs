@@ -125,7 +125,7 @@ public static class ApiEndpoints
 
     // ---- Accounts ----------------------------------------------------------------------------
 
-    private static async Task<IResult> RegisterAsync(RegisterRequest body, HttpContext context, AccountService accounts, TurnstileService turnstile, CancellationToken ct)
+    private static async Task<IResult> RegisterAsync(RegisterRequest body, HttpContext context, AccountService accounts, TurnstileService turnstile, EmailVerificationService verifyService, CancellationToken ct)
     {
         switch (await turnstile.ValidateAsync(body.TurnstileToken, Ip(context), ct))
         {
@@ -141,13 +141,18 @@ public static class ApiEndpoints
         }
 
         var (user, error) = await accounts.RegisterAsync(body.Email ?? "", body.Password!, body.DisplayName, Ip(context), ct);
-        return error switch
+        if (error != RegistrationError.None)
         {
-            RegistrationError.InvalidEmail => Invalid("email", "Enter a valid email address."),
-            RegistrationError.WeakPassword => Invalid("password", "Password is too weak."),
-            RegistrationError.EmailTaken => Invalid("email", "An account with this email already exists."),
-            _ => await SignInAsync(context, accounts, user!, ct, StatusCodes.Status201Created),
-        };
+            return error switch
+            {
+                RegistrationError.InvalidEmail => Invalid("email", "Enter a valid email address."),
+                RegistrationError.WeakPassword => Invalid("password", "Password is too weak."),
+                _ => Invalid("email", "An account with this email already exists."),
+            };
+        }
+
+        await verifyService.SendVerificationAsync(user!.Id, Ip(context), ct);
+        return await SignInAsync(context, accounts, user!, ct, StatusCodes.Status201Created);
     }
 
     private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext context, AccountService accounts, TurnstileService turnstile, CancellationToken ct)
