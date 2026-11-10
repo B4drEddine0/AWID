@@ -102,7 +102,7 @@ public sealed class RegistrationTests
     {
         var emailSender = new FakeEmailSender();
         await using var host = await ControlPlaneHost.StartAsync(emailSender: emailSender);
-        var client = await host.CreateUserAsync("alice@example.com");
+        var client = await host.CreateUserAsync("alice@example.com", verifyEmail: false);
 
         using var response = await client.Http.PostAsJsonAsync("/api/tokens", new { name = "ci", expiresInDays = (int?)null });
 
@@ -116,7 +116,7 @@ public sealed class RegistrationTests
     {
         var emailSender = new FakeEmailSender();
         await using var host = await ControlPlaneHost.StartAsync(emailSender: emailSender);
-        var client = await host.CreateUserAsync("alice@example.com");
+        var client = await host.CreateUserAsync("alice@example.com", verifyEmail: false);
 
         await VerifyEmailAsync(host, emailSender);
 
@@ -129,7 +129,7 @@ public sealed class RegistrationTests
     {
         var emailSender = new FakeEmailSender();
         await using var host = await ControlPlaneHost.StartAsync(emailSender: emailSender);
-        var client = await host.CreateUserAsync("alice@example.com");
+        var client = await host.CreateUserAsync("alice@example.com", verifyEmail: false);
 
         // Create a project first (project creation is not gated).
         using var proj = await client.Http.PostAsJsonAsync("/api/projects", new { name = "my-project" });
@@ -149,7 +149,7 @@ public sealed class RegistrationTests
     {
         var emailSender = new FakeEmailSender();
         await using var host = await ControlPlaneHost.StartAsync(emailSender: emailSender);
-        var client = await host.CreateUserAsync("alice@example.com");
+        var client = await host.CreateUserAsync("alice@example.com", verifyEmail: false);
 
         await VerifyEmailAsync(host, emailSender);
 

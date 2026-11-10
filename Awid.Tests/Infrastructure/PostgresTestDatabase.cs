@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
+using Awid.ControlPlane.Data;
 using Awid.ControlPlane.Email;
 using Awid.Gateway.ControlPlane;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -93,13 +95,32 @@ public sealed class ControlPlaneHost : IAsyncDisposable
     /// <summary>A browser-like API client: keeps cookies and sends the CSRF header.</summary>
     public ApiClient CreateClient() => new(Gateway.BaseUri);
 
-    /// <summary>Registers and signs in a new user.</summary>
-    public async Task<ApiClient> CreateUserAsync(string email, string password = "correct horse battery")
+    /// <summary>
+    /// Registers and signs in a new user.
+    /// By default the email is verified immediately via a direct database stamp so that tests focused on
+    /// other features are not disrupted by the email-verification gate.  Pass <c>verifyEmail: false</c>
+    /// when the test specifically exercises the unverified-user path.
+    /// </summary>
+    public async Task<ApiClient> CreateUserAsync(string email, string password = "correct horse battery", bool verifyEmail = true)
     {
         var client = CreateClient();
         using var response = await client.Http.PostAsJsonAsync("/api/auth/register", new { email, password });
         response.EnsureSuccessStatusCode();
+        if (verifyEmail)
+        {
+            await VerifyEmailAsync(email);
+        }
         return client;
+    }
+
+    /// <summary>Stamps <c>EmailVerifiedAt</c> directly in the database — bypasses the token email flow, for test setup only.</summary>
+    public async Task VerifyEmailAsync(string email)
+    {
+        await using var scope = Gateway.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+        await db.Users
+            .Where(u => u.Email == email.ToLowerInvariant())
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.EmailVerifiedAt, DateTimeOffset.UtcNow));
     }
 
     public async ValueTask DisposeAsync()

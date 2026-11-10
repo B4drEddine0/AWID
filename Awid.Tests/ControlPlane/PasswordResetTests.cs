@@ -249,6 +249,9 @@ public sealed class PasswordResetTests
 
         var userClient = await RegisterAsync(host, clearSenderAfter: emailSender);
 
+        // Verify email so the token-creation gate does not block this test (which is about revocation, not verification).
+        await host.VerifyEmailAsync(TestEmail);
+
         // Create a personal access token.
         var createResponse = await userClient.Http.PostAsJsonAsync("/api/tokens", new { name = "ci-token" });
         createResponse.EnsureSuccessStatusCode();
