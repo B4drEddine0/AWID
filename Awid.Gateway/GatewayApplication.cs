@@ -263,6 +263,8 @@ public static class GatewayApplication
             // 'irm https://awid.dev/install.ps1 | iex' must fail cleanly, not try to run the dashboard's HTML.
             // /.well-known/* paths must not fall through to the SPA either — security.txt and future well-known
             // resources have dedicated endpoints and return 404 when not found, not a stale SPA shell.
+            // /health/* and /ready/* are infrastructure probe paths; sub-paths like /health/ready must return
+            // 404, not the SPA, so probes (Caddy, Docker, monitoring) never get an HTML response by mistake.
             app.MapFallback(async context =>
             {
                 if (context.Request.Path.StartsWithSegments("/api")
@@ -270,6 +272,8 @@ public static class GatewayApplication
                     || context.Request.Path.Equals("/install.sh", StringComparison.OrdinalIgnoreCase)
                     || context.Request.Path.StartsWithSegments("/releases")
                     || context.Request.Path.StartsWithSegments("/.well-known")
+                    || context.Request.Path.StartsWithSegments("/health")
+                    || context.Request.Path.StartsWithSegments("/ready")
                     || !HttpMethods.IsGet(context.Request.Method))
                 {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;

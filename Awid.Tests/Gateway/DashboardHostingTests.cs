@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using Awid.Tests.Infrastructure;
 
 namespace Awid.Tests.Gateway;
@@ -76,5 +77,88 @@ public sealed class DashboardHostingTests : IDisposable
         echo.Headers.Host = tunnel.Host;
         using var echoed = await http.SendAsync(echo);
         Assert.Equal(HttpStatusCode.OK, echoed.StatusCode);
+    }
+}
+
+/// <summary>
+/// Regression tests for health probe paths.
+/// Exact paths (/health, /ready) must be served by their MapGet handlers;
+/// sub-paths (/health/ready, /ready/unknown) must return 404 — never the SPA.
+/// </summary>
+public sealed class HealthPathFallbackTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("awid-dash-health").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private async Task<GatewayHost> StartWithDashboardAsync()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "index.html"), "<title>SPA</title>");
+        return await GatewayHost.StartAsync(
+            TestTokens.GatewaySettings(new Dictionary<string, string?> { ["Gateway:DashboardPath"] = _root }));
+    }
+
+    [Fact]
+    public async Task Health_returns_200_json()
+    {
+        await using var gateway = await StartWithDashboardAsync();
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        using var response = await http.GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("Healthy", body.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Ready_returns_200_without_control_plane()
+    {
+        // Without a database the readiness check only verifies the app is not stopping.
+        await using var gateway = await StartWithDashboardAsync();
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        using var response = await http.GetAsync("/ready");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("Ready", body.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Health_subpath_returns_404_not_spa()
+    {
+        await using var gateway = await StartWithDashboardAsync();
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        using var response = await http.GetAsync("/health/ready");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.DoesNotContain("<title>SPA</title>", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Ready_subpath_returns_404_not_spa()
+    {
+        await using var gateway = await StartWithDashboardAsync();
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        using var response = await http.GetAsync("/ready/unknown");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.DoesNotContain("<title>SPA</title>", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Normal_frontend_route_still_returns_spa()
+    {
+        await using var gateway = await StartWithDashboardAsync();
+        using var http = new HttpClient { BaseAddress = gateway.BaseUri };
+
+        using var response = await http.GetAsync("/dashboard");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("<title>SPA</title>", await response.Content.ReadAsStringAsync());
     }
 }
