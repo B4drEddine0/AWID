@@ -93,6 +93,7 @@ Gateway settings use environment variables (`Gateway__Name`). See the README tab
 | `Gateway__AllowAnonymousTunnels` | must stay unset (startup fails outside Development). This is the old development flag, not the anonymous tunnels below. |
 | `Gateway__AnonymousTunnels__Enabled` | from `ANONYMOUS_TUNNELS_ENABLED` in `deploy/.env`, default `false` (see below) |
 | `Gateway__OperatorTokenSha256` | from `OPERATOR_TOKEN_SHA256` in `deploy/.env`, default empty (see below) |
+| `ControlPlane__DashboardUrl` | from `DASHBOARD_URL` in `deploy/.env`; base URL for password-reset and email-verification links. Defaults to `https://awid.dev` in Compose; **startup fails in non-Development without it.** |
 
 Data Protection keys (which sign session cookies) are stored in PostgreSQL. Sessions therefore survive restarts.
 

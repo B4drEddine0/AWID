@@ -53,6 +53,9 @@ services:
       # The secret key is private; never put it in a build argument or the frontend. The site key is public.
       ControlPlane__TurnstileSecretKey: ${TURNSTILE_SECRET_KEY:-}
       ControlPlane__TurnstileSiteKey: ${TURNSTILE_SITE_KEY:-}
+      # Base URL used in password-reset and email-verification link emails. Must match the public dashboard URL.
+      # Required in production: startup fails when Email__Enabled=true and this is unset (see docs/deployment.md).
+      ControlPlane__DashboardUrl: ${DASHBOARD_URL:-https://awid.dev}
       # Email delivery (password reset, email verification) via Azure Communication Services.
       # Email__Enabled defaults to false so the gateway boots without credentials. To enable ACS delivery,
       # set EMAIL_ENABLED=true, ACS_EMAIL_CONNECTION_STRING, and optionally EMAIL_SENDER_ADDRESS in deploy/.env.

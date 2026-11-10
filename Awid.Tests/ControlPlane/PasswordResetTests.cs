@@ -112,6 +112,53 @@ public sealed class PasswordResetTests
         Assert.Contains("/reset-password?token=", body, StringComparison.Ordinal);
     }
 
+    [PostgresFact]
+    public async Task Email_reset_link_uses_configured_https_base_url()
+    {
+        var (host, emailSender) = await StartAsync(new Dictionary<string, string?>
+        {
+            ["ControlPlane:DashboardUrl"] = "https://awid.test",
+        });
+        await using var _ = host;
+
+        await RegisterAsync(host);
+        await host.CreateClient().Http.PostAsJsonAsync(
+            "/api/auth/password-reset/request", new { email = TestEmail });
+
+        var body = emailSender.Sent[0].TextBody;
+
+        // The plain-text body must contain a fully-qualified HTTPS reset link.
+        Assert.Contains("https://awid.test/reset-password?token=", body, StringComparison.Ordinal);
+
+        // Confirm no empty-host (http:///) or bare-path (\n/reset-password) form is present.
+        Assert.DoesNotContain("http:///", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n/reset-password", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// When <see cref="ControlPlaneOptions.DashboardUrl"/> is configured, the HTML email body
+    /// must also carry a correctly-formed href — not an empty-host or relative URL.
+    /// </summary>
+    [PostgresFact]
+    public async Task Email_reset_link_is_well_formed_in_html_body()
+    {
+        var (host, emailSender) = await StartAsync(new Dictionary<string, string?>
+        {
+            ["ControlPlane:DashboardUrl"] = "https://awid.test",
+        });
+        await using var _ = host;
+
+        await RegisterAsync(host);
+        await host.CreateClient().Http.PostAsJsonAsync(
+            "/api/auth/password-reset/request", new { email = TestEmail });
+
+        var html = emailSender.Sent[0].HtmlBody;
+
+        // The href attribute in the button must be the full HTTPS URL.
+        Assert.Contains("href=\"https://awid.test/reset-password?token=", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"http:///", html, StringComparison.Ordinal);
+    }
+
     // ---- Password reset confirm --------------------------------------------------
 
     [PostgresFact]

@@ -43,6 +43,7 @@ public static class ControlPlaneSetup
         }
 
         var services = builder.Services;
+        var isDev = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing");
         services.AddControlPlane(connectionString);
         services.AddOptions<ControlPlaneOptions>()
             .Bind(builder.Configuration.GetSection(ControlPlaneOptions.SectionName))
@@ -51,6 +52,11 @@ public static class ControlPlaneSetup
             .Validate(
                 o => string.IsNullOrWhiteSpace(o.TurnstileSecretKey) == string.IsNullOrWhiteSpace(o.TurnstileSiteKey),
                 "ControlPlane:TurnstileSecretKey and ControlPlane:TurnstileSiteKey must both be set or both be empty.")
+            .Validate(
+                o => isDev || !string.IsNullOrWhiteSpace(o.DashboardUrl),
+                "ControlPlane:DashboardUrl is required in non-Development environments. " +
+                "Password-reset and email-verification links will be malformed without it. " +
+                "Set DASHBOARD_URL in deploy/.env (see docs/deployment.md).")
             .ValidateOnStart();
 
         // Later registrations win: these replace the standalone defaults.
@@ -65,7 +71,6 @@ public static class ControlPlaneSetup
         // Email sender: ACS in production, DevEmailSender in development, DisabledEmailSender when opted out.
         var emailSection = builder.Configuration.GetSection(EmailOptions.SectionName);
         var emailConfig = emailSection.Get<EmailOptions>() ?? new EmailOptions();
-        var isDev = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing");
 
         services.AddOptions<EmailOptions>().Bind(emailSection);
 

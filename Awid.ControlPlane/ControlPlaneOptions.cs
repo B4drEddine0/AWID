@@ -5,8 +5,10 @@ public sealed class ControlPlaneOptions
     public const string SectionName = "ControlPlane";
 
     /// <summary>
-    /// Base URL of the dashboard, used in CLI login links. Defaults to the gateway's own URL, which serves the
-    /// built dashboard; set it to the Vite dev server (http://localhost:5173) during frontend development.
+    /// Base URL of the dashboard. Used as the link prefix in password-reset and email-verification emails, and
+    /// in the CLI device-code login flow. Required in non-Development environments when the control plane is
+    /// enabled — startup fails without it. Set it to <c>https://&lt;your-domain&gt;</c> in production, or to
+    /// the Vite dev server (<c>http://localhost:5173</c>) during frontend development.
     /// </summary>
     public string? DashboardUrl { get; set; }
 
