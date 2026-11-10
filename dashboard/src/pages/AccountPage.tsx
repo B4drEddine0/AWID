@@ -5,6 +5,38 @@ import { useAuth } from "../auth";
 import { Card, Empty, ErrorBanner, Field, Loading, PageHeader, SuccessBanner, useAsync } from "../components/ui";
 import { auditLabel, formatDate, formatRelative } from "../format";
 
+function AccountVerifyResend() {
+  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+
+  async function resend() {
+    setStatus("sending");
+    try {
+      await api.requestEmailVerification();
+      setStatus("sent");
+    } catch (e) {
+      setStatus("error");
+    }
+  }
+
+  if (status === "sent") {
+    return (
+      <span className="row">
+        <span className="badge badge-warning"><span className="badge-dot" aria-hidden="true" />Unverified</span>
+        <span className="muted small">Verification email sent — check your inbox.</span>
+      </span>
+    );
+  }
+
+  return (
+    <span className="row">
+      <span className="badge badge-warning"><span className="badge-dot" aria-hidden="true" />Unverified</span>
+      <button className="link-button small" onClick={resend} disabled={status === "sending"}>
+        {status === "sending" ? "Sending…" : status === "error" ? "Failed — try again" : "Send verification email"}
+      </button>
+    </span>
+  );
+}
+
 export function AccountPage() {
   const { user } = useAuth();
   const audit = useAsync(api.audit);
@@ -44,6 +76,18 @@ export function AccountPage() {
           <dt>Email</dt><dd>{user?.email}</dd>
           <dt>Name</dt><dd>{user?.displayName ?? <span className="muted">Not set</span>}</dd>
           <dt>Member since</dt><dd>{formatDate(user?.createdAt ?? null)}</dd>
+          <dt>Email verification</dt>
+          <dd>
+            {user?.emailVerifiedAt
+              ? (
+                <span className="row">
+                  <span className="badge badge-online"><span className="badge-dot" aria-hidden="true" />Verified</span>
+                  <span className="muted small">{formatDate(user.emailVerifiedAt)}</span>
+                </span>
+              )
+              : <AccountVerifyResend />
+            }
+          </dd>
         </dl>
       </Card>
       <Card title="Change password">

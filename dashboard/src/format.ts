@@ -58,6 +58,8 @@ const auditLabels: Record<string, string> = {
   "subdomain.reserved": "Subdomain reserved",
   "subdomain.released": "Subdomain released",
   "tunnel.stopped": "Tunnel stopped",
+  "user.email_verification_sent": "Verification email sent",
+  "user.email_verified": "Email verified",
 };
 
 export function auditLabel(type: string): string {

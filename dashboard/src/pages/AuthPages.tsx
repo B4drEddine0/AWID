@@ -27,6 +27,39 @@ function AuthFrame({ title, children }: { title: string; children: React.ReactNo
   );
 }
 
+function CheckEmailScreen({ email, onContinue }: { email: string; onContinue: () => void }) {
+  const [resendState, setResendState] = useState<"idle" | "sending" | "sent" | "error">("idle");
+
+  async function resend() {
+    setResendState("sending");
+    try {
+      await api.requestEmailVerification();
+      setResendState("sent");
+    } catch {
+      setResendState("error");
+    }
+  }
+
+  return (
+    <AuthFrame title="Check your email">
+      <div className="stack">
+        <p>We've sent a verification link to <strong>{email}</strong>.</p>
+        <p className="muted">Click the link to verify your address. Some AWID features — like creating tokens and reserving subdomains — require a verified email.</p>
+        <div className="forgot">
+          {resendState === "sent" ? (
+            <span className="muted small">Email sent — check your inbox.</span>
+          ) : (
+            <button className="link-button" onClick={resend} disabled={resendState === "sending"}>
+              {resendState === "sending" ? "Sending…" : resendState === "error" ? "Failed — try again" : "Resend verification email"}
+            </button>
+          )}
+        </div>
+        <button className="button" onClick={onContinue}>Continue to dashboard</button>
+      </div>
+    </AuthFrame>
+  );
+}
+
 export function LoginPage() {
   const { user, setUser } = useAuth();
   const [params] = useSearchParams();
@@ -106,11 +139,17 @@ export function RegisterPage() {
   const [busy, setBusy] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [widgetKey, setWidgetKey] = useState(0);
+  const [registered, setRegistered] = useState<string | null>(null); // email after successful registration
   const next = safeNext(params.get("next"));
 
   const { data: config } = useAsync(() => api.publicConfig(), []);
   const turnstileEnabled = config?.turnstileEnabled ?? false;
   const turnstileSiteKey = config?.turnstileSiteKey ?? "";
+
+  // Show "Check your email" screen immediately after registration.
+  if (registered !== null) {
+    return <CheckEmailScreen email={registered} onContinue={() => navigate(next, { replace: true })} />;
+  }
 
   if (user) return <Navigate to={next} replace />;
 
@@ -126,10 +165,10 @@ export function RegisterPage() {
     setErrors({});
     setError(null);
     try {
-      setUser(await api.register(email, password, displayName || undefined, turnstileToken ?? undefined));
-      navigate(next, { replace: true });
+      const newUser = await api.register(email, password, displayName || undefined, turnstileToken ?? undefined);
+      setUser(newUser); // Sets session in auth context (cookie already set by server)
+      setRegistered(email);
     } catch (e) {
-      // Reset the widget after any failure so the user gets a fresh token.
       setTurnstileToken(null);
       setWidgetKey((k) => k + 1);
       if (e instanceof ApiError && Object.keys(e.fieldErrors).length > 0) setErrors(e.fieldErrors);

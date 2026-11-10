@@ -52,7 +52,7 @@ function stubRegister(result: User | Error) {
   );
 }
 
-const fakeUser: User = { id: "u1", email: "user@example.com", displayName: null, createdAt: "2026-01-01T00:00:00Z" };
+const fakeUser: User = { id: "u1", email: "user@example.com", displayName: null, createdAt: "2026-01-01T00:00:00Z", emailVerifiedAt: null };
 
 function renderInRouter(element: React.ReactElement) {
   // AuthProvider calls api.me() on mount; stub it to return null (not signed in).
@@ -267,5 +267,39 @@ describe("RegisterPage — Turnstile enabled", () => {
     await waitFor(() => screen.getByRole("alert"));
     expect(screen.getByRole("alert").textContent).toContain("CAPTCHA");
     expect(cfRender.mock.calls.length).toBeGreaterThan(1);
+  });
+});
+
+// ---- RegisterPage post-registration check-email screen --------------------------
+
+describe("RegisterPage — check-email screen", () => {
+  beforeEach(() => stubConfig({ turnstileEnabled: false, turnstileSiteKey: "" }));
+
+  it("shows the check-email screen after successful registration", async () => {
+    stubRegister(fakeUser);
+    renderInRouter(<RegisterPage />);
+    await waitFor(() => screen.getByRole("button", { name: /Create account/ }));
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "hunter2hunter2" } });
+    fireEvent.submit(screen.getByRole("button", { name: /Create account/ }).closest("form")!);
+    // After success the form is replaced by the check-email screen.
+    await waitFor(() => screen.getByText("Check your email"));
+    expect(screen.getByText(/new@example\.com/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Resend verification email/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue to dashboard" })).toBeTruthy();
+  });
+
+  it("resend button calls requestEmailVerification and shows confirmation", async () => {
+    stubRegister(fakeUser);
+    vi.spyOn(api, "requestEmailVerification").mockResolvedValue(undefined);
+    renderInRouter(<RegisterPage />);
+    await waitFor(() => screen.getByRole("button", { name: /Create account/ }));
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "new@example.com" } });
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: "hunter2hunter2" } });
+    fireEvent.submit(screen.getByRole("button", { name: /Create account/ }).closest("form")!);
+    await waitFor(() => screen.getByRole("button", { name: /Resend verification email/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Resend verification email/ }));
+    await waitFor(() => expect(api.requestEmailVerification).toHaveBeenCalled());
+    await waitFor(() => screen.getByText(/check your inbox/i));
   });
 });

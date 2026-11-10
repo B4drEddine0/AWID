@@ -1,7 +1,7 @@
 // Typed client for the gateway's control-plane API. Uses the same-origin session cookie and
 // always sends the CSRF header the API requires on state-changing requests.
 
-export interface User { id: string; email: string; displayName: string | null; createdAt: string }
+export interface User { id: string; email: string; displayName: string | null; createdAt: string; emailVerifiedAt: string | null }
 export interface Token {
   id: string; name: string; prefix: string; createdAt: string;
   expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null; active: boolean;
@@ -19,7 +19,7 @@ export interface DeviceRequest { userCode: string; clientName: string | null; cr
 export interface PublicConfig { turnstileEnabled: boolean; turnstileSiteKey: string }
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly fieldErrors: Record<string, string[]> = {}) {
+  constructor(public readonly status: number, message: string, public readonly fieldErrors: Record<string, string[]> = {}, public readonly code?: string) {
     super(message);
   }
 }
@@ -43,11 +43,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export function toError(status: number, data: unknown): ApiError {
-  const problem = (data ?? {}) as { title?: string; errors?: Record<string, string[]> };
+  const problem = (data ?? {}) as { title?: string; errors?: Record<string, string[]>; code?: string };
   const fieldErrors = problem.errors ?? {};
   const first = Object.values(fieldErrors)[0]?.[0];
   const fallback = status === 401 ? "Please sign in." : status === 429 ? "Too many requests. Try again shortly." : `Request failed (${status}).`;
-  return new ApiError(status, first ?? problem.title ?? fallback, fieldErrors);
+  return new ApiError(status, first ?? problem.title ?? fallback, fieldErrors, problem.code);
 }
 
 export const api = {

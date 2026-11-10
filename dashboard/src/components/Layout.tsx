@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth";
+import { api } from "../api";
 import { Icon, type IconName } from "./Icon";
 import { ThemeToggle } from "./ui";
 
@@ -12,6 +13,38 @@ const links: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: "/dashboard/usage", label: "Usage", icon: "usage" },
   { to: "/dashboard/account", label: "Account", icon: "account" },
 ];
+
+function VerificationBanner() {
+  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+
+  async function resend() {
+    setStatus("sending");
+    try {
+      await api.requestEmailVerification();
+      setStatus("sent");
+    } catch {
+      setStatus("error");
+    }
+  }
+
+  return (
+    <div className="banner banner-warning" role="status" aria-label="Email verification required">
+      <span className="banner-body">
+        <Icon name="info" />
+        <span>
+          Verify your email to unlock all features (access tokens, subdomain reservations).{" "}
+          {status === "sent" ? (
+            <span>Verification email sent — check your inbox.</span>
+          ) : (
+            <button className="link-button" onClick={resend} disabled={status === "sending"}>
+              {status === "sending" ? "Sending…" : status === "error" ? "Failed — try again" : "Resend verification email"}
+            </button>
+          )}
+        </span>
+      </span>
+    </div>
+  );
+}
 
 /** The browser tab title for a dashboard path. */
 export function pageTitle(pathname: string): string {
@@ -114,6 +147,7 @@ export function Layout() {
         </div>
       </aside>
       <main id="main" ref={main} className="content" tabIndex={-1}>
+        {user && !user.emailVerifiedAt && <VerificationBanner />}
         <Outlet />
       </main>
     </div>

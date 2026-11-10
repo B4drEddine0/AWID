@@ -164,3 +164,16 @@ describe("usage page", () => {
     await waitFor(() => expect(String(fetchMock.mock.calls.at(-1)![0])).toBe("/api/usage?days=90"));
   });
 });
+
+describe("api error code", () => {
+  it("extracts machine-readable code from problem extensions", () => {
+    const error = toError(403, { title: "Email verification required.", code: "EMAIL_NOT_VERIFIED" });
+    expect(error.code).toBe("EMAIL_NOT_VERIFIED");
+    expect(error.status).toBe(403);
+  });
+
+  it("code is undefined when absent from the problem details", () => {
+    const error = toError(400, { title: "Bad request." });
+    expect(error.code).toBeUndefined();
+  });
+});

@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { ErrorBanner, Field } from "../components/ui";
+import { useAuth } from "../auth";
 
 function AuthFrame({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -164,6 +165,8 @@ export function ResetPasswordPage() {
 
 export function VerifyEmailPage() {
   const [params] = useSearchParams();
+  const { setUser } = useAuth();
+  const navigate = useNavigate();
   const token = params.get("token") ?? "";
   const [status, setStatus] = useState<"pending" | "success" | "error">("pending");
 
@@ -173,9 +176,16 @@ export function VerifyEmailPage() {
       return;
     }
     api.confirmEmailVerification(token)
+      .then(() => api.me().then(setUser).catch(() => {}))
       .then(() => setStatus("success"))
       .catch(() => setStatus("error"));
-  }, [token]);
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (status !== "success") return;
+    const t = setTimeout(() => navigate("/dashboard", { replace: true }), 2500);
+    return () => clearTimeout(t);
+  }, [status, navigate]);
 
   if (status === "pending") {
     return (
@@ -188,9 +198,10 @@ export function VerifyEmailPage() {
   if (status === "success") {
     return (
       <AuthFrame title="Email verified">
-        <p>Your email address has been verified. Thank you!</p>
+        <p>Your email address is verified.</p>
         <p className="muted">
-          <Link to="/dashboard">Go to the dashboard</Link>
+          Redirecting you to the dashboard…{" "}
+          <Link to="/dashboard">continue now</Link>
         </p>
       </AuthFrame>
     );

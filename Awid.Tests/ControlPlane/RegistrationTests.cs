@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Awid.ControlPlane.Email;
 using Awid.Tests.Infrastructure;
 
@@ -72,5 +73,92 @@ public sealed class RegistrationTests
         Assert.Contains("https://awid.test/verify-email?token=", body, StringComparison.Ordinal);
         Assert.DoesNotContain("http:///", body, StringComparison.Ordinal);
         Assert.DoesNotContain("\n/verify-email", body, StringComparison.Ordinal);
+    }
+
+    // ---- Email verification enforcement -------------------------------------------
+
+    /// <summary>Extracts the token value from the plain-text verify/reset link in the email body.</summary>
+    private static string ExtractToken(string text)
+    {
+        const string marker = "?token=";
+        var idx = text.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(idx >= 0, $"Could not find '{marker}' in email body");
+        var start = idx + marker.Length;
+        var end = text.IndexOfAny(['\n', '\r', ' '], start);
+        var encoded = end < 0 ? text[start..] : text[start..end];
+        return Uri.UnescapeDataString(encoded.Trim());
+    }
+
+    private static async Task VerifyEmailAsync(ControlPlaneHost host, FakeEmailSender emailSender)
+    {
+        var token = ExtractToken(emailSender.Sent[0].TextBody);
+        using var response = await host.CreateClient().Http.PostAsJsonAsync(
+            "/api/account/email/verify/confirm", new { token });
+        response.EnsureSuccessStatusCode();
+    }
+
+    [PostgresFact]
+    public async Task Unverified_user_cannot_create_tokens()
+    {
+        var emailSender = new FakeEmailSender();
+        await using var host = await ControlPlaneHost.StartAsync(emailSender: emailSender);
+        var client = await host.CreateUserAsync("alice@example.com");
+
+        using var response = await client.Http.PostAsJsonAsync("/api/tokens", new { name = "ci", expiresInDays = (int?)null });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("EMAIL_NOT_VERIFIED", json.GetProperty("code").GetString());
+    }
+
+    [PostgresFact]
+    public async Task Verified_user_can_create_tokens()
+    {
+        var emailSender = new FakeEmailSender();
+        await using var host = await ControlPlaneHost.StartAsync(emailSender: emailSender);
+        var client = await host.CreateUserAsync("alice@example.com");
+
+        await VerifyEmailAsync(host, emailSender);
+
+        using var response = await client.Http.PostAsJsonAsync("/api/tokens", new { name = "ci", expiresInDays = (int?)null });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [PostgresFact]
+    public async Task Unverified_user_cannot_reserve_subdomains()
+    {
+        var emailSender = new FakeEmailSender();
+        await using var host = await ControlPlaneHost.StartAsync(emailSender: emailSender);
+        var client = await host.CreateUserAsync("alice@example.com");
+
+        // Create a project first (project creation is not gated).
+        using var proj = await client.Http.PostAsJsonAsync("/api/projects", new { name = "my-project" });
+        Assert.Equal(HttpStatusCode.Created, proj.StatusCode);
+        var projectId = JsonDocument.Parse(await proj.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
+
+        using var response = await client.Http.PostAsJsonAsync(
+            $"/api/projects/{projectId}/subdomains", new { subdomain = "my-app" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("EMAIL_NOT_VERIFIED", json.GetProperty("code").GetString());
+    }
+
+    [PostgresFact]
+    public async Task Verified_user_can_reserve_subdomains()
+    {
+        var emailSender = new FakeEmailSender();
+        await using var host = await ControlPlaneHost.StartAsync(emailSender: emailSender);
+        var client = await host.CreateUserAsync("alice@example.com");
+
+        await VerifyEmailAsync(host, emailSender);
+
+        using var proj = await client.Http.PostAsJsonAsync("/api/projects", new { name = "my-project" });
+        Assert.Equal(HttpStatusCode.Created, proj.StatusCode);
+        var projectId = JsonDocument.Parse(await proj.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
+
+        using var response = await client.Http.PostAsJsonAsync(
+            $"/api/projects/{projectId}/subdomains", new { subdomain = "my-app" });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
     }
 }

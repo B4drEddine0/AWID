@@ -34,7 +34,7 @@ public sealed record PasswordResetRequestBody(string? Email);
 public sealed record PasswordResetConfirmBody(string? Token, string? NewPassword);
 public sealed record EmailVerifyConfirmBody(string? Token);
 
-public sealed record UserDto(Guid Id, string Email, string? DisplayName, DateTimeOffset CreatedAt);
+public sealed record UserDto(Guid Id, string Email, string? DisplayName, DateTimeOffset CreatedAt, DateTimeOffset? EmailVerifiedAt);
 public sealed record TokenDto(Guid Id, string Name, string Prefix, DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt, DateTimeOffset? LastUsedAt, DateTimeOffset? RevokedAt, bool Active);
 public sealed record CreatedTokenDto(TokenDto Token, string Secret);
 public sealed record SubdomainDto(Guid Id, string Subdomain, string PublicUrl, bool Online);
@@ -66,7 +66,7 @@ public static class ApiEndpoints
         dashboard.MapPost("/auth/logout", LogoutAsync);
         dashboard.MapGet("/me", MeAsync);
         dashboard.MapPost("/account/password", ChangePasswordAsync).RequireRateLimiting(GatewayApplication.AuthPolicy);
-        dashboard.MapPost("/account/email/verify/request", EmailVerifyRequestAsync);
+        dashboard.MapPost("/account/email/verify/request", EmailVerifyRequestAsync).RequireRateLimiting(GatewayApplication.AuthPolicy);
         browser.MapPost("/account/email/verify/confirm", EmailVerifyConfirmAsync);
 
         dashboard.MapGet("/tokens", ListTokensAsync);
@@ -118,7 +118,25 @@ public static class ApiEndpoints
     private static IResult Invalid(string field, string message) =>
         Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
-    private static UserDto ToDto(User user) => new(user.Id, user.Email, user.DisplayName, user.CreatedAt);
+    /// <summary>Returns 403 with code EMAIL_NOT_VERIFIED when the user's email is not yet verified, null otherwise.</summary>
+    private static async Task<IResult?> RequireVerifiedEmailAsync(HttpContext context, AwidDbContext db, CancellationToken ct)
+    {
+        var userId = context.User.GetUserId();
+        var emailVerifiedAt = await db.Users
+            .Where(u => u.Id == userId)
+            .Select(u => u.EmailVerifiedAt)
+            .FirstOrDefaultAsync(ct);
+        if (emailVerifiedAt is null)
+        {
+            return Results.Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: "Please verify your email address before creating tokens or reserving subdomains.",
+                extensions: new Dictionary<string, object?> { ["code"] = "EMAIL_NOT_VERIFIED" });
+        }
+        return null;
+    }
+
+    private static UserDto ToDto(User user) => new(user.Id, user.Email, user.DisplayName, user.CreatedAt, user.EmailVerifiedAt);
 
     private static TokenDto ToDto(AccessToken t, DateTimeOffset now) =>
         new(t.Id, t.Name, t.Prefix, t.CreatedAt, t.ExpiresAt, t.LastUsedAt, t.RevokedAt, t.RevokedAt is null && (t.ExpiresAt is null || t.ExpiresAt > now));
@@ -256,8 +274,9 @@ public static class ApiEndpoints
         return Results.Ok((await tokens.ListAsync(context.User.GetUserId(), ct)).Select(t => ToDto(t, now)));
     }
 
-    private static async Task<IResult> CreateTokenAsync(CreateTokenRequest body, HttpContext context, AccessTokenService tokens, TimeProvider clock, CancellationToken ct)
+    private static async Task<IResult> CreateTokenAsync(CreateTokenRequest body, HttpContext context, AwidDbContext db, AccessTokenService tokens, TimeProvider clock, CancellationToken ct)
     {
+        if (await RequireVerifiedEmailAsync(context, db, ct) is { } check) return check;
         var name = body.Name?.Trim() ?? "";
         if (name.Length is < 1 or > 100)
         {
@@ -317,8 +336,9 @@ public static class ApiEndpoints
     private static async Task<IResult> DeleteProjectAsync(Guid id, HttpContext context, ProjectService projects, CancellationToken ct) =>
         await projects.DeleteAsync(context.User.GetUserId(), id, Ip(context), ct) ? Results.NoContent() : Results.NotFound();
 
-    private static async Task<IResult> ReserveSubdomainAsync(Guid id, ReserveSubdomainRequest body, HttpContext context, ProjectService projects, IOptions<GatewayOptions> gateway, CancellationToken ct)
+    private static async Task<IResult> ReserveSubdomainAsync(Guid id, ReserveSubdomainRequest body, HttpContext context, AwidDbContext db, ProjectService projects, IOptions<GatewayOptions> gateway, CancellationToken ct)
     {
+        if (await RequireVerifiedEmailAsync(context, db, ct) is { } check) return check;
         var (reservation, error) = await projects.ReserveAsync(context.User.GetUserId(), id, body.Subdomain ?? "", Ip(context), ct);
         return error switch
         {
