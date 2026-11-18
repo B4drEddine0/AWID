@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily AWID Deploy database backup
+
+[Timer]
+# Daily, at a quiet hour, with Persistent=true so a backup missed while the VM was down runs at the next boot.
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

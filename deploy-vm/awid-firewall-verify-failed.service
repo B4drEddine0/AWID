@@ -1,0 +1,9 @@
+[Unit]
+Description=AWID firewall verification FAILED (alert)
+Documentation=https://github.com/B4drEddine0/AWID
+# Started by OnFailure= of awid-firewall-verify.service. It only writes one CRITICAL (priority 2) entry to the journal, tagged
+# awid-firewall-ALERT, for log-based alerting (for example an Azure Monitor alert on that identifier and priority). It changes nothing.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-cat -t awid-firewall-ALERT -p crit /usr/bin/echo "AWID firewall verification FAILED: new deployments are refused and running tenants may be unprotected. See: journalctl -u awid-firewall-verify.service"

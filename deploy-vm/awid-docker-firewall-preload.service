@@ -1,0 +1,25 @@
+[Unit]
+Description=AWID Deploy container firewall - pre-load DOCKER-USER before Docker starts
+Documentation=file:///etc/awid/firewall/docker-user.v4.rules
+# Closes the boot-time exposure window. Docker restores containers that have a restart policy while it initialises, i.e.
+# BEFORE awid-docker-firewall.service (which is ordered after Docker) can run. Loading the rules first means the chain
+# already holds the policy when Docker adds its "FORWARD -> DOCKER-USER" jump, so no container ever runs unfiltered.
+# Docker does not flush an existing DOCKER-USER chain, and awid-docker-firewall.service re-applies the identical
+# policy after Docker is up, so this is an additional guarantee, not a replacement.
+#
+# This unit must NEVER be ordered After=docker.service (that would be an ordering cycle with Before=).
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Same files and same flags as awid-docker-firewall.service. "--noflush" keeps every other chain untouched; the files
+# flush and reload only DOCKER-USER, inside one transaction.
+ExecStart=/usr/sbin/iptables-restore --noflush /etc/awid/firewall/docker-user.v4.rules
+ExecStart=/usr/sbin/ip6tables-restore --noflush /etc/awid/firewall/docker-user.v6.rules
+
+[Install]
+# docker.service "wants" this unit, so every start of Docker (boot, socket activation, manual start) pulls it in and,
+# because of Before=, waits for it. Wants (not Requires): a failure here is reported but must not take Docker down;
+# awid-docker-firewall.service and the Runtime Manager still fail closed.
+WantedBy=docker.service

@@ -1,0 +1,70 @@
+[Unit]
+Description=AWID Deploy API
+Documentation=https://github.com/B4drEddine0/AWID
+# Order after the Runtime Manager (Type=notify: "started" means its start-up checks passed) and after Docker (the PostgreSQL container of deploy-vm/docker-compose.yml).
+# Both are only WANTED/ordered, not Required=: a restart of the Runtime Manager or of Docker must not restart or stop the Deploy API. The Deploy API retries the Runtime Manager
+# socket by itself (reconciliation, deletion retries), and a database that is not up yet makes the start fail and Restart=on-failure tries again with back-off.
+After=network-online.target docker.service awid-runtime.service
+Wants=network-online.target awid-runtime.service
+# A missing or non-executable binary is a visible failure of this unit, not a silently skipped start (Condition... would skip). The link is created by the package installer.
+AssertFileIsExecutable=/usr/local/bin/awid-deploy-api
+
+[Service]
+Type=simple
+# Its own account (docs/deploy-vm-setup.md section 5). NOT in the docker group and NOT in awid-runtime: it can reach neither the Docker socket nor the Caddy admin socket.
+# awid-deploy is the group of the Runtime Manager's Unix socket (/run/awid-runtime/awid-runtime.sock); that is the only thing the extra group gives it.
+User=awid-deploy-api
+Group=awid-deploy-api
+SupplementaryGroups=awid-deploy
+
+# Installed by the package installer as a link to /opt/awid/current/bin/deploy-api/awid-deploy (self-contained .NET, no runtime to install on the VM).
+ExecStart=/usr/local/bin/awid-deploy-api
+
+# Non-secret settings: /etc/awid/deploy-api.env (see deploy-vm/deploy-api.env.example). REQUIRED (no leading "-"): a missing file is an error, not a silent default; without
+# Deploy__CoreUrl, Deploy__GatewayDeployServiceTokenSha256 and Deploy__AcrHostname the application refuses to start anyway (ValidateOnStart).
+EnvironmentFile=/etc/awid/deploy-api.env
+
+# SECRETS are systemd credentials, never environment: systemd reads each source file as root and shows it to this service only, as a file in $CREDENTIALS_DIRECTORY. The credential
+# NAME is the configuration key with "__" for ":" (Awid.Deploy.SystemdCredentials). The OPERATOR creates the source files (root:root, 0600) on the VM; they are never in the
+# repository, in the package, in deploy-api.env or in a log. A missing source file stops the unit from starting (fail closed).
+LoadCredential=Deploy__DeployCoreServiceSecret:/etc/awid/credentials/deploy-core-service-secret
+LoadCredential=ConnectionStrings__AwidDeploy:/etc/awid/credentials/deploy-db-connection-string
+
+# No diagnostic IPC sockets, no first-run banner or telemetry files, no home directory use.
+Environment=DOTNET_EnableDiagnostics=0
+Environment=DOTNET_NOLOGO=1
+
+Restart=on-failure
+RestartSec=10s
+RestartSteps=5
+RestartMaxDelaySec=300s
+TimeoutStopSec=30s
+
+# Sandbox. The Deploy API writes nothing to disk (PostgreSQL over the network, the Runtime Manager over its socket, the Core API over HTTPS), so the file system is read-only for it.
+# Deliberately NOT set: MemoryDenyWriteExecute (the .NET JIT needs writable+executable memory), SystemCallFilter and ProcSubset (not verified against this runtime on a real host).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+UMask=0077
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=awid-deploy-api
+
+[Install]
+WantedBy=multi-user.target

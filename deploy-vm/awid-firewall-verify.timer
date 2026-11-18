@@ -1,0 +1,13 @@
+[Unit]
+Description=Re-run the AWID firewall verifier every 30 seconds
+Documentation=https://github.com/B4drEddine0/AWID
+
+[Timer]
+# The Runtime Manager rejects a status older than 90 seconds (Runtime:FirewallStatusMaxAge, three runs), so a stopped timer, a hung
+# verifier or a dead host clock all end in "not verified" rather than in a stale "ok".
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

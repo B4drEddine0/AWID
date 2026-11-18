@@ -1,0 +1,23 @@
+# AWID host-input protection - IPv4 snippet for /etc/ufw/before.rules.  NOT INSTALLED BY ANYTHING IN THIS REPOSITORY.
+#
+# WHY: the DOCKER-USER chain sits in FORWARD, so it never sees traffic that is addressed to the host itself (the tenant
+# bridge's gateway address, the host's own addresses). That traffic takes the INPUT chain, where ufw accepts tcp 22, 80 and 443
+# from any interface. Without these rules a tenant container could reach the host's sshd. See docs/deploy-architecture.md
+# ("Traffic addressed to the host itself").
+#
+# WHAT: nothing arriving on a tenant bridge (deploy-<8 hex>, matched as deploy+) may start a connection to the host. Packets of
+# a connection the HOST started towards a tenant (the Runtime Manager's health checks) come back on that bridge and are the
+# only traffic accepted: --ctdir REPLY, so a tenant-started flow is dropped even if conntrack already holds it as ESTABLISHED
+# (a flow that pre-dates this rule cannot survive on the conntrack accept - the same reasoning as the DOCKER-USER rules).
+#
+# WHERE: the snippet below goes into the *filter section of /etc/ufw/before.rules, immediately AFTER the line
+# "# End required lines" and BEFORE "# allow all on loopback", so these are the FIRST two rules of ufw-before-input
+# (deploy-vm/awid-firewall-verify.sh checks exactly that). ufw applies before.rules on every start and reload, so the rules
+# survive "ufw reload", "ufw disable/enable" and reboot. Docker does not touch INPUT. Install and rollback procedure:
+# docs/deploy-vm-setup.md ("Host-input protection (M1)").
+#
+# Only the lines between the markers are inserted. IPv6: deploy-vm/ufw/before6.rules.awid.
+# >>> AWID host-input >>>
+-A ufw-before-input -i deploy+ -m conntrack --ctstate RELATED,ESTABLISHED --ctdir REPLY -j ACCEPT
+-A ufw-before-input -i deploy+ -j DROP
+# <<< AWID host-input <<<

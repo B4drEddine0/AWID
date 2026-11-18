@@ -1,0 +1,31 @@
+[Unit]
+Description=AWID Deploy container firewall (DOCKER-USER rules, applied after Docker)
+Documentation=file:///etc/awid/firewall/docker-user.v4.rules
+# Ordering: Docker first. docker.service is Type=notify, so it is "started" only after dockerd has finished initialising,
+# including creating its iptables chains. This unit therefore always runs after Docker has (re)created DOCKER-USER and its
+# FORWARD jump. (awid-docker-firewall-preload.service has already loaded the same policy before Docker started.)
+After=docker.service
+Requires=docker.service
+# An explicit "systemctl restart/stop docker" (and package-upgrade restarts) is propagated to this unit.
+PartOf=docker.service
+# The Runtime Manager refuses to start user containers unless these rules are present (fail closed).
+Before=awid-runtime.service
+# NOTE: propagation of Requires=/PartOf= is NOT relied upon for every start path. A start of Docker also (1) pulls this
+# unit in via WantedBy=docker.service below and (2) runs the docker.service drop-in (awid-docker-service-dropin.conf),
+# whose ExecStartPost restarts this unit after Docker reports ready - including after an automatic restart following a
+# crash.
+
+[Service]
+Type=oneshot
+# RemainAfterExit keeps the unit "active" so awid-runtime.service's Requires= is satisfied. It is stopped (not
+# re-run) with Docker; the rules stay in the kernel, and the next Docker start re-applies them.
+RemainAfterExit=yes
+# "--noflush" keeps every other chain (Docker's own) untouched. The files flush and reload ONLY DOCKER-USER inside one
+# transaction, so re-running is idempotent and there is no empty or half-loaded moment.
+ExecStart=/usr/sbin/iptables-restore --noflush /etc/awid/firewall/docker-user.v4.rules
+ExecStart=/usr/sbin/ip6tables-restore --noflush /etc/awid/firewall/docker-user.v6.rules
+
+[Install]
+# docker.service pulls this unit in on every start; multi-user.target keeps it enabled at boot even if the drop-in is
+# ever removed.
+WantedBy=docker.service multi-user.target

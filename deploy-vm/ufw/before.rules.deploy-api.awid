@@ -1,0 +1,22 @@
+# AWID Deploy API listener rule - IPv4 snippet for /etc/ufw/before.rules.  NOT INSTALLED BY ANYTHING IN THIS REPOSITORY.
+#
+# WHY: the Deploy API (awid-deploy-api.service) is a host service listening on the awid-infra bridge gateway, 172.30.0.1:9090. Traffic from a container to an address of the
+# host takes the INPUT chain (never DOCKER-USER, which only sees forwarded traffic), where ufw's policy is deny. Caddy (172.30.0.2, fixed in deploy-vm/docker-compose.yml)
+# must reach that listener; nothing else may.
+#
+# WHAT:
+#   1. ACCEPT  from Caddy's fixed address, arriving on awid-infra, to 172.30.0.1:9090 (tcp). Interface, source, destination and port are all named, so another container on
+#              awid-infra (PostgreSQL, 172.30.0.3), a tenant, or Caddy's own tenant-bridge addresses do not match.
+#   2. DROP    every other packet to 172.30.0.1:9090 that arrives on awid-infra: explicit, so the rule does not depend on ufw's default policy staying "deny".
+#   TENANTS: a tenant bridge (deploy-<8 hex>) never reaches these rules: the host-input block (before.rules.awid) drops everything a tenant starts, and it is placed FIRST.
+#   This block is placed immediately AFTER the host-input block (rules 3 and 4 of ufw-before-input), so the first two rules - the tenant protection the firewall verifier checks - are
+#   untouched. Replies to Caddy leave through OUTPUT, which this does not filter.
+#   Residual: PostgreSQL shares the awid-infra bridge with Caddy; a COMPROMISED PostgreSQL container with raw-socket capability could forge Caddy's source address. Both are
+#   infrastructure, not tenant, containers.
+#
+# WHERE: composed by deploy-vm/m1-host-input-compose.sh together with the host-input block (it is applied automatically when this file is in --snippet-dir), IPv4 only: the Deploy API
+# has no IPv6 listener and awid-infra has no IPv6.
+# >>> AWID deploy-api-input >>>
+-A ufw-before-input -i awid-infra -s 172.30.0.2/32 -d 172.30.0.1/32 -p tcp --dport 9090 -j ACCEPT
+-A ufw-before-input -i awid-infra -d 172.30.0.1/32 -p tcp --dport 9090 -j DROP
+# <<< AWID deploy-api-input <<<

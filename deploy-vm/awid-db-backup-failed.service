@@ -1,0 +1,8 @@
+[Unit]
+Description=AWID Deploy database backup FAILED (alert)
+
+# Started by OnFailure= of awid-db-backup.service. One CRITICAL (priority 2) journal entry tagged awid-db-backup-ALERT, for log-based alerting. It changes nothing.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-cat -t awid-db-backup-ALERT -p crit /usr/bin/echo "AWID Deploy database backup FAILED: there may be no recent backup. See: journalctl -u awid-db-backup.service"

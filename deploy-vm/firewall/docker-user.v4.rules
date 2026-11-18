@@ -1,0 +1,101 @@
+# AWID Deploy VM - DOCKER-USER ruleset (IPv4), in iptables-restore format.
+#
+# Applied with:  iptables-restore --noflush docker-user.v4.rules
+# "--noflush" keeps every other chain exactly as it is (Docker's DOCKER, DOCKER-FORWARD, DOCKER-BRIDGE, DOCKER-CT, DOCKER-INTERNAL, FORWARD, ...). The
+# declaration ":DOCKER-USER - [0:0]" creates the chain if it does not exist yet (e.g. the pre-load before Docker starts),
+# and the explicit "-F DOCKER-USER" empties it when it does, so the result is the rules below and nothing else whether
+# or not the chain existed or already held an earlier copy of these rules. The flush and the appends sit in ONE restore
+# transaction that is committed once (COMMIT), so there is no moment at which the chain is empty or half-loaded, and a
+# second run produces exactly the same chain (idempotent, never duplicated). The only chain named anywhere is DOCKER-USER.
+#
+# RULE ORDER IS SIGNIFICANT: the first matching rule wins. deploy-vm tests pin the order; keep this file and
+# docs/deploy-architecture.md section 6 in step.
+#
+# Interface names (these are KERNEL bridge names, not Docker network names - Docker only names a bridge
+# "br-<id>" unless com.docker.network.bridge.name is set):
+#   awid-infra   the infra-net bridge (Caddy, Deploy API, PostgreSQL). Fixed in deploy-vm/docker-compose.yml.
+#   deploy-+     every per-deployment tenant bridge. The Runtime Manager MUST create each tenant network with
+#                com.docker.network.bridge.name=deploy-<8 hex chars> (max 15 characters, IFNAMSIZ).
+# Address plan (kept non-overlapping; validated by Awid.Tests.Deploy.DeployVmConfigTests):
+#   172.30.0.0/24  infra-net (compose)          172.31.0.0/16  tenant pool (daemon, /24 per deployment)
+#   172.17.0.0/16  docker0 default bridge (unused)
+*filter
+:DOCKER-USER - [0:0]
+-F DOCKER-USER
+
+# 0. Tenant <-> tenant isolation, explicit - and FIRST, ahead of the ESTABLISHED,RELATED accept. Docker 29 already drops
+#    cross-bridge traffic in its own DOCKER chain ("! -i br-X -o br-X -j DROP", reached from DOCKER-BRIDGE), but that is
+#    Docker's implementation, it changed between releases (DOCKER-ISOLATION-STAGE-1/2 were removed in 29.0) and Docker
+#    deliberately lifts it for gateway_mode "routed"/"nat-unprotected" and for published ports. DOCKER-USER is evaluated
+#    first and is the documented place for local policy, so AWID states the rule itself.
+#    WHY BEFORE THE CONNTRACK ACCEPT: conntrack entries outlive a rule reload (TCP ESTABLISHED defaults to 5 days). A
+#    cross-tenant flow that was established while this rule was absent - before the first install, or admitted by Docker
+#    under a lifted gateway mode - would otherwise keep matching "ESTABLISHED,RELATED -j ACCEPT" in both directions and
+#    survive. Placed first, the rule cuts such a flow on the next packet. It cannot hurt a legitimate flow: the only
+#    traffic it matches is routed traffic between two DIFFERENT tenant bridges, which no AWID flow uses (Caddy reaches an
+#    app on the app's own bridge, which is "bridged").
+#    "-i deploy-+ -o deploy-+" alone cannot tell two DIFFERENT tenant bridges from the SAME one (iptables cannot compare
+#    the two interface names), and same-bridge traffic also passes through this chain when br_netfilter is active (rule 2
+#    relies on that). "-m physdev ! --physdev-is-bridged" separates them: traffic switched inside one bridge is "bridged";
+#    traffic ROUTED from one bridge to another is not. With br_netfilter absent same-bridge traffic never reaches this
+#    chain and the match is true for the routed traffic that does. Needs the xt_physdev module (iptables-restore --test
+#    fails, and the install script refuses to load, if it is missing - the policy fails closed, not open).
+#    Known side effect: a tenant container that reaches a sibling on its OWN network through a host-published port
+#    (hairpin, routed out of the bridge it came in on) is dropped too. Tenants publish no ports.
+-A DOCKER-USER -i deploy-+ -o deploy-+ -m physdev ! --physdev-is-bridged -j DROP
+
+# 0b. Tenant <-> infrastructure isolation, explicit, independent of Docker's own isolation chains, and ALSO ahead of the
+#    ESTABLISHED,RELATED accept for the same stale-conntrack reason as rule 0: a flow between a tenant bridge and awid-infra
+#    that pre-dates this rule must not survive on the conntrack accept, in either direction.
+#    No AWID flow crosses these two bridges, so nothing legitimate is affected:
+#      - Caddy reaches a tenant on that tenant's own bridge (Caddy is attached to every tenant network, so in == out ==
+#        deploy-X, "bridged"); it never routes between awid-infra and a tenant bridge.
+#      - Replies to infra-initiated traffic (ACME, Core API, public ingress) leave via the host NIC, not a tenant bridge.
+#      - Replies to tenant egress arrive from the host NIC, not from awid-infra.
+#      - The Runtime Manager's health checks and Docker API calls originate on the host (OUTPUT), never in this chain.
+-A DOCKER-USER -i deploy-+ -o awid-infra -j DROP
+-A DOCKER-USER -i awid-infra -o deploy-+ -j DROP
+
+# 1. Return traffic of connections that were already permitted. Preceded only by the isolation drops 0 and 0b: replies to infra
+#    containers (e.g. ACME, Core API) are addressed to 172.x and would otherwise hit the private-range DROP below.
+#    Only ESTABLISHED/RELATED, so moving it up cannot admit a new connection.
+-A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+# 2. infra-net internal traffic (Caddy -> Deploy API :9090, Deploy API -> PostgreSQL :5432). Same bridge in and out.
+-A DOCKER-USER -i awid-infra -o awid-infra -j ACCEPT
+
+# 4. Public ingress to Caddy: DNAT'd 80/443 arrive addressed to Caddy's 172.30.0.x address and would otherwise be
+#    caught by the 172.16.0.0/12 DROP below. Only DNAT'd TCP 80/443, only toward infra-net, never from a tenant
+#    (rule 0b already dropped tenant -> infra-net).
+-A DOCKER-USER -o awid-infra -p tcp -m conntrack --ctstate DNAT -m multiport --dports 80,443 -j ACCEPT
+
+# 5. Azure IMDS and the whole IPv4 link-local range.
+-A DOCKER-USER -d 169.254.169.254/32 -j DROP
+-A DOCKER-USER -d 169.254.0.0/16 -j DROP
+
+# 6. Private ranges (SSRF into the VNet, the host, other Docker networks).
+#    172.16.0.0/12 keeps the architecture's "! -o deploy-+" exception so a tenant's own bridge is not dropped.
+-A DOCKER-USER -d 10.0.0.0/8 -j DROP
+-A DOCKER-USER -d 172.16.0.0/12 ! -o deploy-+ -j DROP
+-A DOCKER-USER -d 192.168.0.0/16 -j DROP
+-A DOCKER-USER -d 127.0.0.0/8 -j DROP
+
+# 7. Azure Wire Server (168.63.129.16). Containers need DNS: Docker's embedded resolver forwards upstream queries
+#    from inside the container's network namespace, so they traverse this chain. The two port-53 ACCEPTs MUST be
+#    evaluated before the catch-all DROP for the same address.
+-A DOCKER-USER -d 168.63.129.16/32 -p udp --dport 53 -j ACCEPT
+-A DOCKER-USER -d 168.63.129.16/32 -p tcp --dport 53 -j ACCEPT
+-A DOCKER-USER -d 168.63.129.16/32 -j DROP
+
+# 8. Outbound SMTP (spam) and management APIs (defence in depth).
+-A DOCKER-USER -p tcp --dport 25 -j DROP
+-A DOCKER-USER -p tcp --dport 465 -j DROP
+-A DOCKER-USER -p tcp --dport 587 -j DROP
+-A DOCKER-USER -p tcp --dport 2019 -j DROP
+-A DOCKER-USER -p tcp --dport 2375 -j DROP
+-A DOCKER-USER -p tcp --dport 2376 -j DROP
+
+# 9. Default: everything else (internet egress) continues to Docker's own chains.
+-A DOCKER-USER -j RETURN
+
+COMMIT

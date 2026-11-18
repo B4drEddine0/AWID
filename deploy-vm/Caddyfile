@@ -1,0 +1,65 @@
+# AWID Deploy VM Caddyfile.
+# TLS terminates here with a wildcard certificate for *.awid.tech obtained via Cloudflare DNS-01.
+# The Caddy admin API is exposed on a Unix socket (not a network port) so the Runtime Manager
+# can add/remove deployment routes without network exposure.
+{
+	email {$ACME_EMAIL}
+
+	# Expose admin API on Unix socket only. Never publish on a network port.
+	# /run/caddy is a host bind mount (docker-compose.yml) owned root:awid-runtime with mode 2750, so the socket
+	# inherits group awid-runtime; "|0660" sets the socket's own mode (owner + group read/write, nothing for others).
+	admin unix//run/caddy/admin.sock|0660
+
+	# Name the HTTPS server. The Runtime Manager adds tenant routes through the admin API at
+	# /config/apps/http/servers/<name>/routes (Runtime:CaddyServerName, default "deploy"); without this a Caddyfile
+	# names its server "srv0" and every route upsert would address a server that does not exist.
+	servers :443 {
+		name deploy
+	}
+}
+
+# Wildcard TLS for all *.awid.tech subdomains (and the apex).
+{$DEPLOY_DOMAIN}, *.{$DEPLOY_DOMAIN} {
+	tls {
+		dns cloudflare {$CLOUDFLARE_API_TOKEN}
+	}
+
+	# The Deploy API handles its own traffic on deploy.awid.tech. It is a host systemd service (awid-deploy-api.service) listening on the awid-infra bridge gateway,
+	# 172.30.0.1:9090; Caddy (172.30.0.2, fixed in docker-compose.yml) is the ONLY thing the host firewall lets reach that address (deploy-vm/ufw/before.rules.deploy-api.awid).
+	# The Deploy API authenticates every request itself (the Gateway's service token); this route is the only place it is exposed, always behind TLS.
+	@deploy_api {
+		host deploy.{$DEPLOY_DOMAIN}
+	}
+	handle @deploy_api {
+		reverse_proxy 172.30.0.1:9090
+	}
+
+	# Health probe for the base stack (Caddy itself).
+	handle /health {
+		respond `{"status":"Healthy","service":"Caddy"}` 200
+	}
+
+	# All other *.awid.tech hostnames are user deployments managed by the Runtime Manager,
+	# which dynamically updates Caddy routes via the admin socket. Until a route is added,
+	# Caddy falls through to this handler and returns 503.
+	handle {
+		respond "No deployment at this address" 503
+	}
+
+	# Generous upper bound; the Deploy API enforces per-deployment limits.
+	request_body {
+		max_size 64MB
+	}
+
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>tls delete
+			}
+		}
+	}
+}
