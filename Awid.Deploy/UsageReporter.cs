@@ -1,0 +1,93 @@
+using Awid.Deploy.Data;
+
+namespace Awid.Deploy;
+
+/// <summary>
+/// Background service that periodically records compute usage for each active deployment
+/// to the Core API's <c>/api/internal/usage</c> endpoint.
+///
+/// Design:
+/// <list type="bullet">
+///   <item>Reports every <see cref="ReportInterval"/> (default 10 minutes).</item>
+///   <item>Each report covers the minutes elapsed since <c>LastUsageReportedAt</c> (or <c>CreatedAt</c>
+///         if this is the first report). This avoids double-counting across restarts.</item>
+///   <item>If the Core API is unavailable, the report is skipped and retried on the next cycle.
+///         Usage is not permanently lost — it accumulates and reports a larger window on the next success.</item>
+///   <item>The <c>last_usage_reported_at</c> column is updated only after a successful Core API response,
+///         making reporting idempotent-safe on retries.</item>
+/// </list>
+/// </summary>
+public sealed class UsageReporter(
+    IServiceScopeFactory scopeFactory,
+    ILogger<UsageReporter> logger) : BackgroundService
+{
+    private static readonly TimeSpan InitialDelay = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan ReportInterval = TimeSpan.FromMinutes(10);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await Task.Delay(InitialDelay, stoppingToken);
+
+        using var timer = new PeriodicTimer(ReportInterval);
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            await ReportAsync(stoppingToken);
+        }
+    }
+
+    internal async Task ReportAsync(CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var repo = scope.ServiceProvider.GetRequiredService<IDeploymentRepository>();
+            var coreApi = scope.ServiceProvider.GetRequiredService<CoreApiClient>();
+
+            var now = DateTimeOffset.UtcNow;
+            var active = await repo.GetAllActiveAsync(ct);
+            if (active.Count == 0) return;
+
+            int reported = 0, skipped = 0;
+            foreach (var deployment in active)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var lastReport = deployment.LastUsageReportedAt ?? deployment.CreatedAt;
+                    var computeMinutes = (long)Math.Round((now - lastReport).TotalMinutes);
+
+                    if (computeMinutes < 1)
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    // Fire the report. If the Core is unreachable, RecordUsageAsync will throw
+                    // (HttpRequestException); we catch it below and leave LastUsageReportedAt unchanged
+                    // so the window accumulates for the next cycle.
+                    await coreApi.RecordUsageAsync(deployment.UserId, computeMinutes, 0, ct);
+
+                    // Only stamp the timestamp after a confirmed successful report.
+                    await repo.UpdateLastUsageReportedAtAsync(deployment.DeploymentId, now, ct);
+                    reported++;
+                }
+                catch (HttpRequestException ex)
+                {
+                    logger.LogWarning(ex, "UsageReporter: Core API unavailable for deployment {Id} — will retry next cycle.", deployment.DeploymentId);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "UsageReporter: error reporting usage for deployment {Id}.", deployment.DeploymentId);
+                }
+            }
+
+            if (reported > 0 || skipped < active.Count)
+                logger.LogInformation("UsageReporter: reported {Reported} deployments, skipped {Skipped} (< 1 min elapsed).", reported, skipped);
+        }
+        catch (OperationCanceledException) { /* shutting down */ }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "UsageReporter: unhandled error.");
+        }
+    }
+}

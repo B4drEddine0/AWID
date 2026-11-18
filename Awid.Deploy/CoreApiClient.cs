@@ -1,0 +1,91 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.Options;
+
+namespace Awid.Deploy;
+
+/// <summary>
+/// HTTP client for the Core private API endpoints exposed by the AWID Gateway.
+/// Used to validate user tokens and check entitlements.
+/// </summary>
+public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions<DeployOptions> options)
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    /// <summary>
+    /// Validates the user's session token and returns their identity, or null if invalid.
+    /// </summary>
+    public async Task<UserIdentity?> ValidateTokenAsync(string bearerToken, CancellationToken ct)
+    {
+        var client = httpClientFactory.CreateClient("core-api");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{options.Value.CoreUrl}/api/internal/validate-token");
+        request.Headers.Add("Authorization", $"Bearer {options.Value.DeployCoreServiceSecret}");
+        request.Content = JsonContent.Create(new { token = bearerToken }, options: JsonOptions);
+
+        using var response = await client.SendAsync(request, ct);
+
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        return await response.Content.ReadFromJsonAsync<UserIdentity>(JsonOptions, ct);
+    }
+
+    /// <summary>
+    /// Returns the Deploy entitlements for the given user, or null if they have no beta access.
+    /// </summary>
+    public async Task<DeployEntitlements?> GetEntitlementsAsync(Guid userId, CancellationToken ct)
+    {
+        var client = httpClientFactory.CreateClient("core-api");
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{options.Value.CoreUrl}/api/internal/users/{userId}/entitlements");
+        request.Headers.Add("Authorization", $"Bearer {options.Value.DeployCoreServiceSecret}");
+
+        using var response = await client.SendAsync(request, ct);
+
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        var body = await response.Content.ReadFromJsonAsync<EntitlementsResponse>(JsonOptions, ct);
+        return body?.Deploy;
+    }
+
+    /// <summary>
+    /// Records usage for the given user (fire-and-forget friendly — errors are ignored by callers).
+    /// </summary>
+    public async Task RecordUsageAsync(Guid userId, long computeMinutes, long bandwidthBytes, CancellationToken ct)
+    {
+        var client = httpClientFactory.CreateClient("core-api");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{options.Value.CoreUrl}/api/internal/usage");
+        request.Headers.Add("Authorization", $"Bearer {options.Value.DeployCoreServiceSecret}");
+        request.Content = JsonContent.Create(new
+        {
+            userId,
+            computeMinutes,
+            deployBandwidthBytes = bandwidthBytes,
+        }, options: JsonOptions);
+
+        await client.SendAsync(request, ct);
+    }
+
+    private sealed record EntitlementsResponse(DeployEntitlements? Deploy);
+}
+
+public sealed record UserIdentity
+{
+    public required Guid UserId { get; init; }
+    public required string Email { get; init; }
+    public required bool EmailVerified { get; init; }
+    public required DateTimeOffset ExpiresAt { get; init; }
+}
+
+public sealed record DeployEntitlements
+{
+    public required int MaxDeployments { get; init; }
+    public required int MaxMemoryMb { get; init; }
+    public required double MaxCpuCores { get; init; }
+    public required int MaxDiskMb { get; init; }
+}

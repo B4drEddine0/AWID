@@ -1,0 +1,80 @@
+namespace Awid.Deploy;
+
+public sealed class DeployOptions
+{
+    public const string SectionName = "Deploy";
+
+    /// <summary>Name of the connection string entry for the Deploy API's own PostgreSQL database.</summary>
+    public const string ConnectionStringName = "AwidDeploy";
+
+    /// <summary>URL of the AWID Core API (Gateway), e.g. <c>https://api.awid.tech</c>.</summary>
+    public string CoreUrl { get; set; } = "";
+
+    /// <summary>
+    /// Secret token this Deploy API presents to the Core private API in its
+    /// <c>Authorization: Bearer</c> header.
+    /// </summary>
+    public string DeployCoreServiceSecret { get; set; } = "";
+
+    /// <summary>
+    /// SHA-256 hex digest of the token the Gateway must present to this Deploy API.
+    /// Requests from the Gateway without this token are rejected with 401.
+    /// </summary>
+    public string GatewayDeployServiceTokenSha256 { get; set; } = "";
+
+    /// <summary>Path to the Runtime Manager's Unix socket.</summary>
+    public string RuntimeSocketPath { get; set; } = "/run/awid-runtime/awid-runtime.sock";
+
+    /// <summary>
+    /// Directory where per-deployment environment variable files are stored.
+    /// Mode 0700, owned by awid-deploy-api only. Never accessible to containers.
+    /// </summary>
+    public string KeyDirectory { get; set; } = "/var/lib/awid-deploy/keys";
+
+    /// <summary>Public domain suffix (e.g. <c>awid.tech</c>).</summary>
+    public string PublicDomain { get; set; } = "awid.tech";
+
+    /// <summary>Maximum deployments allowed per user (enforced after checking entitlements).</summary>
+    public int DefaultMaxDeployments { get; set; } = 2;
+
+    /// <summary>
+    /// Hostname of the Azure Container Registry images must come from (e.g. <c>myregistry.azurecr.io</c>). REQUIRED, and it must be the same as the
+    /// Runtime Manager's <c>Runtime:AcrHostname</c>: the Deploy API rejects other images with a 400 before any record exists, and the Runtime Manager
+    /// enforces the same rule (<c>Awid.Runtime.ImageReference</c>) on every start.
+    /// </summary>
+    public string AcrHostname { get; set; } = "";
+
+    /// <summary>How long a start request to the Runtime Manager may take (it includes the image pull). The other Runtime Manager calls use <see cref="RuntimeRequestTimeout"/>.</summary>
+    public TimeSpan RuntimeStartTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Timeout of every other Runtime Manager request.</summary>
+    public TimeSpan RuntimeRequestTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// A deployment that is still "starting" and that the Runtime Manager does not know is left alone for this long (a start that has not reached the
+    /// Runtime Manager yet, or is queued behind another operation). After it the start is treated as failed and cleaned up.
+    /// </summary>
+    public TimeSpan StartGrace { get; set; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How often unconfirmed deletions are retried; a deployment whose delete keeps failing is retried with exponential back-off up to <see cref="DeletionRetryMaxBackoff"/>.</summary>
+    public TimeSpan DeletionRetryInterval { get; set; } = TimeSpan.FromSeconds(30);
+
+    public TimeSpan DeletionRetryMaxBackoff { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// What the orphan sweep does with a deployment the Runtime Manager holds but the database has NO row for. Default false: it is only logged (critical). A row-less
+    /// deployment is also what a restored or wiped database looks like, and a sweep that deleted it would take every live tenant with it. Deployments whose row says
+    /// "no longer wanted" are always removed.
+    /// </summary>
+    public bool RemoveUnknownDeployments { get; set; }
+
+    /// <summary>
+    /// How many times the reconciliation (every 5 minutes) starts a deployment again that the database still wants but the Runtime Manager reports as stopped (after a VM
+    /// or Docker restart tenants stay down: containers have no restart policy, the Runtime Manager owns restarts). The count restarts when it is seen running. After this
+    /// many consecutive failures it is marked crashlooping and left for the user. 0 disables recovery.
+    /// </summary>
+    public int RecoveryMaxAttempts { get; set; } = 5;
+
+    /// <summary>Why the configuration is unusable (null when fine): the registry host must be a valid ACR hostname.</summary>
+    public string? AcrHostnameProblem() => Awid.Runtime.ImageReference.HostnameProblem(AcrHostname);
+}
