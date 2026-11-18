@@ -16,6 +16,7 @@ public static class GatewayApplication
     public const string AuthPolicy = "auth";
     public const string SensitivePolicy = "sensitive";
     public const string DevicePollPolicy = "device-poll";
+    public const string DeployCreatePolicy = "deploy-create";
     private const string TunnelConnectPolicy = "tunnel-connect";
 
     public static WebApplication Create(string[] args, Action<WebApplicationBuilder>? configure = null, Action<IServiceCollection>? postConfigure = null)
@@ -38,6 +39,15 @@ public static class GatewayApplication
                 "Gateway:AnonymousTunnels:BlockedNetworks must contain CIDR ranges such as 198.51.100.0/24.")
             .Validate(o => string.IsNullOrEmpty(o.OperatorTokenSha256) || OperatorEndpoints.IsValidDigest(o.OperatorTokenSha256),
                 "Gateway:OperatorTokenSha256 must be a SHA-256 digest in hex (64 characters).")
+            .Validate(o => string.IsNullOrEmpty(o.DeployServiceTokenSha256) || OperatorEndpoints.IsValidDigest(o.DeployServiceTokenSha256),
+                "Gateway:DeployServiceTokenSha256 must be a SHA-256 digest in hex (64 characters).")
+            .Validate(o => string.IsNullOrEmpty(o.GatewayDeployServiceTokenSha256) || OperatorEndpoints.IsValidDigest(o.GatewayDeployServiceTokenSha256),
+                "Gateway:GatewayDeployServiceTokenSha256 must be a SHA-256 digest in hex (64 characters).")
+            .Validate(o =>
+                // DeployApiUrl is required when the Gateway-to-Deploy service token is configured.
+                string.IsNullOrEmpty(o.GatewayDeployServiceTokenSha256)
+                || (!string.IsNullOrEmpty(o.DeployApiUrl) && Uri.TryCreate(o.DeployApiUrl, UriKind.Absolute, out _)),
+                "Gateway:DeployApiUrl must be an absolute URL when Gateway:GatewayDeployServiceTokenSha256 is set.")
             .Validate(o =>
             {
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -55,6 +65,13 @@ public static class GatewayApplication
 
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<AnonymousTunnelPolicy>();
+        builder.Services.AddScoped<ControlPlane.ServiceTokenAuthFilter>();
+        builder.Services.AddTransient<ControlPlane.DeployProxy>();
+        builder.Services.AddSingleton<ControlPlane.DeployRateLimiter>();
+        builder.Services.AddSingleton<ControlPlane.BearerFailureLimiter>();
+        builder.Services.AddHttpClient("deploy-proxy")
+            .SetHandlerLifetime(TimeSpan.FromMinutes(10))
+            .ConfigureHttpClient(c => c.Timeout = System.Threading.Timeout.InfiniteTimeSpan);
         builder.Services.AddSingleton<TunnelRegistry>();
         builder.Services.AddSingleton<GatewayMetrics>();
         builder.Services.AddSingleton<TunnelConnectionHandler>();
@@ -86,6 +103,8 @@ public static class GatewayApplication
             limiter.AddPolicy(AuthPolicy, context => PerIp(context, gatewaySettings.AuthRequestsPerMinutePerIp));
             limiter.AddPolicy(SensitivePolicy, context => PerIp(context, 20));
             limiter.AddPolicy(DevicePollPolicy, context => PerIp(context, 60));
+            // Deploy: 5 container creates per minute per IP; prevents resource exhaustion during beta.
+            limiter.AddPolicy(DeployCreatePolicy, context => PerIp(context, 5));
         });
 
         builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
@@ -183,7 +202,12 @@ public static class GatewayApplication
         {
             app.UseAuthentication();
             app.UseAuthorization();
+            // Deploy proxy: authenticates the session, strips injected headers, forwards /api/deploy/* to the Deploy API.
+            // Must be after UseAuthentication so context.User is populated.
+            app.UseMiddleware<ControlPlane.DeployProxy>();
             app.MapControlPlaneApi();
+            app.MapInternalApi();
+            app.MapOperatorBetaApi();
         }
 
         // Public configuration for the browser dashboard. Served regardless of whether the control plane

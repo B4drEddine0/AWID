@@ -22,6 +22,96 @@ namespace Awid.ControlPlane.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Awid.ControlPlane.Data.BetaEntitlement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("GrantedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("granted_at");
+
+                    b.Property<string>("GrantedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("granted_by");
+
+                    b.Property<string>("Product")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("product");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_beta_entitlements");
+
+                    b.HasIndex("UserId", "Product")
+                        .IsUnique()
+                        .HasDatabaseName("ix_beta_entitlements_user_id_product")
+                        .HasFilter("revoked_at IS NULL");
+
+                    b.ToTable("beta_entitlements", (string)null);
+                });
+
+            modelBuilder.Entity("Awid.ControlPlane.Data.Subscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("CanceledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("canceled_at");
+
+                    b.Property<DateTimeOffset>("EndsAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ends_at");
+
+                    b.Property<string>("ExternalRef")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("external_ref");
+
+                    b.Property<string>("Plan")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("plan");
+
+                    b.Property<string>("Product")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("product");
+
+                    b.Property<DateTimeOffset>("StartsAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("starts_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_subscriptions");
+
+                    b.HasIndex("UserId", "Product", "EndsAt")
+                        .HasDatabaseName("ix_subscriptions_user_id_product_ends_at");
+
+                    b.ToTable("subscriptions", (string)null);
+                });
+
             modelBuilder.Entity("Awid.ControlPlane.Data.AccessToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -393,6 +483,14 @@ namespace Awid.ControlPlane.Data.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("requests");
 
+                    b.Property<long?>("ComputeMinutes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("compute_minutes");
+
+                    b.Property<long?>("DeployBandwidthBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("deploy_bandwidth_bytes");
+
                     b.HasKey("UserId", "Day", "Subdomain")
                         .HasName("pk_usage_daily");
 
@@ -517,6 +615,18 @@ namespace Awid.ControlPlane.Data.Migrations
                     b.ToTable("data_protection_keys", (string)null);
                 });
 
+            modelBuilder.Entity("Awid.ControlPlane.Data.BetaEntitlement", b =>
+                {
+                    b.HasOne("Awid.ControlPlane.Data.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_beta_entitlements_users_user_id");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Awid.ControlPlane.Data.AccessToken", b =>
                 {
                     b.HasOne("Awid.ControlPlane.Data.User", "User")
@@ -602,6 +712,18 @@ namespace Awid.ControlPlane.Data.Migrations
                         .HasConstraintName("fk_reserved_subdomains_users_user_id");
 
                     b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("Awid.ControlPlane.Data.Subscription", b =>
+                {
+                    b.HasOne("Awid.ControlPlane.Data.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_subscriptions_users_user_id");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Awid.ControlPlane.Data.UsageDaily", b =>

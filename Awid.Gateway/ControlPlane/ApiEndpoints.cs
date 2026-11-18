@@ -43,6 +43,14 @@ public sealed record TunnelDto(string TunnelId, string Subdomain, string PublicU
 public sealed record UsageDto(DateOnly Day, string Subdomain, long Requests, long Errors, long BytesIn, long BytesOut);
 public sealed record AuditDto(string Type, DateTimeOffset CreatedAt, string? IpAddress, string? Detail);
 
+/// <summary>Returned by <c>GET /api/me/deploy</c>: the user's Deploy entitlements.</summary>
+public sealed record DeployStatusDto(
+    bool BetaAccess,
+    int MaxDeployments,
+    int MaxMemoryMb,
+    double MaxCpuCores,
+    int MaxDiskMb);
+
 public static class ApiEndpoints
 {
     public const string CsrfHeader = "X-Awid-Csrf";
@@ -87,6 +95,9 @@ public static class ApiEndpoints
         dashboard.MapGet("/device/{userCode}", GetDeviceAsync);
         dashboard.MapPost("/device/{userCode}/approve", (string userCode, HttpContext c, DeviceAuthorizationService s) => DecideDeviceAsync(userCode, true, c, s));
         dashboard.MapPost("/device/{userCode}/deny", (string userCode, HttpContext c, DeviceAuthorizationService s) => DecideDeviceAsync(userCode, false, c, s));
+
+        // Deploy entitlements: used by the dashboard to show/hide the Deploy section.
+        dashboard.MapGet("/me/deploy", GetDeployStatusAsync);
 
         // CLI endpoints: no cookies involved, so no CSRF header; authenticated by device code or bearer token.
         var cli = api.MapGroup("/cli");
@@ -214,6 +225,63 @@ public static class ApiEndpoints
     {
         var user = await db.Users.FindAsync([context.User.GetUserId()], ct);
         return user is null ? Results.Unauthorized() : Results.Ok(ToDto(user));
+    }
+
+    /// <summary>
+    /// Returns the user's Deploy entitlements for the dashboard.
+    /// <c>BetaAccess: false</c> means the user is not on the allowlist — the dashboard hides the Deploy section.
+    /// </summary>
+    private static async Task<IResult> GetDeployStatusAsync(HttpContext context, AwidDbContext db, CancellationToken ct)
+    {
+        var userId = context.User.GetUserId();
+        var now = DateTimeOffset.UtcNow;
+
+        // 1. Beta allowlist (free beta access).
+        var hasBetaAccess = await db.BetaEntitlements
+            .AnyAsync(b => b.UserId == userId && b.Product == "deploy" && b.RevokedAt == null, ct);
+
+        if (hasBetaAccess)
+        {
+            return Results.Ok(new DeployStatusDto(
+                BetaAccess: true,
+                MaxDeployments: 2,
+                MaxMemoryMb: 256,
+                MaxCpuCores: 0.5,
+                MaxDiskMb: 512));
+        }
+
+        // 2. Active paid subscription (M7 billing path).
+        var activeSub = await db.Subscriptions
+            .Where(s => s.UserId == userId
+                && s.Product == "deploy"
+                && s.StartsAt <= now
+                && s.EndsAt > now
+                && s.CanceledAt == null)
+            .OrderByDescending(s => s.EndsAt)
+            .FirstOrDefaultAsync(ct);
+
+        if (activeSub is not null)
+        {
+            var (maxDeploy, maxMem, maxCpu, maxDisk) = activeSub.Plan.ToLowerInvariant() switch
+            {
+                "pro" => (5, 512, 1.0, 2048),
+                _ => (2, 256, 0.5, 512), // starter (default)
+            };
+
+            return Results.Ok(new DeployStatusDto(
+                BetaAccess: false,
+                MaxDeployments: maxDeploy,
+                MaxMemoryMb: maxMem,
+                MaxCpuCores: maxCpu,
+                MaxDiskMb: maxDisk));
+        }
+
+        return Results.Ok(new DeployStatusDto(
+            BetaAccess: false,
+            MaxDeployments: 0,
+            MaxMemoryMb: 0,
+            MaxCpuCores: 0,
+            MaxDiskMb: 0));
     }
 
     private static async Task<IResult> ChangePasswordAsync(ChangePasswordRequest body, HttpContext context, AccountService accounts, CancellationToken ct)

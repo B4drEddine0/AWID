@@ -100,6 +100,26 @@ public sealed class GatewayOptions
     public string? OperatorTokenSha256 { get; set; }
 
     /// <summary>
+    /// SHA-256 hex digest of the service token that the Deploy API presents when calling
+    /// <c>/api/internal/*</c> (Deploy → Core direction). When unset, all internal endpoints return 404.
+    /// Generate: openssl rand -hex 32, then sha256sum of that value.
+    /// </summary>
+    public string? DeployServiceTokenSha256 { get; set; }
+
+    /// <summary>
+    /// SHA-256 hex digest of the service token that the Gateway presents to the Deploy API
+    /// when proxying dashboard requests to <c>/api/deploy/*</c> (Gateway → Deploy direction).
+    /// Distinct from <see cref="DeployServiceTokenSha256"/>. When unset, the proxy returns 404.
+    /// </summary>
+    public string? GatewayDeployServiceTokenSha256 { get; set; }
+
+    /// <summary>
+    /// URL of the Deploy API (e.g. <c>https://deploy.awid.tech</c>). Required when
+    /// <see cref="GatewayDeployServiceTokenSha256"/> is set; the Deploy proxy uses this as the upstream.
+    /// </summary>
+    public string? DeployApiUrl { get; set; }
+
+    /// <summary>
     /// Static credentials for development and tests, as SHA-256 hex digests of the token.
     /// Production deployments authenticate with database-backed access tokens instead.
     /// </summary>

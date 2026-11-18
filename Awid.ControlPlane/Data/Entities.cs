@@ -143,6 +143,70 @@ public sealed class UsageDaily
     public long BytesIn { get; set; }
 
     public long BytesOut { get; set; }
+
+    // ---- Deploy metrics (nullable: null for tunnel-only rows) ----------------------
+
+    /// <summary>Compute minutes used by AWID Deploy containers on this day. Null for tunnel-only rows.</summary>
+    public long? ComputeMinutes { get; set; }
+
+    /// <summary>Bytes transferred by AWID Deploy deployments on this day. Null for tunnel-only rows.</summary>
+    public long? DeployBandwidthBytes { get; set; }
+}
+
+/// <summary>
+/// Private beta access grant for a specific product (e.g. "deploy").
+/// Managed by the operator via <c>POST /api/operator/beta-entitlements</c>.
+/// Until M7 (billing), Deploy access is gated entirely by this table.
+/// </summary>
+public sealed class BetaEntitlement
+{
+    public Guid Id { get; set; }
+
+    public Guid UserId { get; set; }
+
+    public User User { get; set; } = null!;
+
+    /// <summary>Product identifier. Currently only "deploy" is used.</summary>
+    public required string Product { get; set; }
+
+    public DateTimeOffset GrantedAt { get; set; }
+
+    /// <summary>Operator note (e.g. "granted for private beta cohort 1"). Not displayed to users.</summary>
+    public string? GrantedBy { get; set; }
+
+    /// <summary>Set when the operator revokes access. Null = still active.</summary>
+    public DateTimeOffset? RevokedAt { get; set; }
+}
+
+/// <summary>
+/// Paid subscription granting product access on a specific plan.
+/// Created by the operator (or future billing webhook) when a user subscribes.
+/// A subscription is active when <see cref="StartsAt"/> ≤ now &lt; <see cref="EndsAt"/>
+/// and <see cref="CanceledAt"/> is null.
+/// </summary>
+public sealed class Subscription
+{
+    public Guid Id { get; set; }
+
+    public Guid UserId { get; set; }
+
+    public User User { get; set; } = null!;
+
+    /// <summary>Product identifier. Currently only "deploy" is used.</summary>
+    public required string Product { get; set; }
+
+    /// <summary>Plan identifier (e.g. <c>starter</c>, <c>pro</c>). Determines resource limits.</summary>
+    public required string Plan { get; set; }
+
+    public DateTimeOffset StartsAt { get; set; }
+
+    public DateTimeOffset EndsAt { get; set; }
+
+    /// <summary>Set when the subscription is canceled mid-period. Access continues until <see cref="EndsAt"/>.</summary>
+    public DateTimeOffset? CanceledAt { get; set; }
+
+    /// <summary>Operator note (e.g. "stripe sub_xxx"). Not displayed to users.</summary>
+    public string? ExternalRef { get; set; }
 }
 
 public sealed class AuditEvent

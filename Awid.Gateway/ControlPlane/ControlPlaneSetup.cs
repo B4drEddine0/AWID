@@ -19,6 +19,9 @@ public static class ControlPlaneSetup
     // every issued dashboard cookie, and renaming them would sign every user out.
     public const string CookieScheme = "mytunnel";
     public const string SessionClaim = "mytunnel:session";
+
+    /// <summary>Request-scoped claim ("true" when the user's email is verified); derived per request, never stored in the cookie.</summary>
+    public const string EmailVerifiedClaim = "email_verified";
     public const string ConnectionStringName = "Awid";
 
     /// <summary>Read when <c>ConnectionStrings:Awid</c> is not set, for configurations from before the rename.</summary>
@@ -136,16 +139,50 @@ public static class ControlPlaneSetup
                 {
                     var sessionId = context.Principal?.FindFirstValue(SessionClaim);
                     var accounts = context.HttpContext.RequestServices.GetRequiredService<AccountService>();
-                    if (!Guid.TryParse(sessionId, out var id) || await accounts.ValidateSessionAsync(id, context.HttpContext.RequestAborted) is null)
+                    var user = Guid.TryParse(sessionId, out var id)
+                        ? await accounts.ValidateSessionAsync(id, context.HttpContext.RequestAborted)
+                        : null;
+                    if (user is null)
                     {
                         context.RejectPrincipal();
                         await context.HttpContext.SignOutAsync(CookieScheme);
+                        return;
+                    }
+
+                    // Expose the CURRENT email and email-verification state for this request only. Both are derived
+                    // from the account record on every request (not baked into the cookie at sign-in), so a verified
+                    // email or a changed address takes effect immediately without re-login. Any email claims already on
+                    // the principal are dropped first, so only the values from the trusted account record can exist.
+                    // ReplacePrincipal without ShouldRenew does not rewrite the cookie, which is also encrypted, so a
+                    // client can never supply these claims itself.
+                    if (context.Principal is not null)
+                    {
+                        context.ReplacePrincipal(WithAccountClaims(context.Principal, user));
                     }
                 },
             };
         });
         services.AddAuthorization();
         return true;
+    }
+
+    /// <summary>
+    /// Returns a copy of <paramref name="principal"/> carrying the user's email (<see cref="ClaimTypes.Email"/>) and, when
+    /// verified, <see cref="EmailVerifiedClaim"/>, both taken from the trusted <paramref name="user"/> record. Existing
+    /// claims of those types are discarded.
+    /// </summary>
+    public static ClaimsPrincipal WithAccountClaims(ClaimsPrincipal principal, User user)
+    {
+        var identity = new ClaimsIdentity(
+            principal.Claims.Where(c => c.Type != ClaimTypes.Email && c.Type != EmailVerifiedClaim),
+            CookieScheme);
+        identity.AddClaim(new Claim(ClaimTypes.Email, user.Email));
+        if (user.EmailVerifiedAt is not null)
+        {
+            identity.AddClaim(new Claim(EmailVerifiedClaim, "true"));
+        }
+
+        return new ClaimsPrincipal(identity);
     }
 
     public static async Task MigrateControlPlaneDatabaseAsync(this WebApplication app)

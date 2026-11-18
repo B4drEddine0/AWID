@@ -22,6 +22,13 @@ public static class AuditTypes
     public const string PasswordResetCompleted = "user.password_reset_completed";
     public const string EmailVerificationSent = "user.email_verification_sent";
     public const string EmailVerified = "user.email_verified";
+
+    // Deploy events (M8)
+    public const string DeployCreated = "deploy.created";
+    /// <summary>The Deploy API confirmed that the deployment was torn down (HTTP 204).</summary>
+    public const string DeployDeleted = "deploy.deleted";
+    /// <summary>A delete was recorded but the teardown is not confirmed yet (HTTP 202): not "deleted".</summary>
+    public const string DeployDeletePending = "deploy.delete_pending";
 }
 
 /// <summary>Adds audit rows to the current unit of work so they commit atomically with the action they describe.</summary>

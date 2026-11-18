@@ -25,6 +25,10 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
 
     public DbSet<EmailVerificationToken> EmailVerificationTokens => Set<EmailVerificationToken>();
 
+    public DbSet<BetaEntitlement> BetaEntitlements => Set<BetaEntitlement>();
+
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
+
     /// <summary>ASP.NET Core Data Protection keys, so auth cookies survive restarts and work across instances.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -132,5 +136,26 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
         });
 
         model.Entity<DataProtectionKey>().ToTable("data_protection_keys");
+
+        model.Entity<BetaEntitlement>(e =>
+        {
+            e.ToTable("beta_entitlements");
+            e.HasOne(b => b.User).WithMany().HasForeignKey(b => b.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(b => b.Product).HasMaxLength(32);
+            e.Property(b => b.GrantedBy).HasMaxLength(256);
+            // One active grant per user per product at a time.
+            e.HasIndex(b => new { b.UserId, b.Product }).HasFilter("revoked_at IS NULL").IsUnique();
+        });
+
+        model.Entity<Subscription>(e =>
+        {
+            e.ToTable("subscriptions");
+            e.HasOne(s => s.User).WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(s => s.Product).HasMaxLength(32);
+            e.Property(s => s.Plan).HasMaxLength(32);
+            e.Property(s => s.ExternalRef).HasMaxLength(256);
+            // Index for fast active-subscription lookup by user.
+            e.HasIndex(s => new { s.UserId, s.Product, s.EndsAt });
+        });
     }
 }
