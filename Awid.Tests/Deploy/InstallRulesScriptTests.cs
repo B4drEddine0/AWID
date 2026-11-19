@@ -206,8 +206,7 @@ public sealed class InstallRulesScriptTests
         };
         psi.Environment["AWID_EXPECT_HOST"] = "no-such-host-" + Guid.NewGuid().ToString("N");
         using var process = Process.Start(psi)!;
-        process.StandardInput.Write(Raw());
-        process.StandardInput.Close();
+        PreflightScriptTests.WriteScriptAndClose(process, Raw());
         var error = process.StandardError.ReadToEnd();
         process.WaitForExit();
 

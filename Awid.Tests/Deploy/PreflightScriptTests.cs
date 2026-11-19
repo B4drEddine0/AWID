@@ -18,6 +18,29 @@ public sealed class PreflightScriptTests
     private static string ReadScript([CallerFilePath] string thisFile = "") =>
         File.ReadAllText(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", ScriptPath))).Replace("\r\n", "\n");
 
+    /// <summary>How long a child whose stdin pipe broke gets to finish exiting before the broken pipe is treated as a real error.</summary>
+    private const int ExitGraceMilliseconds = 10_000;
+
+    /// <summary>
+    /// Streams a script to a child shell's stdin and closes it, for the tests whose script is EXPECTED to refuse and exit (code 2) at its host guard, long before the
+    /// end of the script. The child can then be gone while the rest is still being written; a write to a pipe whose reader has exited is an IOException ("The pipe
+    /// has been ended" on Windows, "Broken pipe" on Linux once the script exceeds the 64 KiB pipe buffer). That is swallowed ONLY when the child really has exited,
+    /// which the caller then proves by asserting its exit code and output; with a live child the exception is a genuine failure and is rethrown unchanged.
+    /// </summary>
+    internal static void WriteScriptAndClose(Process process, string script)
+    {
+        try
+        {
+            process.StandardInput.Write(script);
+            process.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            if (!process.WaitForExit(ExitGraceMilliseconds)) throw;
+            try { process.StandardInput.Close(); } catch (IOException) { /* already broken: the child is gone */ }
+        }
+    }
+
     // ---- reduce the script to what the shell would execute -------------------------------------------------------------
 
     internal static string ExecutableText(string script)
@@ -275,8 +298,7 @@ public sealed class PreflightScriptTests
         };
         psi.Environment["AWID_EXPECT_HOST"] = "this-host-name-does-not-exist-" + Guid.NewGuid().ToString("N");
         using var process = Process.Start(psi)!;
-        process.StandardInput.Write(ReadScript());
-        process.StandardInput.Close();
+        WriteScriptAndClose(process, ReadScript());
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
 
