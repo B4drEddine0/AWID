@@ -300,11 +300,11 @@ public static class DeployEndpoints
         HttpContext http,
         IDeploymentRepository repo,
         IRuntimeClient runtime,
-        [Microsoft.AspNetCore.Mvc.FromQuery] int tail,
+        [Microsoft.AspNetCore.Mvc.FromQuery] int? tail,
         CancellationToken ct)
     {
-        if (tail <= 0) tail = 100;
-        if (tail > 5000) tail = 5000;
+        // Omitted (or non-positive) tail: the default of 100 lines; capped at 5000.
+        var lines = tail is > 0 ? Math.Min(tail.Value, 5000) : 100;
 
         var identity = ExtractIdentity(http);
         if (identity is null) return Results.Unauthorized();
@@ -313,7 +313,7 @@ public static class DeployEndpoints
         if (deployment is null || deployment.UserId != identity.UserId)
             return Results.NotFound();
 
-        var logs = await runtime.GetLogsAsync(id, tail, ct);
+        var logs = await runtime.GetLogsAsync(id, lines, ct);
         if (logs is null)
             return Results.NotFound();
 
