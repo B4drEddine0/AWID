@@ -143,6 +143,9 @@ public sealed class FakeDocker
     /// <summary>Latency of one kind of call (by method name, e.g. "RemoveContainerAsync"), instead of <see cref="Latency"/>: the call takes effect, and answers this much later.</summary>
     public Dictionary<string, TimeSpan> MethodLatency { get; } = new();
 
+    /// <summary>Holds the ANSWER of a kind of call (by method name) until its gate completes. The call has already taken effect (its snapshot is taken); only the reply waits. Deterministic where a latency is only a bet on timing.</summary>
+    public Dictionary<string, Func<Task>> AnswerGates { get; } = new();
+
     /// <summary>Runs after a container has started, so a test can give it an IPv6 address or an extra network attachment.</summary>
     public Action<FakeContainer>? OnStart { get; set; }
 
@@ -233,6 +236,8 @@ public sealed class FakeDocker
                     _ => throw new NotSupportedException(_kind),
                 };
             }
+            if (_owner.AnswerGates.TryGetValue(name, out var answerGate) && method.ReturnType.IsGenericType && method.ReturnType.GetGenericTypeDefinition() == typeof(Task<>))
+                return typeof(DockerProxy).GetMethod(nameof(AfterGate), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.MakeGenericMethod(method.ReturnType.GetGenericArguments()[0]).Invoke(null, [answerGate, result]);
             return Wrap(method.ReturnType, result, _owner.MethodLatency.TryGetValue(name, out var methodLatency) ? methodLatency : _owner.Latency);
         }
 
@@ -244,6 +249,8 @@ public sealed class FakeDocker
             _children[kind] = child;
             return child;
         }
+
+        private static async Task<T> AfterGate<T>(Func<Task> gate, T value) { await gate(); return value; }
 
         private static async Task<T> After<T>(TimeSpan delay, T value) { await Task.Delay(delay); return value; }
 

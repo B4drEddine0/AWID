@@ -223,16 +223,27 @@ public sealed class CapacityTests
     public async Task Control_without_the_shared_capacity_lock_and_reservations_the_same_race_exceeds_the_cap()
     {
         // Two Runtime-side stacks that do NOT share a capacity lock or reservation ledger (what a check-then-start without a reservation looks like)
-        // in front of one Docker: both read "room for one more" before either container exists.
-        var docker = new FakeDocker(Rig.CaddyName) { Latency = TimeSpan.FromMilliseconds(40) };
+        // in front of one Docker. The interleaving is FORCED, not timed: neither stack's read of Docker is answered until BOTH have taken their snapshot,
+        // so both read "room for one more" before either container can exist, whatever the scheduler does.
+        var docker = new FakeDocker(Rig.CaddyName);
         var one = new Rig(o => Enforce(o, tenants: 1), docker);
         var two = new Rig(o => Enforce(o, tenants: 1), docker);
+
+        var arrived = 0;
+        var bothHaveRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        docker.AnswerGates["ListContainersAsync"] = async () =>
+        {
+            if (Interlocked.Increment(ref arrived) == 2) bothHaveRead.SetResult();
+            if (await Task.WhenAny(bothHaveRead.Task, Task.Delay(TimeSpan.FromSeconds(10))) != bothHaveRead.Task)
+                throw new TimeoutException("The second stack never read Docker while the first was still waiting: the two stacks are no longer independent, so this is no longer the control for the race.");
+        };
 
         var results = await Task.WhenAll(
             Task.Run(async () => { try { await one.Deployments.StartAsync(Rig.Request(Id(1), "app-1"), default); return (Exception?)null; } catch (Exception ex) { return ex; } }),
             Task.Run(async () => { try { await two.Deployments.StartAsync(Rig.Request(Id(2), "app-2"), default); return (Exception?)null; } catch (Exception ex) { return ex; } }));
 
-        Assert.Equal(2, results.Count(r => r is null));   // the cap of 1 was exceeded: this is what the shared lock and ledger prevent
+        Assert.True(results.Count(r => r is null) == 2, "OUTCOMES: " + string.Join(" || ", results.Select(r => r is null ? "ok" : r.GetType().Name + ": " + r.Message)));   // the cap of 1 was exceeded: this is what the shared lock and ledger prevent
+        Assert.Equal(2, docker.Containers.Keys.Count(k => k.StartsWith("deploy-")));
     }
 
     [Fact]
