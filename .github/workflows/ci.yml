@@ -117,18 +117,24 @@ jobs:
       - name: Real-kernel firewall test (privileged container)
         # Network namespaces and a real iptables need a privileged container. It runs this repository's code as root inside that container, so it is NOT run for pull requests from
         # forks (the next step says so), and it receives no secrets: this job has none and nothing is passed into the container. The workspace is mounted at the SAME path as on the
-        # runner because the test finds deploy-vm/ through a path compiled into the test assembly.
+        # runner because the test finds deploy-vm/ through a path compiled into the test assembly. The runner's NuGet package cache is mounted read-only at its SAME path too: the
+        # restore recorded that absolute path and imports the test SDK from it, and without it `dotnet test --no-build` silently runs nothing (exit 0, no TRX).
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
           set -euo pipefail
           results="$RUNNER_TEMP/netns-results"
           mkdir -p "$results"
           docker run --rm --privileged -e AWID_TEST_NETNS=1 -e DOTNET_NOLOGO=1 -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
-            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$results:/results" -w "$GITHUB_WORKSPACE" "$(head -n1 deploy-vm/package/SDK_IMAGE)" \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$results:/results" -w "$GITHUB_WORKSPACE" \
+            -v "${NUGET_PACKAGES:-$HOME/.nuget/packages}:${NUGET_PACKAGES:-$HOME/.nuget/packages}:ro" "$(head -n1 deploy-vm/package/SDK_IMAGE)" \
             bash -c 'set -euo pipefail
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables iproute2 socat iputils-ping
               dotnet test Awid.Tests/Awid.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~HostInputNetnsIntegrationTests" --logger "trx;LogFileName=netns.trx" --results-directory /results'
+          if [ ! -s "$results/netns.trx" ]; then
+            echo "::error title=Privileged test produced no TRX::$results/netns.trx is missing or empty, so the netns test did not run (dotnet test exits 0 without running anything when the NuGet package cache the restore recorded is not mounted)."
+            exit 1
+          fi
           python3 - "$results/netns.trx" <<'PY'
           import sys, xml.etree.ElementTree as ET
           ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
