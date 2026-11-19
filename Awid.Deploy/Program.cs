@@ -18,7 +18,7 @@ builder.Services.AddOptions<DeployOptions>()
     .ValidateOnStart()
     .Validate(o => !string.IsNullOrEmpty(o.CoreUrl), "Deploy:CoreUrl is required")
     .Validate(o => !string.IsNullOrEmpty(o.DeployCoreServiceSecret), "Deploy:DeployCoreServiceSecret is required")
-    .Validate(o => !string.IsNullOrEmpty(o.GatewayDeployServiceTokenSha256), "Deploy:GatewayDeployServiceTokenSha256 is required")
+    .Validate(o => o.GatewayDeployServiceTokenSha256Problem() is null, "Deploy:GatewayDeployServiceTokenSha256 is required and must be a SHA-256 digest in hex (exactly 64 characters)")
     .Validate(o => o.AcrHostnameProblem() is null, "Deploy:AcrHostname is required and must be the registry host (the same as Runtime:AcrHostname)");
 
 // ---- Database ------------------------------------------------------------------------

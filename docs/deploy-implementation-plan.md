@@ -424,7 +424,7 @@ Until billing is implemented in M7, Deploy access is gated by an operator-manage
 
 - Deploy with the next Gateway release. The internal endpoints are disabled by default (no `DeployServiceTokenSha256` configured).
 - Rollback: deploy previous Gateway version. Migration is additive (nullable columns).
-- Enable by adding `Gateway__DeployServiceTokenSha256` to the Tunnel VPS `deploy/.env`.
+- Enable by adding `DEPLOY_SERVICE_TOKEN_SHA256` to the Tunnel VPS `deploy/.env` (compose forwards it as `Gateway__DeployServiceTokenSha256`; see docs/deployment.md, "AWID Deploy integration").
 
 **Definition of done:** Internal endpoints pass all tests. Deployed to the Tunnel VPS. Deploy VM can call them with the configured service token.
 

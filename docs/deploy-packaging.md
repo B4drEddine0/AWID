@@ -90,6 +90,15 @@ deploy-vm/package/build-in-docker.sh                               # version fro
 | `Deploy__DeployCoreServiceSecret` | systemd credential from `/etc/awid/credentials/deploy-core-service-secret` | **yes** |
 | `ConnectionStrings__AwidDeploy` (contains the database password) | systemd credential from `/etc/awid/credentials/deploy-db-connection-string` | **yes** |
 
+Two independent service tokens meet at the Deploy API. The Deploy VM never holds the raw Gateway → Deploy token, and the Gateway never holds the raw Deploy → Core token:
+
+| Token | Raw secret | Digest |
+|---|---|---|
+| Gateway → Deploy API | on the Gateway (`GATEWAY_DEPLOY_SERVICE_SECRET` in the Tunnel VM's `deploy/.env`) | this VM, `Deploy__GatewayDeployServiceTokenSha256` (table above); also in the Gateway's `deploy/.env` |
+| Deploy API → Core | this VM, `Deploy__DeployCoreServiceSecret` (table above) | the Gateway's `deploy/.env` (`DEPLOY_SERVICE_TOKEN_SHA256`) |
+
+`docs/deployment.md` ("AWID Deploy integration") describes the Gateway side and how to generate a token without showing it. `deploy-vm/.env.example` carries none of these values (it is only for the compose stack).
+
 How credentials reach the application: `LoadCredential=<Name>:<file>` makes systemd read the file as root and show it to this service only as `$CREDENTIALS_DIRECTORY/<Name>`. `Awid.Deploy.SystemdCredentials` turns
 each file into configuration (`__` becomes `:`), strips the trailing line break, adds them **last** so they win, and **fails closed** when systemd names a directory that does not exist. The check refuses a
 `deploy-api.env` that contains either secret.

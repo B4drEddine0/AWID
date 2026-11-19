@@ -35,6 +35,9 @@ public sealed class DeployProxy(
     private static readonly TimeSpan StreamingTimeout = TimeSpan.FromMinutes(30);
     private readonly ILogger _log = loggers.CreateLogger(typeof(DeployProxy).FullName!);
 
+    /// <summary>The only incoming request headers passed on to the Deploy API (see the allowlist comment where they are copied).</summary>
+    private static readonly string[] ForwardedRequestHeaders = ["Accept", "Accept-Language"];
+
     public async Task InvokeAsync(HttpContext context, RequestDelegate next)
     {
         var opts = options.Value;
@@ -110,12 +113,8 @@ public sealed class DeployProxy(
         }
         var emailVerified = caller.EmailVerified;
 
-        // Retrieve the raw service secret. We store the hash for validation; for outbound calls we need
-        // the raw secret — it must be stored separately in the options or configuration.
-        // Because options only holds the SHA-256 digest (for validation purposes), we read the raw secret
-        // from configuration directly. The convention is Gateway:GatewayDeployServiceSecret (not the hash).
-        var rawSecret = context.RequestServices.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
-            ["Gateway:GatewayDeployServiceSecret"];
+        // The raw service token (Gateway:GatewayDeployServiceSecret). Startup validation requires it whenever the integration is enabled, so this is a safety net only.
+        var rawSecret = opts.GatewayDeployServiceSecret;
 
         if (string.IsNullOrEmpty(rawSecret))
         {
@@ -143,28 +142,13 @@ public sealed class DeployProxy(
             RequestUri = new Uri(upstreamUrl),
         };
 
-        // Copy headers, stripping ALL X-Awid-* headers (injected identity prevention).
-        foreach (var (name, values) in context.Request.Headers)
+        // Forward ONLY the headers the Deploy API needs (an allowlist). Everything else the client sent is dropped: Cookie and Authorization (the user's credentials must
+        // never leave the gateway), X-Awid-* (forged identity), X-Forwarded-*/Forwarded and CDN or proxy headers (not the Deploy API's business), Host, hop-by-hop headers.
+        // Content-Type and Content-Length are set on the body below.
+        foreach (var name in ForwardedRequestHeaders)
         {
-            if (name.StartsWith("X-Awid-", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("Host", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            // Headers that belong on the content, not the request itself.
-            if (name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!upstream.Headers.TryAddWithoutValidation(name, (IEnumerable<string>)values))
-            {
-                upstream.Content?.Headers.TryAddWithoutValidation(name, (IEnumerable<string>)values);
-            }
+            if (context.Request.Headers.TryGetValue(name, out var values))
+                upstream.Headers.TryAddWithoutValidation(name, (IEnumerable<string>)values);
         }
 
         // Add trusted identity headers (injected by Gateway after stripping client-supplied ones).
@@ -200,6 +184,15 @@ public sealed class DeployProxy(
         {
             var http = httpClientFactory.CreateClient("deploy-proxy");
             var response = await http.SendAsync(upstream, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+
+            // Redirects are never followed (the client is configured with AllowAutoRedirect = false) and never relayed: the Deploy API does not redirect, so a 3xx means
+            // a misconfigured DEPLOY_API_URL (for example a plain-http or wrong-host address in front of it) and its Location would only leak the upstream address.
+            if ((int)response.StatusCode is >= 300 and < 400 && response.StatusCode != HttpStatusCode.NotModified)
+            {
+                _log.LogWarning("Deploy API answered {Status} (a redirect) for {Path}; check Gateway:DeployApiUrl", (int)response.StatusCode, upstreamPath);
+                context.Response.StatusCode = StatusCodes.Status502BadGateway;
+                return;
+            }
 
             context.Response.StatusCode = (int)response.StatusCode;
 

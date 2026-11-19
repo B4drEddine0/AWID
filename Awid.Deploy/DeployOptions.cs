@@ -75,6 +75,12 @@ public sealed class DeployOptions
     /// </summary>
     public int RecoveryMaxAttempts { get; set; } = 5;
 
+    /// <summary>Why the Gateway token digest is unusable (null when fine): it is required and must be exactly 64 hexadecimal characters (a SHA-256), not a raw token or a typo.</summary>
+    public string? GatewayDeployServiceTokenSha256Problem() =>
+        string.IsNullOrEmpty(GatewayDeployServiceTokenSha256) ? "is required"
+        : GatewayDeployServiceTokenSha256.Length != 64 || !GatewayDeployServiceTokenSha256.All(Uri.IsHexDigit) ? "must be a SHA-256 digest in hex (exactly 64 characters)"
+        : null;
+
     /// <summary>Why the configuration is unusable (null when fine): the registry host must be a valid ACR hostname.</summary>
     public string? AcrHostnameProblem() => Awid.Runtime.ImageReference.HostnameProblem(AcrHostname);
 }

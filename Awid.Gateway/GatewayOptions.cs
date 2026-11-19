@@ -109,13 +109,23 @@ public sealed class GatewayOptions
     /// <summary>
     /// SHA-256 hex digest of the service token that the Gateway presents to the Deploy API
     /// when proxying dashboard requests to <c>/api/deploy/*</c> (Gateway → Deploy direction).
-    /// Distinct from <see cref="DeployServiceTokenSha256"/>. When unset, the proxy returns 404.
+    /// Distinct from <see cref="DeployServiceTokenSha256"/>. Setting it ENABLES the Gateway → Deploy integration
+    /// (which then also requires <see cref="GatewayDeployServiceSecret"/> and <see cref="DeployApiUrl"/>); when unset, the proxy returns 404.
+    /// The Deploy API's own <c>Deploy:GatewayDeployServiceTokenSha256</c> must be the same digest. The Gateway never compares this value with anything.
     /// </summary>
     public string? GatewayDeployServiceTokenSha256 { get; set; }
 
     /// <summary>
+    /// The RAW service token the Gateway presents to the Deploy API (<c>Authorization: Bearer</c>), the pre-image of
+    /// <see cref="GatewayDeployServiceTokenSha256"/>. A secret: keep it in <c>deploy/.env</c> (mode 0600), never in a command line, log or Git.
+    /// Required when <see cref="GatewayDeployServiceTokenSha256"/> is set.
+    /// </summary>
+    public string? GatewayDeployServiceSecret { get; set; }
+
+    /// <summary>
     /// URL of the Deploy API (e.g. <c>https://deploy.awid.tech</c>). Required when
-    /// <see cref="GatewayDeployServiceTokenSha256"/> is set; the Deploy proxy uses this as the upstream.
+    /// <see cref="GatewayDeployServiceTokenSha256"/> is set; the Deploy proxy uses this as the upstream. Must be an absolute
+    /// <c>https</c> URL (the token crosses the internet); plain <c>http</c> is accepted only for a loopback host (local tests).
     /// </summary>
     public string? DeployApiUrl { get; set; }
 

@@ -93,6 +93,8 @@ Gateway settings use environment variables (`Gateway__Name`). See the README tab
 | `Gateway__AllowAnonymousTunnels` | must stay unset (startup fails outside Development). This is the old development flag, not the anonymous tunnels below. |
 | `Gateway__AnonymousTunnels__Enabled` | from `ANONYMOUS_TUNNELS_ENABLED` in `deploy/.env`, default `false` (see below) |
 | `Gateway__OperatorTokenSha256` | from `OPERATOR_TOKEN_SHA256` in `deploy/.env`, default empty (see below) |
+| `Gateway__GatewayDeployServiceTokenSha256`, `Gateway__GatewayDeployServiceSecret`, `Gateway__DeployApiUrl` | from `GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256`, `GATEWAY_DEPLOY_SERVICE_SECRET`, `DEPLOY_API_URL` in `deploy/.env`, default empty: Gateway → Deploy API integration off (see "AWID Deploy integration") |
+| `Gateway__DeployServiceTokenSha256` | from `DEPLOY_SERVICE_TOKEN_SHA256` in `deploy/.env`, default empty: `/api/internal/*` answers 404 (see "AWID Deploy integration") |
 | `ControlPlane__DashboardUrl` | from `DASHBOARD_URL` in `deploy/.env`; base URL for password-reset and email-verification links. Defaults to `https://awid.dev` in Compose; **startup fails in non-Development without it.** |
 
 Data Protection keys (which sign session cookies) are stored in PostgreSQL. Sessions therefore survive restarts.
@@ -172,6 +174,34 @@ curl -X DELETE -H "Authorization: Bearer $token" "https://$PUBLIC_DOMAIN/api/ope
 * `?block=true`: for an anonymous tunnel, also refuses further anonymous tunnels from that client network until the gateway restarts. For a permanent block, add the range to `BlockedNetworks`.
 * Without `OPERATOR_TOKEN_SHA256` the endpoint answers 404.
 * For an account's tunnels, revoking the account's tokens is the durable step.
+
+### AWID Deploy integration (optional)
+
+AWID Deploy (docs/deploy-architecture.md) uses **two independent service tokens**, one per direction. Generate each with `openssl rand -hex 32`, never reuse one for the other, and never print or paste a raw token: move only SHA-256 digests between machines.
+
+| Direction | Raw token lives | SHA-256 digest lives |
+|---|---|---|
+| Gateway → Deploy API (`/api/deploy/*`) | **here**: `GATEWAY_DEPLOY_SERVICE_SECRET` in `deploy/.env` (mode 0600) | here as `GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256`, and on the Deploy VM as `Deploy__GatewayDeployServiceTokenSha256` in `/etc/awid/deploy-api.env` (the same value) |
+| Deploy API → Core (`/api/internal/*`) | on the Deploy VM only (credential `deploy-core-service-secret`) | here as `DEPLOY_SERVICE_TOKEN_SHA256` |
+
+`DEPLOY_API_URL` is the Deploy API's absolute `https://` URL (for example `https://deploy.<deploy domain>`). For Gateway → Deploy, the digest `GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256` is what enables the integration. When it is set, the gateway requires `GATEWAY_DEPLOY_SERVICE_SECRET` (whose SHA-256 must be exactly that digest) and an https `DEPLOY_API_URL`, and **refuses to start** without them or when the secret does not match the digest. When the digest is empty the integration stays off and the other two are ignored. The Deploy → Core digest is independent and has no further requirement. All four empty = Deploy integration off.
+
+Generating without showing a value (a root or deploy-user shell on the gateway host, history off, `umask 077`): append the raw token straight to the file, then print only its digest. The block is safe to run twice: it never adds a second secret (to rotate, delete the `GATEWAY_DEPLOY_SERVICE_SECRET=` line first), it removes an empty placeholder line, and it copes with a file that has no trailing newline.
+
+```bash
+set +o history; umask 077
+f=deploy/.env
+if grep -q '^GATEWAY_DEPLOY_SERVICE_SECRET=.' "$f"; then
+  echo "GATEWAY_DEPLOY_SERVICE_SECRET is already set in $f: not generating another"
+else
+  sed -i '/^GATEWAY_DEPLOY_SERVICE_SECRET=$/d' "$f"          # an empty placeholder
+  [ -z "$(tail -c1 "$f")" ] || printf '\n' >> "$f"           # the file did not end in a newline
+  { printf 'GATEWAY_DEPLOY_SERVICE_SECRET='; openssl rand -hex 32; } >> "$f"
+fi
+grep '^GATEWAY_DEPLOY_SERVICE_SECRET=' "$f" | cut -d= -f2- | tr -d '\n' | sha256sum | cut -d' ' -f1   # -> GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256 here and Deploy__GatewayDeployServiceTokenSha256 on the Deploy VM
+```
+
+Then `$C up -d gateway`. Through the gateway, `/api/deploy/*` answers 404 when the integration is off, 401 when the digest on the Deploy VM does not match the token, 503 when the Deploy API is unreachable, 502 when it answers with a redirect (the gateway never follows redirects: check `DEPLOY_API_URL`).
 
 ## 5. Build, migrate, start
 

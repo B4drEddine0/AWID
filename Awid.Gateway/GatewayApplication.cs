@@ -44,10 +44,19 @@ public static class GatewayApplication
             .Validate(o => string.IsNullOrEmpty(o.GatewayDeployServiceTokenSha256) || OperatorEndpoints.IsValidDigest(o.GatewayDeployServiceTokenSha256),
                 "Gateway:GatewayDeployServiceTokenSha256 must be a SHA-256 digest in hex (64 characters).")
             .Validate(o =>
-                // DeployApiUrl is required when the Gateway-to-Deploy service token is configured.
-                string.IsNullOrEmpty(o.GatewayDeployServiceTokenSha256)
-                || (!string.IsNullOrEmpty(o.DeployApiUrl) && Uri.TryCreate(o.DeployApiUrl, UriKind.Absolute, out _)),
-                "Gateway:DeployApiUrl must be an absolute URL when Gateway:GatewayDeployServiceTokenSha256 is set.")
+                // Gateway -> Deploy integration (enabled by its token digest) needs the raw token to present...
+                string.IsNullOrEmpty(o.GatewayDeployServiceTokenSha256) || !string.IsNullOrEmpty(o.GatewayDeployServiceSecret),
+                "Gateway:GatewayDeployServiceSecret (the raw token) is required when Gateway:GatewayDeployServiceTokenSha256 is set.")
+            .Validate(o =>
+                // ...which must be the pre-image of the digest (the Deploy API checks the digest, so a mismatch would 401 every request). Digest-format errors are reported by the check above.
+                string.IsNullOrEmpty(o.GatewayDeployServiceTokenSha256) || string.IsNullOrEmpty(o.GatewayDeployServiceSecret)
+                || !OperatorEndpoints.IsValidDigest(o.GatewayDeployServiceTokenSha256)
+                || SecretMatchesDigest(o.GatewayDeployServiceSecret, o.GatewayDeployServiceTokenSha256),
+                "Gateway:GatewayDeployServiceSecret does not match Gateway:GatewayDeployServiceTokenSha256 (the digest must be the SHA-256 of the secret).")
+            .Validate(o =>
+                // ...and an https URL to present it to (plain http only for a loopback host, which never leaves the machine).
+                string.IsNullOrEmpty(o.GatewayDeployServiceTokenSha256) || IsDeployApiUrl(o.DeployApiUrl),
+                "Gateway:DeployApiUrl must be an absolute https:// URL when Gateway:GatewayDeployServiceTokenSha256 is set.")
             .Validate(o =>
             {
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -70,6 +79,7 @@ public static class GatewayApplication
         builder.Services.AddSingleton<ControlPlane.DeployRateLimiter>();
         builder.Services.AddSingleton<ControlPlane.BearerFailureLimiter>();
         builder.Services.AddHttpClient("deploy-proxy")
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })   // the service token must never follow a redirect
             .SetHandlerLifetime(TimeSpan.FromMinutes(10))
             .ConfigureHttpClient(c => c.Timeout = System.Threading.Timeout.InfiniteTimeSpan);
         builder.Services.AddSingleton<TunnelRegistry>();
@@ -337,6 +347,17 @@ public static class GatewayApplication
             await app.MigrateControlPlaneDatabaseAsync();
         }
     }
+
+    /// <summary>True when <paramref name="digestHex"/> (64 hex digits, any case) is the SHA-256 of the UTF-8 <paramref name="secret"/>; compared in constant time.</summary>
+    private static bool SecretMatchesDigest(string secret, string digestHex) =>
+        System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secret)),
+            Convert.FromHexString(digestHex));
+
+    /// <summary>An absolute https URL; plain http only when the host is loopback (never leaves the machine: local tests).</summary>
+    private static bool IsDeployApiUrl(string? value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback));
 
     /// <summary>
     /// Validates a single <c>Gateway:AltDomains</c> entry and, on success, writes the normalized

@@ -49,6 +49,13 @@ services:
       Gateway__AnonymousTunnels__Enabled: ${ANONYMOUS_TUNNELS_ENABLED:-false}
       # SHA-256 (hex) of the operator token for DELETE /api/operator/tunnels/{subdomain}; empty disables it.
       Gateway__OperatorTokenSha256: ${OPERATOR_TOKEN_SHA256:-}
+      # AWID Deploy integration (docs/deployment.md, "AWID Deploy integration (optional)"). Two independent service tokens; all four empty = Deploy integration off.
+      # Gateway -> Deploy API: when the digest is set, the raw secret (whose SHA-256 must equal it) and an https URL are required (the gateway refuses to start without them or on a mismatch); otherwise the integration stays off.
+      Gateway__GatewayDeployServiceTokenSha256: ${GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256:-}
+      Gateway__GatewayDeployServiceSecret: ${GATEWAY_DEPLOY_SERVICE_SECRET:-}
+      Gateway__DeployApiUrl: ${DEPLOY_API_URL:-}
+      # Deploy API -> Core (/api/internal/*): only the digest lives here; the raw token stays on the Deploy VM.
+      Gateway__DeployServiceTokenSha256: ${DEPLOY_SERVICE_TOKEN_SHA256:-}
       # Cloudflare Turnstile (docs/deployment.md). Both keys must be set to enable CAPTCHA on register/login.
       # The secret key is private; never put it in a build argument or the frontend. The site key is public.
       ControlPlane__TurnstileSecretKey: ${TURNSTILE_SECRET_KEY:-}

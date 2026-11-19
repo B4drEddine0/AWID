@@ -1610,8 +1610,9 @@ The Deploy Service needs to verify tokens and check entitlements. Instead of dir
 
 The service token follows the existing `OperatorTokenSha256` pattern in `OperatorEndpoints.cs`:
 
-- **Core stores:** `Gateway:DeployServiceTokenSha256` — a SHA-256 hex digest (64 chars). The raw secret is never in Core's config.
-- **Deploy stores:** The raw secret in its own config (`Deploy:ServiceToken`).
+- **Core stores:** `Gateway:DeployServiceTokenSha256` (env `Gateway__DeployServiceTokenSha256`) — a SHA-256 hex digest (64 chars). The raw secret is never in Core's config.
+- **Deploy stores:** The raw secret as the systemd credential `Deploy__DeployCoreServiceSecret` (`Deploy:DeployCoreServiceSecret`, file `/etc/awid/credentials/deploy-core-service-secret`).
+- **The other direction (Gateway → Deploy) is a second, independent token:** the Gateway stores the raw secret (`Gateway:GatewayDeployServiceSecret`) next to its digest (`Gateway:GatewayDeployServiceTokenSha256`) and `Gateway:DeployApiUrl` (https); the Deploy API stores only the same digest (`Deploy:GatewayDeployServiceTokenSha256`). The Gateway refuses to start with the digest but without the raw secret or an https URL.
 - **On each request:** Deploy sends the raw secret as `Authorization: Bearer <raw-secret>`. Core hashes the received value with SHA-256, then compares the resulting digest against the stored `DeployServiceTokenSha256` using `CryptographicOperations.FixedTimeEquals` (constant-time comparison, preventing timing attacks).
 - **Never send the stored hash as the credential.** The hash is a verifier, not a credential. If an attacker reads the config, they still cannot authenticate because they need the pre-image.
 
