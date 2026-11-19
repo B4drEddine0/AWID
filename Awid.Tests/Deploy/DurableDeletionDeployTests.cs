@@ -162,6 +162,62 @@ public sealed class DurableDeletionDeployTests
         Assert.DoesNotContain(Id, await list.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task Reading_another_users_deployment_is_404()
+    {
+        await using var app = DeployApp.Start();
+        Seed(app);
+
+        var response = await app.Client.SendAsync(app.Request(HttpMethod.Get, $"/api/deploy/deployments/{Id}", user: Guid.NewGuid()));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_logs_without_a_tail_use_the_default_of_100_instead_of_failing_model_binding()
+    {
+        await using var app = DeployApp.Start();
+        Seed(app);
+        app.Runtime.Logs = "line";
+
+        var response = await app.Client.SendAsync(app.Request(HttpMethod.Get, $"/api/deploy/deployments/{Id}/logs"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal((Id, 100), Assert.Single(app.Runtime.LogCalls));
+    }
+
+    [Theory]
+    [InlineData("tail=250", 250)]
+    [InlineData("tail=0", 100)]
+    [InlineData("tail=-5", 100)]
+    [InlineData("tail=5000", 5000)]
+    [InlineData("tail=999999", 5000)]
+    public async Task An_explicit_tail_is_kept_defaulted_when_not_positive_and_capped_at_5000(string query, int expected)
+    {
+        await using var app = DeployApp.Start();
+        Seed(app);
+        app.Runtime.Logs = "line";
+
+        var response = await app.Client.SendAsync(app.Request(HttpMethod.Get, $"/api/deploy/deployments/{Id}/logs?{query}"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal((Id, expected), Assert.Single(app.Runtime.LogCalls));
+    }
+
+    [Fact]
+    public async Task Reading_the_logs_of_another_users_deployment_is_404()
+    {
+        await using var app = DeployApp.Start();
+        Seed(app);
+        app.Runtime.Logs = "the owner's log lines";   // there is something to leak
+
+        var response = await app.Client.SendAsync(app.Request(HttpMethod.Get, $"/api/deploy/deployments/{Id}/logs?tail=100", user: Guid.NewGuid()));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.DoesNotContain("log lines", await response.Content.ReadAsStringAsync());
+        Assert.Empty(app.Runtime.LogCalls);   // ownership is decided before the Runtime Manager is asked for anything
+    }
+
     // ---- the retry loop (across restarts) -------------------------------------------------------------------------------------------
 
     private static (DeletionRetryService Svc, FakeDeploymentRepository Repo, FakeRuntimeClient Runtime, FakeClock Clock) Retry(

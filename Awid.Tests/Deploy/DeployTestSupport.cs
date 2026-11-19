@@ -177,7 +177,15 @@ internal sealed class FakeRuntimeClient : IRuntimeClient
         return StopBehavior is null ? Task.CompletedTask : StopBehavior(deploymentId, ct);
     }
 
-    public Task<string?> GetLogsAsync(string deploymentId, int tail, CancellationToken ct) => Task.FromResult<string?>(null);
+    /// <summary>The (deployment, tail) of every log request, and what the Runtime Manager answers (null = no such container).</summary>
+    public List<(string DeploymentId, int Tail)> LogCalls { get; } = [];
+    public string? Logs { get; set; }
+
+    public Task<string?> GetLogsAsync(string deploymentId, int tail, CancellationToken ct)
+    {
+        lock (_sync) LogCalls.Add((deploymentId, tail));
+        return Task.FromResult(Logs);
+    }
 }
 
 /// <summary>The Deploy API's endpoints on a real loopback Kestrel listener, wired to the in-memory fakes. No database, no Runtime Manager.</summary>

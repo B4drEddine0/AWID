@@ -352,6 +352,9 @@ public sealed class DeployProxyTests
     {
         private readonly WebApplication _app;
         public List<IHeaderDictionary> Requests { get; } = [];
+
+        /// <summary>The body and content type of each request, in the same order as <see cref="Requests"/>.</summary>
+        public List<(string Body, string? ContentType)> Bodies { get; } = [];
         public string Address { get; }
 
         private CapturingUpstream(WebApplication app, string address)
@@ -367,15 +370,20 @@ public sealed class DeployProxyTests
             builder.Logging.ClearProviders();
             var app = builder.Build();
             CapturingUpstream? self = null;
-            app.MapMethods("/api/deploy/deployments", ["GET", "POST"], (HttpRequest request) =>
+            app.MapMethods("/api/deploy/deployments", ["GET", "POST"], async (HttpRequest request) =>
             {
+                using var reader = new StreamReader(request.Body, Encoding.UTF8);
+                var body = await reader.ReadToEndAsync();
                 lock (self!.Requests)
                 {
                     self.Requests.Add(new HeaderDictionary(request.Headers.ToDictionary(h => h.Key, h => h.Value)));
+                    self.Bodies.Add((body, request.ContentType));
                 }
 
                 return Results.Json(new { }, statusCode: HttpMethods.IsPost(request.Method) ? 201 : 200);
             });
+            // A Deploy API never redirects; this one does, to prove the proxy neither follows nor relays it.
+            app.MapGet("/api/deploy/redirect", () => Results.Redirect("/api/deploy/deployments", permanent: false));
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>()
                 .Features.GetRequiredFeature<IServerAddressesFeature>().Addresses.First();
@@ -452,6 +460,94 @@ public sealed class DeployProxyTests
         Assert.Equal(userId, headers["X-Awid-User-Id"].ToString());
         Assert.Equal("false", headers["X-Awid-Email-Verified"].ToString());
         Assert.Single(headers["X-Awid-Email-Verified"]);
+    }
+
+    // ---- Request headers: an allowlist, not a blocklist ---------------------------------------------------
+
+    private static readonly string[] UntrustedHeaders =
+    [
+        "Cookie", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Forwarded-Prefix", "Forwarded", "X-Real-IP", "Via",
+        "CF-Connecting-IP", "CF-Ray", "CF-IPCountry", "True-Client-IP", "X-Client-IP", "X-Original-URL", "X-Rewrite-URL", "X-Custom-Anything",
+        "X-Awid-Csrf", "X-MyTunnel-Csrf", "X-Awid-User-Id", "X-Awid-Email", "X-Awid-Email-Verified", "X-Awid-Anything",
+    ];
+
+    [PostgresFact]
+    public async Task Deploy_proxy_forwards_only_allowlisted_request_headers_and_never_the_users_cookie_or_untrusted_headers()
+    {
+        await using var upstream = await CapturingUpstream.StartAsync();
+        const string secret = "gw-deploy-allowlist";
+        await using var host = await StartProxyHostAsync(secret, upstream.Address);
+        var user = await host.CreateUserAsync("allowlist@example.com");
+        var userId = await GetUserIdAsync(user);
+        Assert.NotEmpty(user.Cookies.GetAllCookies());   // the session cookie is really there to be leaked
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/deploy/deployments");
+        foreach (var name in UntrustedHeaders.Where(n => n != "Cookie"))
+            request.Headers.TryAddWithoutValidation(name, "attacker-value");
+        request.Headers.TryAddWithoutValidation("Cookie", "extra=1");   // in addition to the session cookie the client adds itself
+        request.Headers.TryAddWithoutValidation("Accept", "application/json");
+        request.Headers.TryAddWithoutValidation("Accept-Language", "fr-FR");
+        using var response = await user.Http.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var headers = Assert.Single(upstream.Requests);
+
+        foreach (var name in UntrustedHeaders.Where(n => !n.StartsWith("X-Awid-", StringComparison.OrdinalIgnoreCase)))
+            Assert.False(headers.ContainsKey(name), $"{name} must not reach the Deploy API");
+
+        // The identity headers are the Gateway's own, exactly one value each (the client's were dropped, not appended).
+        Assert.Equal(userId, headers["X-Awid-User-Id"].ToString());
+        Assert.Single(headers["X-Awid-User-Id"]);
+        Assert.Equal("allowlist@example.com", headers["X-Awid-Email"].ToString());
+        Assert.Single(headers["X-Awid-Email"]);
+        Assert.Single(headers["X-Awid-Email-Verified"]);
+        Assert.False(headers.ContainsKey("X-Awid-Anything"));
+        Assert.False(headers.ContainsKey("X-Awid-Csrf"));
+
+        // The only credential is the Gateway's service token.
+        Assert.Equal($"Bearer {secret}", headers["Authorization"].ToString());
+        Assert.Single(headers["Authorization"]);
+
+        // What the Deploy API does need still works.
+        Assert.Equal("application/json", headers["Accept"].ToString());
+        Assert.Equal("fr-FR", headers["Accept-Language"].ToString());
+    }
+
+    [PostgresFact]
+    public async Task Deploy_proxy_still_forwards_a_json_body_with_its_content_type_and_drops_the_csrf_header_on_a_mutation()
+    {
+        await using var upstream = await CapturingUpstream.StartAsync();
+        await using var host = await StartProxyHostAsync("gw-deploy-body", upstream.Address);
+        var user = await host.CreateUserAsync("body@example.com");
+
+        using var post = new HttpRequestMessage(HttpMethod.Post, "/api/deploy/deployments")
+        {
+            Content = new StringContent("{\"name\":\"my-app\"}", Encoding.UTF8, "application/json"),
+        };
+        using var response = await user.Http.SendAsync(post);   // the client sends its CSRF header by default
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var headers = Assert.Single(upstream.Requests);
+        var (body, contentType) = Assert.Single(upstream.Bodies);
+        Assert.Equal("{\"name\":\"my-app\"}", body);
+        Assert.StartsWith("application/json", contentType);
+        Assert.False(headers.ContainsKey(Awid.Gateway.ControlPlane.ApiEndpoints.CsrfHeader));
+        Assert.False(headers.ContainsKey(Awid.Gateway.ControlPlane.ApiEndpoints.LegacyCsrfHeader));
+        Assert.False(headers.ContainsKey("Cookie"));
+    }
+
+    [PostgresFact]
+    public async Task Deploy_proxy_neither_follows_nor_relays_a_redirect_from_the_upstream()
+    {
+        await using var upstream = await CapturingUpstream.StartAsync();
+        await using var host = await StartProxyHostAsync("gw-deploy-redirect", upstream.Address);
+        var user = await host.CreateUserAsync("redirect@example.com");
+
+        using var response = await user.Http.GetAsync("/api/deploy/redirect");
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.False(response.Headers.Contains("Location"));   // the upstream address is not leaked
+        Assert.Empty(upstream.Requests);                       // and the redirect target was never requested with the service token
     }
 
     [PostgresFact]
