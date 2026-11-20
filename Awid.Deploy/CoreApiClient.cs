@@ -54,9 +54,12 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
     }
 
     /// <summary>
-    /// Records usage for the given user (fire-and-forget friendly — errors are ignored by callers).
+    /// Reports one deployment's usage for one day, in the shape of the Gateway's <c>POST /api/internal/usage</c> (userId, day, deploymentName,
+    /// computeMinutes, bandwidthBytes; the Gateway adds the numbers to that day's row). Returns only when the Gateway accepted the report (a 2xx answer).
+    /// Any other answer throws <see cref="HttpRequestException"/> (with <see cref="HttpRequestException.StatusCode"/>), as does a transport failure, so a caller
+    /// can never mistake a report the Gateway refused for one it recorded.
     /// </summary>
-    public async Task RecordUsageAsync(Guid userId, long computeMinutes, long bandwidthBytes, CancellationToken ct)
+    public async Task RecordUsageAsync(Guid userId, string deploymentName, DateOnly day, long computeMinutes, long bandwidthBytes, CancellationToken ct)
     {
         var client = httpClientFactory.CreateClient("core-api");
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{options.Value.CoreUrl}/api/internal/usage");
@@ -64,11 +67,14 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
         request.Content = JsonContent.Create(new
         {
             userId,
+            day,
+            deploymentName,
             computeMinutes,
-            deployBandwidthBytes = bandwidthBytes,
+            bandwidthBytes,
         }, options: JsonOptions);
 
-        await client.SendAsync(request, ct);
+        using var response = await client.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
     }
 
     private sealed record EntitlementsResponse(DeployEntitlements? Deploy);

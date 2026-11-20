@@ -202,7 +202,7 @@ internal sealed class DeployApp : IAsyncDisposable
     public FakeClock Clock { get; } = new();
     public DeployOptions Options { get; }
 
-    private DeployApp(Action<DeployOptions>? configure, int maxDeployments)
+    private DeployApp(Action<DeployOptions>? configure, int maxDeployments, bool realCoreApi)
     {
         Options = new DeployOptions
         {
@@ -221,7 +221,10 @@ internal sealed class DeployApp : IAsyncDisposable
         builder.Services.AddScoped<DeletionConfirmer>();
         builder.Services.AddScoped<GatewayTokenAuthFilter>();
         builder.Services.AddScoped<CoreApiClient>();
-        builder.Services.AddHttpClient("core-api").ConfigurePrimaryHttpMessageHandler(() => new EntitlementsHandler(maxDeployments));
+        if (realCoreApi)
+            builder.Services.AddCoreApiHttpClient();   // the production registration; talks to Options.CoreUrl
+        else
+            builder.Services.AddHttpClient("core-api").ConfigurePrimaryHttpMessageHandler(() => new EntitlementsHandler(maxDeployments));
 
         App = builder.Build();
         App.MapDeployApi();
@@ -232,7 +235,11 @@ internal sealed class DeployApp : IAsyncDisposable
         Client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", Token);
     }
 
-    public static DeployApp Start(Action<DeployOptions>? configure = null, int maxDeployments = 2) => new(configure, maxDeployments);
+    /// <param name="realCoreApi">True: the Core API client really calls <see cref="DeployOptions.CoreUrl"/> (a real Gateway) instead of answering from a canned entitlements response.</param>
+    public static DeployApp Start(Action<DeployOptions>? configure = null, int maxDeployments = 2, bool realCoreApi = false) => new(configure, maxDeployments, realCoreApi);
+
+    /// <summary>The scheme and authority this Deploy API listens on (loopback, OS-assigned port).</summary>
+    public string Address => Client.BaseAddress!.GetLeftPart(UriPartial.Authority);
 
     public HttpRequestMessage Request(HttpMethod method, string path, object? body = null, Guid? user = null)
     {

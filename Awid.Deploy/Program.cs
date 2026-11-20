@@ -40,8 +40,7 @@ builder.Services.AddHostedService<UsageReporter>();
 
 // ---- HTTP clients --------------------------------------------------------------------
 
-builder.Services.AddHttpClient("core-api")
-    .ConfigureHttpClient(c => c.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddCoreApiHttpClient();   // 30-second request timeout, no automatic redirects (see CoreApiHttpClient)
 
 builder.Services.AddHttpClient("runtime-socket")
     .ConfigurePrimaryHttpMessageHandler(sp =>
