@@ -79,17 +79,19 @@ public sealed class ControlPlaneHost : IAsyncDisposable
     public static async Task<ControlPlaneHost> StartAsync(
         IDictionary<string, string?>? overrides = null,
         string connectionStringName = ControlPlaneSetup.ConnectionStringName,
-        IEmailSender? emailSender = null)
+        IEmailSender? emailSender = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var database = await PostgresTestDatabase.CreateAsync();
         var settings = TestTokens.GatewaySettings(overrides);
         settings[$"ConnectionStrings:{connectionStringName}"] = database.ConnectionString;
         settings["Database:MigrateOnStartup"] = "true";
         settings.TryAdd("Gateway:AuthRequestsPerMinutePerIp", "1000");
-        Action<IServiceCollection>? configureServices = emailSender is null
+        var emailRegistration = emailSender is null ? null : (Action<IServiceCollection>)(services => services.AddSingleton(emailSender));
+        Action<IServiceCollection>? combined = emailRegistration is null && configureServices is null
             ? null
-            : services => services.AddSingleton(emailSender);
-        return new ControlPlaneHost(database, await GatewayHost.StartAsync(settings, 0, configureServices));
+            : services => { emailRegistration?.Invoke(services); configureServices?.Invoke(services); };
+        return new ControlPlaneHost(database, await GatewayHost.StartAsync(settings, 0, combined));
     }
 
     /// <summary>A browser-like API client: keeps cookies and sends the CSRF header.</summary>

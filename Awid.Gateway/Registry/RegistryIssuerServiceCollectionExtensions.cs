@@ -35,6 +35,8 @@ public static class RegistryIssuerServiceCollectionExtensions
 
         services.TryAddSingleton<ImdsTokenSource>();
         services.TryAddSingleton<IRegistryIssuer, AcrRegistryIssuer>();
+        services.TryAddSingleton<RegistryJanitorSignal>();
+        services.TryAddScoped<RegistryCredentialService>();
         return services;
     }
 }

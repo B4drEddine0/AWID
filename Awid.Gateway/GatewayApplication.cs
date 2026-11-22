@@ -223,6 +223,7 @@ public static class GatewayApplication
             app.MapControlPlaneApi();
             app.MapInternalApi();
             app.MapOperatorBetaApi();
+            Registry.RegistryEndpoints.MapRegistryApi(app);   // answers 404 until Gateway:Registry:Enabled
         }
 
         // Public configuration for the browser dashboard. Served regardless of whether the control plane
