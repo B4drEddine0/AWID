@@ -74,6 +74,7 @@ public static class GatewayApplication
 
         // Gateway:Registry has many interdependent bounds: one validator that names the exact setting that is wrong.
         builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<GatewayOptions>, Registry.RegistryOptionsValidator>();
+        Registry.RegistryIssuerServiceCollectionExtensions.AddRegistryIssuer(builder.Services);
 
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<AnonymousTunnelPolicy>();
