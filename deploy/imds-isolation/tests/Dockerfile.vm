@@ -1,0 +1,15 @@
+# Disposable "VM" for deploy/imds-isolation/tests: Ubuntu 24.04 (the live Tunnel VM's iptables 1.8.10 nf_tables) + systemd + Docker CE
+# 29.9.2 (the live Tunnel VM's Docker). Built and started by run-tests.sh; never deployed anywhere.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive container=docker
+RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus ca-certificates curl gnupg iptables iproute2 \
+        netcat-openbsd python3 tcpdump kmod procps less jq xz-utils && \
+    install -m 0755 -d /etc/apt/keyrings && curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc && \
+    echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" > /etc/apt/sources.list.d/docker.list && \
+    apt-get update && \
+    V="$(apt-cache madison docker-ce | awk '{print $3}' | grep -F '29.9.2' | head -1)" && [ -n "$V" ] && \
+    apt-get install -y --no-install-recommends "docker-ce=$V" "docker-ce-cli=$V" containerd.io docker-compose-plugin && \
+    systemctl mask systemd-resolved systemd-networkd getty.target console-getty.service systemd-logind.service; \
+    rm -rf /var/lib/apt/lists/*
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

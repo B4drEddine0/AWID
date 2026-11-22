@@ -1,0 +1,10 @@
+# AWID Tunnel VM - DOCKER-USER ruleset (IPv6).   *** PROPOSED - NOT INSTALLED ANYWHERE ***
+# Azure IMDS and the Wire Server are IPv4-only and no AWID network enables IPv6 for containers, so this chain only has to
+# exist and be defined, so that "ip6tables-restore --noflush" and the verifier behave the same as for IPv4.
+*filter
+:DOCKER-USER - [0:0]
+-F DOCKER-USER
+
+-A DOCKER-USER -j RETURN
+
+COMMIT

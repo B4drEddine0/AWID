@@ -1,0 +1,19 @@
+[Unit]
+Description=AWID Tunnel VM container firewall - pre-load DOCKER-USER before Docker starts
+Documentation=file:///etc/awid-tunnel/firewall/docker-user.v4.rules
+# PROPOSED - NOT INSTALLED. Same design as deploy-vm/awid-docker-firewall-preload.service.
+# Docker restores restart-policy containers while it initialises, i.e. BEFORE a unit ordered After=docker.service can run.
+# Loading the rules first means the chain already holds the policy when Docker adds its FORWARD -> DOCKER-USER jump.
+# Docker does not flush an existing DOCKER-USER chain (proven in deploy/imds-isolation/tests/run-tests.sh).
+# This unit must NEVER be ordered After=docker.service (an ordering cycle with Before=).
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/iptables-restore --noflush /etc/awid-tunnel/firewall/docker-user.v4.rules
+ExecStart=/usr/sbin/ip6tables-restore --noflush /etc/awid-tunnel/firewall/docker-user.v6.rules
+
+[Install]
+# Wants (not Requires): a failure here is reported but must not take Docker down; awid-tunnel-firewall.service re-applies after it.
+WantedBy=docker.service
