@@ -72,6 +72,7 @@ public sealed class RegistryCredentialService(
     AwidDbContext db,
     AuditLog audit,
     RegistryJanitorSignal janitor,
+    RegistryMetrics metrics,
     IOptions<GatewayOptions> options,
     TimeProvider clock,
     ILoggerFactory loggers)
@@ -115,6 +116,13 @@ public sealed class RegistryCredentialService(
     // ---- issue ------------------------------------------------------------------------------------------------------------------
 
     public async Task<RegistryIssueResult> IssueAsync(ApiCaller caller, string? clientAddress, CancellationToken requestAborted)
+    {
+        var result = await IssueCoreAsync(caller, clientAddress, requestAborted);
+        metrics.Issuance(RegistryMetrics.OutcomeName(result.Status));
+        return result;
+    }
+
+    private async Task<RegistryIssueResult> IssueCoreAsync(ApiCaller caller, string? clientAddress, CancellationToken requestAborted)
     {
         // 1. Gates. Order: identity facts first, the operator's switch next, the entitlement last.
         if (!caller.EmailVerified) return new RegistryIssueResult(RegistryIssueStatus.EmailNotVerified);
@@ -164,7 +172,8 @@ public sealed class RegistryCredentialService(
         // 4. The client went away: nobody will ever receive this password. Revoke now instead of leaving a live credential to expire.
         if (requestAborted.IsCancellationRequested)
         {
-            await store.BeginRevokeAsync(row.Id, RegistryRevokeReasons.Abandoned, clock.GetUtcNow(), CancellationToken.None);
+            if (await store.BeginRevokeAsync(row.Id, RegistryRevokeReasons.Abandoned, clock.GetUtcNow(), CancellationToken.None))
+                metrics.Revoked(RegistryRevokeReasons.Abandoned);
             janitor.Nudge();
             return new RegistryIssueResult(RegistryIssueStatus.ClientGone);
         }
@@ -193,6 +202,7 @@ public sealed class RegistryCredentialService(
         if (result.Outcome == RegistryRevokeOutcome.Revoked)
         {
             await RecordAuditAsync(AuditTypes.RegistryCredentialRevoked, caller.UserId, clientAddress, result.CredentialId!.Value);
+            metrics.Revoked(RegistryRevokeReasons.RevokedByUser);
             janitor.Nudge();
         }
 
@@ -239,7 +249,8 @@ public sealed class RegistryCredentialService(
     /// <summary>The row goes to <c>revoking(failed)</c> so whatever was created is deleted, and the janitor is woken. Uses no request cancellation: this must happen.</summary>
     private async Task<RegistryIssueResult> RevokeFailedAsync(Guid credentialId, RegistryIssueResult result)
     {
-        await store.BeginRevokeAsync(credentialId, RegistryRevokeReasons.Failed, clock.GetUtcNow(), CancellationToken.None);
+        if (await store.BeginRevokeAsync(credentialId, RegistryRevokeReasons.Failed, clock.GetUtcNow(), CancellationToken.None))
+            metrics.Revoked(RegistryRevokeReasons.Failed);
         janitor.Nudge();
         return result;
     }

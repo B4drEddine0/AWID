@@ -194,7 +194,7 @@ public static class OperatorBetaEndpoints
     }
 
     /// <summary>Validates the operator bearer token. Returns a rejection result or null if valid.</summary>
-    private static IResult? AuthOperator(HttpContext context, GatewayOptions options, ILoggerFactory loggers)
+    internal static IResult? AuthOperator(HttpContext context, GatewayOptions options, ILoggerFactory loggers)
     {
         var configured = options.OperatorTokenSha256;
         if (string.IsNullOrEmpty(configured))

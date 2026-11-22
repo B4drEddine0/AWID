@@ -31,7 +31,12 @@ public sealed class RegistryJanitorState
     /// <summary>Resources found at the last reconcile that have NO database row at all.</summary>
     public int LastReconcileUnknown { get; private set; }
 
+    /// <summary>Rows per state and the pause flag as of the last janitor pass (what the metrics gauges report). Null before the first pass.</summary>
+    public RegistrySnapshot? Snapshot { get; private set; }
+
     internal void Pass(DateTimeOffset at) { lock (_lock) LastPassAt = at; }
+
+    internal void Observe(RegistrySnapshot snapshot) { lock (_lock) Snapshot = snapshot; }
 
     internal void Reconcile(DateTimeOffset at, int leaked, int unknown)
     {
@@ -43,6 +48,8 @@ public sealed class RegistryJanitorState
         }
     }
 }
+
+public sealed record RegistrySnapshot(RegistryCounts Counts, bool Paused, DateTimeOffset At);
 
 /// <param name="Expired">Active rows retired because their password expired (plus grace).</param>
 /// <param name="Abandoned">Pending rows retired because the issuing request died.</param>
@@ -78,6 +85,7 @@ public sealed class RegistryCredentialJanitor(
     IRegistryIssuer issuer,
     RegistryJanitorSignal signal,
     RegistryJanitorState state,
+    RegistryMetrics metrics,
     IOptions<GatewayOptions> options,
     RegistryJanitorOptions janitorOptions,
     TimeProvider clock,
@@ -136,6 +144,8 @@ public sealed class RegistryCredentialJanitor(
 
         var expired = await store.ExpireDueAsync(now, Settings.ExpiryGrace, cancellationToken);
         var abandoned = await store.AbandonStalePendingAsync(now, Settings.PendingTimeout, cancellationToken);
+        metrics.Revoked(RegistryRevokeReasons.Expired, expired);
+        metrics.Revoked(RegistryRevokeReasons.Abandoned, abandoned);
         if (expired + abandoned > 0)
             _log.LogInformation("Registry janitor retired {Expired} expired and {Abandoned} abandoned credentials.", expired, abandoned);
 
@@ -151,11 +161,13 @@ public sealed class RegistryCredentialJanitor(
 
             if (await CleanUpAsync(store, row, cancellationToken))
             {
+                metrics.Cleanup("closed");
                 closed++;
                 consecutiveFailures = 0;
                 continue;
             }
 
+            metrics.Cleanup("failed");
             failed++;
             if (++consecutiveFailures >= StopAfterConsecutiveFailures)
             {
@@ -165,7 +177,9 @@ public sealed class RegistryCredentialJanitor(
             }
         }
 
-        state.Pass(clock.GetUtcNow());
+        var finished = clock.GetUtcNow();
+        state.Pass(finished);
+        state.Observe(new RegistrySnapshot(await store.GetCountsAsync(finished, cancellationToken), (await store.GetSettingsAsync(cancellationToken)).IssuancePaused, finished));
         return new RegistryJanitorPass(expired, abandoned, claimed.Count, closed, failed, stoppedEarly);
     }
 
@@ -242,6 +256,8 @@ public sealed class RegistryCredentialJanitor(
         foreach (var token in tokens) await HandleAsync(token, RegistryNaming.CredentialIdOfToken(token)!.Value, issuer.DeleteTokenAsync);
         foreach (var scopeMap in scopeMaps) await HandleAsync(scopeMap, RegistryNaming.CredentialIdOfScopeMap(scopeMap)!.Value, issuer.DeleteScopeMapAsync);
 
+        metrics.ReconcileFinding("leaked_deleted", leaked);
+        metrics.ReconcileFinding("unknown", unknown);
         state.Reconcile(clock.GetUtcNow(), leaked, unknown);
         return new RegistryReconcileResult(tokens.Count + scopeMaps.Count, leaked, unknown, unknownDeleted);
     }

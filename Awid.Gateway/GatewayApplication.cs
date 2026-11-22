@@ -224,6 +224,7 @@ public static class GatewayApplication
             app.MapInternalApi();
             app.MapOperatorBetaApi();
             Registry.RegistryEndpoints.MapRegistryApi(app);   // answers 404 until Gateway:Registry:Enabled
+            Registry.RegistryOperatorEndpoints.MapOperatorRegistryApi(app);   // operator token; 404 until the registry is enabled
         }
 
         // Public configuration for the browser dashboard. Served regardless of whether the control plane

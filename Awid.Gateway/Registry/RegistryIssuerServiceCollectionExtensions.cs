@@ -35,6 +35,9 @@ public static class RegistryIssuerServiceCollectionExtensions
 
         services.TryAddSingleton<ImdsTokenSource>();
         services.TryAddSingleton<IRegistryIssuer, AcrRegistryIssuer>();
+        services.AddMetrics();   // IMeterFactory (already present in a hosted Gateway; makes the registry self-sufficient in tests)
+        services.TryAddSingleton<RegistryJanitorState>();
+        services.TryAddSingleton<RegistryMetrics>();
         services.TryAddSingleton<RegistryJanitorSignal>();
         services.TryAddScoped<RegistryCredentialService>();
         return services;
