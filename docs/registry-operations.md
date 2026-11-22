@@ -24,7 +24,7 @@ awid deploy push ──► Gateway ──► Azure Resource Manager ──► AC
 
 | # | Action | Notes |
 |---|---|---|
-| A1 | The registry `awiddeploy.azurecr.io` (Basic) exists | Check `az acr show -n awiddeploy --query "{mode:roleAssignmentMode,sku:sku.name}"`. **Keep the legacy role-assignment mode**: in an `rbac-abac` registry `AcrPull` (the pull service principal's role) is not honored and switching modes invalidates issued credentials. Whether tokens and scope maps work in `rbac-abac` mode is not documented by Microsoft and was not tested; do not switch the live registry. |
+| A1 | The registry `awiddeploy.azurecr.io` (Basic) exists | Check `az acr show -n awiddeploy --query "{mode:roleAssignmentMode,sku:sku.name}"`; it must report `LegacyRegistryPermissions`. **Keep the legacy role-assignment mode** (the Azure CLI calls it `rbac`; `rbac-abac` is the other value, and `az acr create` defaults to `rbac` today but Microsoft says that default will change, so always pass it explicitly): in an `rbac-abac` registry `AcrPull` (the pull service principal's role) is not honored and switching modes invalidates issued credentials. Whether tokens and scope maps work in `rbac-abac` mode is not documented by Microsoft and was not tested; do not switch the live registry. |
 | A2 | Create the user-assigned managed identity `awid-registry-issuer` | |
 | A3 | Create the custom role below | No data actions. |
 | A4 | Assign the role to that identity **at the registry scope only** | |
@@ -35,10 +35,11 @@ awid deploy push ──► Gateway ──► Azure Resource Manager ──► AC
 | A9 | Create the Azure Monitor alerts and the budget (section 8) | |
 | A10 | Run the staging drills (section 9) | |
 
-Custom role (assignable scope: the registry's resource id):
+Custom role (assignable scope: the registry's resource id). Every action is one the Gateway's issuer actually uses, and `Awid.Tests/Gateway/RegistryRoleActionsTests` fails if the issuer starts making a call this role does not cover, or if the role gains an action the issuer does not need:
 
 ```json
-{ "Name": "AWID Registry Token Issuer", "IsCustom": true,
+{ "Name": "AWID Registry Token Issuer",
+  "Description": "Issue and delete short-lived ACR push tokens for the AWID Gateway. No data-plane access.",
   "Actions": [
     "Microsoft.ContainerRegistry/registries/tokens/read",
     "Microsoft.ContainerRegistry/registries/tokens/write",
@@ -47,12 +48,29 @@ Custom role (assignable scope: the registry's resource id):
     "Microsoft.ContainerRegistry/registries/scopeMaps/write",
     "Microsoft.ContainerRegistry/registries/scopeMaps/delete",
     "Microsoft.ContainerRegistry/registries/generateCredentials/action",
-    "Microsoft.ContainerRegistry/registries/operationStatuses/read" ],
+    "Microsoft.ContainerRegistry/registries/operationStatuses/read",
+    "Microsoft.ContainerRegistry/registries/tokens/operationStatuses/read",
+    "Microsoft.ContainerRegistry/registries/scopeMaps/operationStatuses/read" ],
   "DataActions": [],
   "AssignableScopes": ["<registry resource id>"] }
 ```
 
-Add `Microsoft.ContainerRegistry/locations/operationResults/read` only if the staging drill shows Azure needs it.
+The three `operationStatuses/read` actions let the issuer follow the status document of a long-running token, scope-map or credential operation. Microsoft defines one per resource type and does not say which one a given operation's status URL is checked against, so all three are granted (read-only).
+
+**Contingency, not part of the role: `Microsoft.ContainerRegistry/locations/operationResults/read`.** After a long-running `generateCredentials` the issuer reads the result from the `Location` URL ARM returns. That URL may sit at subscription level (`/subscriptions/<id>/providers/Microsoft.ContainerRegistry/locations/<region>/operationResults/<id>`), outside the registry, so a role assigned at registry scope may not be able to grant it. Whether Azure needs it is unknown until the first real issuance (drill S-2). If issuance then fails with a 403 on that read, do **not** widen this role or its scope: create a second, separate custom role that contains only this one action, assign it to the same identity at subscription scope, record it as an accepted exposure (it only reads async operation results), and ask for approval before doing so.
+
+### Disposable staging registry (S9 drills)
+
+The drills run against a **disposable** registry in a **dedicated resource group**, never against `awiddeploy`. Names are examples; the registry name must be globally unique, 5 to 50 lower-case letters and digits. The flag values come from the Azure CLI reference for `az acr create` (`--role-assignment-mode` accepts `rbac` or `rbac-abac`; `rbac` is the legacy mode that this feature needs).
+
+```bash
+az group create -n awid-s9-drill-<suffix>-rg -l <region> --tags purpose=awid-s9-drill disposable=true
+az acr create -n awids9<suffix> -g awid-s9-drill-<suffix>-rg -l <region> --sku Basic \
+  --role-assignment-mode rbac --admin-enabled false --tags purpose=awid-s9-drill disposable=true
+az rest --method get --url "https://management.azure.com<registry resource id>?api-version=2025-04-01" --query "properties.roleAssignmentMode" -o tsv   # LegacyRegistryPermissions
+```
+
+Clean up by deleting the registry, or the whole group once `az group show` shows the `purpose=awid-s9-drill` tag. The identity, the role assignment and the alerts of the drills are created in or scoped to that group; a custom role definition is subscription-level and is deleted separately.
 
 ## 3. Configuration
 
@@ -163,7 +181,7 @@ These need a disposable registry or the staging environment and an operator; non
 - **Kill switch:** after `revoke-all`, an active token can no longer log in, within the measured delay (how long Azure honors an already-issued bearer token after the token is deleted).
 - **Pause drill:** pause blocks issuance at once, resume restores it.
 - **Alerts:** both `StorageUsed` alerts and the budget fire.
-- **Azure behavior not documented by Microsoft, to be measured:** the credential's exact expiry enforcement; whether a scope map can be deleted while a token still references it (the janitor always deletes the token first); concurrency and 409 behavior; that the custom role above is sufficient (and whether `operationResults/read` is needed); whether system scope maps count toward the 100-scope-map limit; `StorageUsed` freshness.
+- **Azure behavior not documented by Microsoft, to be measured:** the credential's exact expiry enforcement; whether a scope map can be deleted while a token still references it (the janitor always deletes the token first); concurrency and 409 behavior; that the custom role above is sufficient (and whether the `locations/operationResults/read` contingency above is needed); whether system scope maps count toward the 100-scope-map limit; `StorageUsed` freshness.
 - **CLI platform matrix:** one push each on Windows (Docker Desktop), macOS (Docker Desktop) and Linux (Engine, and rootless). The isolated-configuration mechanism was verified against a real authenticating registry on Docker Desktop for Windows by `Awid.Tests.Cli.RealDockerPushTests`; run that test on the other platforms too.
 
 ## 10. Free-preview gate
