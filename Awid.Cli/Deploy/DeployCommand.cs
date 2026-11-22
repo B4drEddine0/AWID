@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Awid.Cli.Configuration;
 
 namespace Awid.Cli.Deploy;
@@ -8,8 +7,12 @@ namespace Awid.Cli.Deploy;
 /// <c>list</c>, <c>create</c>, <c>status</c>, <c>delete</c>, <c>logs</c>, <c>init</c>, <c>push</c>.
 /// </summary>
 public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettings settings,
-    string? workingDirectory = null)
+    string? workingDirectory = null, IDockerRunner? docker = null, Func<string, string?>? environment = null, string? temporaryRoot = null)
 {
+    // The seams of 'awid deploy push': tests supply a fake docker, the process environment and a temp folder.
+    private readonly IDockerRunner _docker = docker ?? new ProcessDockerRunner();
+    private readonly Func<string, string?> _environment = environment ?? Environment.GetEnvironmentVariable;
+
     // Resolved once; never calls Directory.GetCurrentDirectory() more than once per command run,
     // and can be overridden in tests to avoid mutating the process-global working directory.
     private string Cwd => workingDirectory ?? Directory.GetCurrentDirectory();
@@ -35,6 +38,8 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
           awid deploy push [--tag <tag>]          Build, push, and deploy using awid.toml
                            [--build-arg K=V]      Pass a Docker build argument (repeatable)
                            [--no-cache]           Disable Docker build cache
+          awid deploy registry status             Show your registry namespace, access and any active push credential
+          awid deploy registry revoke             Revoke your active push credential now
 
         Global options:
           --gateway <url>    Override the gateway URL
@@ -52,7 +57,13 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
 
         'awid deploy push' reads awid.toml in the current directory, builds the Docker image
         for linux/amd64, pushes it to the configured registry, and deploys or updates the
-        deployment. Requires 'docker' on PATH and a configured registry.
+        deployment. Requires 'docker' on PATH.
+
+        The push uses a short-lived registry credential (about 30 minutes) that the platform issues
+        just for it: it is kept in a temporary Docker configuration that only the push sees (your own
+        Docker login and credential helpers are not touched), and is revoked as soon as the push
+        is done. Only one such credential can exist at a time; if an earlier push was interrupted,
+        'awid deploy registry revoke' removes it.
         """;
 
     public async Task<int> RunAsync(CommandLine command, CancellationToken ct)
@@ -77,6 +88,7 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
             "delete" => await DeleteAsync(rest, ct),
             "init" => InitAsync(rest),
             "push" => await PushAsync(rest, ct),
+            "registry" => await RegistryAsync(rest, ct),
             _ => Usage($"Unknown deploy subcommand '{subcommand}'. Run 'awid deploy --help'."),
         };
     }
@@ -389,7 +401,29 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
 
         var imageWithTag = $"{toml.Image}:{tag}";
 
-        // ---- docker build -------------------------------------------------------
+        var registryClient = BuildRegistryClient(command);
+        if (registryClient is null) return ExitCodes.Error;
+        IsolatedDockerSession.SweepStale(TimeSpan.FromHours(1), temporaryRoot);
+
+        // ---- preflight: before a long build, find out what would fail afterwards ----------------------------
+        RegistryStatus? registryStatus;
+        try
+        {
+            registryStatus = await registryClient.GetStatusAsync(ct);
+        }
+        catch (RegistryApiException ex)
+        {
+            error.WriteLine(RegistryPusher.Explain(ex));
+            return ExitCodes.Error;
+        }
+
+        if (registryStatus is not null && PreflightProblem(toml.Image, registryStatus) is { } problem)
+        {
+            error.WriteLine(problem);
+            return ExitCodes.Error;
+        }
+
+        // ---- docker build (the user's own Docker environment, unchanged) --------------------------------------
         // --platform linux/amd64: AWID hosts are Linux x86_64; cross-compilation is intentional.
         output.WriteLine($"Building {imageWithTag} for linux/amd64...");
 
@@ -406,43 +440,45 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
         buildArgList.Add(imageWithTag);
         buildArgList.Add(".");
 
-        var buildExit = await RunDockerAsync(buildArgList, output, error, ct);
-        if (buildExit != 0)
+        var build = await _docker.RunAsync(buildArgList, DockerEnvironment.Inherit, output, error, null, ct);
+        if (build.ExitCode != 0)
         {
-            error.WriteLine($"'docker build' failed (exit {buildExit}).");
+            error.WriteLine($"'docker build' failed (exit {build.ExitCode}).");
             return ExitCodes.Error;
         }
 
-        // ---- docker push --------------------------------------------------------
-        output.WriteLine($"Pushing {imageWithTag}...");
-        var pushExit = await RunDockerAsync(["push", imageWithTag], output, error, ct);
-        if (pushExit != 0)
+        string imageRef;
+        if (registryStatus is null)
         {
-            error.WriteLine($"'docker push' failed (exit {pushExit}). Check your registry credentials.");
-            return ExitCodes.Error;
-        }
+            // The platform has no registry credential service (an older deployment): push with the user's own docker login, exactly as before.
+            output.WriteLine($"Pushing {imageWithTag}...");
+            var legacyPush = await _docker.RunAsync(["push", imageWithTag], DockerEnvironment.Inherit, output, error, null, ct);
+            if (legacyPush.ExitCode != 0)
+            {
+                error.WriteLine($"'docker push' failed (exit {legacyPush.ExitCode}). Check your registry credentials.");
+                return ExitCodes.Error;
+            }
 
-        // ---- capture digest via docker inspect ----------------------------------
-        // docker inspect --format '{{index .RepoDigests 0}}' returns the full digest reference,
-        // e.g. myregistry.azurecr.io/<user-id>/my-app@sha256:<64 hex chars>. Returns "<no value>" if no digest.
-        output.WriteLine("Resolving image digest...");
-        var (digestExit, digestOutput) = await CaptureDockerAsync(
-            ["inspect", "--format", "{{index .RepoDigests 0}}", imageWithTag], ct);
-
-        var rawDigest = digestOutput.Trim();
-
-        // Validate: must be <registry>/<path>@sha256:<64 hex chars>
-        if (digestExit != 0 || !IsValidImageDigest(rawDigest))
-        {
-            error.WriteLine("Could not determine a valid image digest after push.");
-            if (!string.IsNullOrEmpty(rawDigest) && rawDigest != "<no value>")
-                error.WriteLine($"docker inspect returned: {rawDigest}");
-            else
+            output.WriteLine("Resolving image digest...");
+            var legacyInspect = await _docker.RunAsync(["inspect", "--format", "{{json .RepoDigests}}", imageWithTag], DockerEnvironment.Inherit, null, error, null, ct);
+            var selected = legacyInspect.ExitCode == 0 ? RegistryPusher.SelectDigest(legacyInspect.Stdout, toml.Image) : null;
+            if (selected is null)
+            {
+                error.WriteLine("Could not determine a valid image digest after push.");
                 error.WriteLine("The registry may not have returned a digest. Try 'docker push' manually and inspect the output.");
-            return ExitCodes.Error;
+                return ExitCodes.Error;
+            }
+
+            imageRef = selected;
+        }
+        else
+        {
+            var pusher = new RegistryPusher(_docker, registryClient, new DockerEndpointResolver(_docker, _environment), output, error, temporaryRoot);
+            var pushed = await pusher.PushAsync(toml.Image, imageWithTag, ct);
+            if (pushed is null) return ExitCodes.Error;
+            imageRef = pushed;
         }
 
-        var imageRef = rawDigest;
         output.WriteLine($"  → {imageRef}");
         output.WriteLine();
 
@@ -497,112 +533,82 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
         }
     }
 
-    // ---- Docker helpers ---------------------------------------------------------------
+    // ---- registry ---------------------------------------------------------------------------------
 
-    /// <summary>
-    /// Returns true if <paramref name="ref"/> looks like a valid pinned image reference,
-    /// i.e. something@sha256:&lt;64 hex chars&gt;.
-    /// </summary>
-    private static bool IsValidImageDigest(string @ref) =>
-        System.Text.RegularExpressions.Regex.IsMatch(
-            @ref, @"^[^@]+@sha256:[0-9a-f]{64}$",
-            System.Text.RegularExpressions.RegexOptions.None);
-
-    private static async Task<int> RunDockerAsync(IEnumerable<string> arguments, TextWriter stdout, TextWriter stderr, CancellationToken ct)
+    private async Task<int> RegistryAsync(CommandLine command, CancellationToken ct)
     {
-        var process = new Process
+        var action = command.Positionals.Count > 0 ? command.Positionals[0] : null;
+        if (action is not ("status" or "revoke")) return Usage("Usage: awid deploy registry status | revoke");
+
+        var client = BuildRegistryClient(command);
+        if (client is null) return ExitCodes.Error;
+
+        try
         {
-            StartInfo = new ProcessStartInfo("docker")
+            if (action == "revoke")
             {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            },
-        };
+                output.WriteLine(await client.RevokeAsync(null, ct) ? "The registry credential was revoked." : "You have no active registry credential.");
+                return ExitCodes.Success;
+            }
 
-        foreach (var arg in arguments)
-            process.StartInfo.ArgumentList.Add(arg);
+            var status = await client.GetStatusAsync(ct);
+            if (status is null)
+            {
+                output.WriteLine("This platform does not issue registry credentials; 'awid deploy push' uses your own docker login.");
+                return ExitCodes.Success;
+            }
 
-        process.OutputDataReceived += (_, e) => { if (e.Data is not null) stdout.WriteLine(e.Data); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) stderr.WriteLine(e.Data); };
-
-        try
-        {
-            process.Start();
+            output.WriteLine($"Registry:   {status.Registry}");
+            output.WriteLine($"Namespace:  {status.Namespace}");
+            output.WriteLine($"Image path: {status.Registry}/{status.Namespace}/<name>");
+            output.WriteLine($"Access:     {(status.Access == "none" ? "not enabled for your account" : status.Access)}");
+            if (status.Paused) output.WriteLine("Pushes are temporarily paused by the platform operator.");
+            output.WriteLine(status.ActiveCredential is { } active
+                ? $"Credential: {active.State}, id {active.CredentialId}{(active.ExpiresAt is { } when ? $", expires {when.ToLocalTime():HH:mm}" : "")}  (revoke with 'awid deploy registry revoke')"
+                : "Credential: none active");
+            output.WriteLine($"Requests:   {status.UsedLastHour} of {status.LimitPerHour} in the last hour (each credential lasts about {status.CredentialLifetimeMinutes} minutes)");
+            return ExitCodes.Success;
         }
-        catch (Exception ex)
+        catch (RegistryApiException ex)
         {
-            process.Dispose();
-            stderr.WriteLine($"Failed to start docker: {ex.Message}");
-            stderr.WriteLine("Make sure 'docker' is on your PATH and Docker Desktop (or Docker Engine) is running.");
-            return -1;
-        }
-
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-
-        try
-        {
-            await process.WaitForExitAsync(ct);
-            return process.ExitCode;
-        }
-        catch (OperationCanceledException)
-        {
-            // Kill the process so it doesn't linger after the user presses Ctrl+C.
-            try { process.Kill(entireProcessTree: true); } catch { /* best-effort */ }
-            throw;
-        }
-        finally
-        {
-            process.Dispose();
+            error.WriteLine(RegistryPusher.Explain(ex));
+            return ExitCodes.Error;
         }
     }
 
-    private static async Task<(int ExitCode, string Output)> CaptureDockerAsync(IEnumerable<string> arguments, CancellationToken ct)
+    /// <summary>Why a push would fail after the build, found before it: no access, a paused registry, or an image outside the user's own namespace. Null when none applies.</summary>
+    private string? PreflightProblem(string image, RegistryStatus status)
     {
-        var process = new Process
-        {
-            StartInfo = new ProcessStartInfo("docker")
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            },
-        };
+        if (status.Access == "none") return "AWID Deploy access is not enabled for your account.";
+        if (status.Paused) return "Registry access is temporarily paused by the platform operator. Try again later.";
 
-        foreach (var arg in arguments)
-            process.StartInfo.ArgumentList.Add(arg);
+        var parts = image.Split('/');
+        if (parts.Length < 3 || parts[^1].Length == 0 || image.Contains('@') || parts[^1].Contains(':'))
+            return $"awid.toml 'image' must look like {status.Registry}/{status.Namespace}/<name> (no tag; the tag comes from --tag).";
+        if (!string.Equals(parts[0], status.Registry, StringComparison.OrdinalIgnoreCase))
+            return $"awid.toml 'image' must be in the platform registry ({status.Registry}), but it names {parts[0]}.";
+        if (!string.Equals(parts[1], status.Namespace, StringComparison.Ordinal))
+            return $"awid.toml 'image' must be in your own namespace: {status.Registry}/{status.Namespace}/<name>.";
 
-        try
+        if (status.ActiveCredential is { } active)
         {
-            process.Start();
-        }
-        catch (Exception ex)
-        {
-            process.Dispose();
-            return (-1, ex.Message);
+            error.WriteLine($"Warning: a registry credential is already active (id {active.CredentialId}{(active.ExpiresAt is { } when ? $", expires {when.ToLocalTime():HH:mm}" : "")}).");
+            error.WriteLine("The push will be refused while it exists; run 'awid deploy registry revoke' first if you do not want to wait.");
         }
 
-        try
-        {
-            var outputTask = process.StandardOutput.ReadToEndAsync(ct);
-            await process.WaitForExitAsync(ct);
-            return (process.ExitCode, await outputTask);
-        }
-        catch (OperationCanceledException)
-        {
-            try { process.Kill(entireProcessTree: true); } catch { /* best-effort */ }
-            throw;
-        }
-        finally
-        {
-            process.Dispose();
-        }
+        return null;
     }
 
     // ---- Shared helpers ---------------------------------------------------------------
 
-    private DeployApiClient? BuildClient(CommandLine command)
+    private DeployApiClient? BuildClient(CommandLine command) =>
+        BuildHttp(command, TimeSpan.FromSeconds(30)) is { } http ? new DeployApiClient(http) : null;
+
+    /// <summary>The registry client's HttpClient waits longer than the others: issuing a credential makes several Azure calls (each call bounds itself, issuing to 60 s).</summary>
+    private RegistryApiClient? BuildRegistryClient(CommandLine command) =>
+        BuildHttp(command, TimeSpan.FromSeconds(90)) is { } http ? new RegistryApiClient(http) : null;
+
+    private HttpClient? BuildHttp(CommandLine command, TimeSpan timeout)
     {
         var (gatewayText, _) = settings.ResolveGateway(command.Get("gateway"));
         if (!Uri.TryCreate(gatewayText, UriKind.Absolute, out var gatewayUri))
@@ -621,12 +627,11 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
         var http = new HttpClient
         {
             BaseAddress = new Uri(gatewayUri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/"),
-            Timeout = TimeSpan.FromSeconds(30),
+            Timeout = timeout,
         };
         http.DefaultRequestHeaders.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-
-        return new DeployApiClient(http);
+        return http;
     }
 
     private int Usage(string message)
