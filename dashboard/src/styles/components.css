@@ -341,3 +341,4 @@ p.banner { margin: 0; }
 }
 textarea[aria-invalid="true"] { border-color: var(--danger); }
 textarea { resize: vertical; }
+.breakable { overflow-wrap: break-word; word-break: normal; }

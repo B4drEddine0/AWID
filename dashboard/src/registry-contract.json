@@ -1,0 +1,49 @@
+{
+  "_comment": "Examples of GET /api/registry, one per state. This file is the contract between the dashboard and the Gateway: Awid.Tests/Gateway/RegistryApiContractTests.cs fetches the REAL endpoint in each of these states and requires the same shape (keys, nesting and value kinds), and the dashboard tests render exactly these bodies. Change the endpoint and the C# test fails until this file is updated; change this file and the dashboard tests run against the new shape.",
+  "idle": {
+    "registry": "awiddeploy.azurecr.io",
+    "namespace": "a1b2c3d4-2222-3333-4444-555555555555",
+    "credentialLifetimeMinutes": 30,
+    "access": "beta",
+    "paused": false,
+    "activeCredential": null,
+    "issuance": { "limitPerHour": 6, "usedLastHour": 0 }
+  },
+  "active": {
+    "registry": "awiddeploy.azurecr.io",
+    "namespace": "a1b2c3d4-2222-3333-4444-555555555555",
+    "credentialLifetimeMinutes": 30,
+    "access": "beta",
+    "paused": false,
+    "activeCredential": {
+      "credentialId": "0191f2c4-7a52-7c3e-9a10-5b6d7e8f9a0b",
+      "state": "active",
+      "createdAt": "2026-11-22T12:00:00+00:00",
+      "expiresAt": "2026-11-22T12:30:00+00:00"
+    },
+    "issuance": { "limitPerHour": 6, "usedLastHour": 1 }
+  },
+  "pending": {
+    "registry": "awiddeploy.azurecr.io",
+    "namespace": "a1b2c3d4-2222-3333-4444-555555555555",
+    "credentialLifetimeMinutes": 30,
+    "access": "beta",
+    "paused": false,
+    "activeCredential": {
+      "credentialId": "0191f2c4-7a52-7c3e-9a10-5b6d7e8f9a0b",
+      "state": "pending",
+      "createdAt": "2026-11-22T12:00:00+00:00",
+      "expiresAt": null
+    },
+    "issuance": { "limitPerHour": 6, "usedLastHour": 1 }
+  },
+  "paused": {
+    "registry": "awiddeploy.azurecr.io",
+    "namespace": "a1b2c3d4-2222-3333-4444-555555555555",
+    "credentialLifetimeMinutes": 30,
+    "access": "beta",
+    "paused": true,
+    "activeCredential": null,
+    "issuance": { "limitPerHour": 6, "usedLastHour": 0 }
+  }
+}

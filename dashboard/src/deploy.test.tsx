@@ -36,9 +36,12 @@ type Handler = (init?: RequestInit) => Response | Promise<Response>;
 
 /** Fakes the gateway: every request must be one the test expects, so a stray or missing call fails loudly. */
 function gateway(routes: Record<string, Handler>) {
+  // A platform without the registry credential service answers 404 to GET /api/registry (the card is then absent): the default, so these tests are about the deployments.
+  // registry.test.tsx is where the card is tested.
+  const all: Record<string, Handler> = { "GET /api/registry": () => new Response(null, { status: 404 }), ...routes };
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
-    const handler = routes[key];
+    const handler = all[key];
     if (!handler) throw new Error(`unexpected request: ${key}`);
     return handler(init);
   });

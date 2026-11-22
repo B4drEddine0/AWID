@@ -31,6 +31,14 @@ export interface CreateDeployment {
   name: string; imageRef: string; port: number; memoryMb: number; cpuCores: number; diskMb: number;
   healthCheckPath: string; envVars: Record<string, string>;
 }
+/** A push credential the platform has issued for this account (never the password: the API does not send it to the dashboard, and nothing here could show it). */
+export interface RegistryActiveCredential { credentialId: string; state: string; createdAt: string; expiresAt: string | null }
+/** `GET /api/registry`: this account's place in the platform's container registry and the state of its push credential. Read-only here: the CLI issues and revokes. */
+export interface RegistryStatus {
+  registry: string; namespace: string; credentialLifetimeMinutes: number; access: DeployAccess; paused: boolean;
+  activeCredential: RegistryActiveCredential | null;
+  issuance: { limitPerHour: number; usedLastHour: number };
+}
 /** "deleted": the platform confirmed the teardown (HTTP 204). "pending": recorded but NOT confirmed yet (HTTP 202). */
 export type DeleteOutcome = "deleted" | "pending";
 
@@ -150,6 +158,19 @@ export const api = {
     throw new ApiError(response.status, `Unexpected response (${response.status}) to the delete request.`);
   },
   deploymentLogs: (id: string, tail: number) => requestText(`/deploy/deployments/${encodeURIComponent(id)}/logs?tail=${tail}`),
+
+  /**
+   * The account's registry status, or null when the platform does not issue registry credentials (HTTP 404: the feature is off). This is the ONLY registry call the
+   * dashboard has, and it only reads: issuing and revoking a push credential belong to the CLI, so there is deliberately no method for either here.
+   */
+  registry: async (): Promise<RegistryStatus | null> => {
+    try {
+      return await request<RegistryStatus>("GET", "/registry");
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
+  },
 
   requestEmailVerification: () => request<void>("POST", "/account/email/verify/request"),
   confirmEmailVerification: (token: string) =>

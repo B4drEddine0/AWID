@@ -150,6 +150,15 @@ export function DeploymentAddress({ url }: { url: string }) {
   );
 }
 
+/**
+ * A long machine value (a host, a user id, an image path) that wraps where a person would break it - after dots, hyphens and single slashes - instead of in the middle of a word.
+ * The text is unchanged (copying, searching and screen readers see one string); only break opportunities are added, as in {@link DeploymentAddress}.
+ */
+export function Breakable({ text }: { text: string }) {
+  const parts = text.split(/(?<=[.-])|(?<=\/)(?!\/)/);
+  return <code className="breakable">{parts.map((part, i) => <span key={i}>{i > 0 && <wbr />}{part}</span>)}</code>;
+}
+
 /** Copies a value and announces the result; says so when the clipboard is unavailable. */
 export function CopyButton({ value, label = "Copy", className = "button button-small", iconOnly = false }: { value: string; label?: string; className?: string; iconOnly?: boolean }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");

@@ -3,9 +3,11 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, type Deployment } from "../api";
 import { useAuth } from "../auth";
 import { DeploymentForm } from "../components/DeploymentForm";
+import { RegistryCard } from "../components/RegistryCard";
 import { Card, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
 import { cpuCoresText, describeLoadError, pollInterval, statusInfo } from "../deploy";
 import { formatDate } from "../format";
+import { activeCredentialOf, credentialPollMs } from "../registry";
 
 /**
  * The account's Deploy access and its deployments. Both are always loaded: the Deploy API lists, shows and deletes an account's deployments whatever its
@@ -18,6 +20,24 @@ async function loadOverview() {
   } catch (e) {
     throw new Error(describeLoadError(e, "Could not load your deployments."));
   }
+}
+
+/**
+ * The account's registry status for the card. It loads on its own so that a registry that is slow, failing or switched off never affects the deployments below it: a 404
+ * means the platform has no registry credential service, and the card is then simply absent.
+ */
+async function loadRegistry() {
+  try {
+    return { status: await api.registry() };
+  } catch (e) {
+    throw new Error(describeLoadError(e, "Could not load your registry details."));
+  }
+}
+
+/** Re-reads the registry status while a push credential exists. Rendered only then, so nothing polls when there is nothing to watch. */
+function RegistryPoller({ reload }: { reload: () => unknown }) {
+  usePolling(reload, credentialPollMs);
+  return null;
 }
 
 export function DeploymentTable({ deployments }: { deployments: Deployment[] }) {
@@ -54,6 +74,7 @@ export function DeployPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { data, error, loading, reload } = useAsync(loadOverview);
+  const registry = useAsync(loadRegistry);
 
   // A message handed over by the page that sent the user here (for example "deleted"); shown once, not again after a refresh.
   const [notice] = useState(() => (location.state as { notice?: string } | null)?.notice ?? null);
@@ -104,6 +125,17 @@ export function DeployPage() {
                 ? <Empty title="No deployments yet">Create one below, from an image you have pushed with the AWID CLI.</Empty>
                 : <DeploymentTable deployments={deployments} />}
             </Card>
+          )}
+
+          {!noAccess && registry.data?.status && (
+            <>
+              {registry.error && <RefreshWarning message={registry.error} onRetry={registry.reload} />}
+              <RegistryCard status={registry.data.status} />
+              {activeCredentialOf(registry.data.status) && <RegistryPoller reload={registry.reload} />}
+            </>
+          )}
+          {!noAccess && !registry.data && registry.error && (
+            <Card title="Push your image"><ErrorBanner message={registry.error} onRetry={registry.reload} /></Card>
           )}
 
           {!noAccess && (

@@ -30,6 +30,17 @@ export function formatRelative(iso: string | null, now: Date = new Date()): stri
   return `${Math.round(hours / 24)} days ago`;
 }
 
+/** How long until `iso` ("12 min", "2 h"), or "expired" once it has passed. For a credential's expiry. */
+export function formatRemaining(iso: string | null, now: Date = new Date()): string {
+  if (!iso) return "unknown";
+  const seconds = Math.round((new Date(iso).getTime() - now.getTime()) / 1000);
+  if (seconds <= 0) return "expired";
+  if (seconds < 60) return "less than a minute";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 90) return `${minutes} min`;
+  return `${Math.round(minutes / 60)} h`;
+}
+
 /** Sums usage rows per day, filling missing days with zero so the time axis is continuous. */
 export function dailyTotals(rows: { day: string; requests: number }[], days: number, today: Date = new Date()): { day: string; requests: number }[] {
   const totals = new Map<string, number>();
