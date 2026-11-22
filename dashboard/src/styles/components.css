@@ -263,6 +263,10 @@ tr.inactive td { color: var(--text-muted); }
 .cell-sub { display: block; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 400; }
 .link-row { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
 .link-row a { overflow-wrap: anywhere; font-weight: 600; }
+/* A deployment address: the link takes the room there is and wraps at dots and hyphens (see DeploymentAddress); the copy button stays beside it. */
+.address { display: inline-flex; align-items: flex-start; gap: var(--space-2); max-width: 100%; min-width: 0; }
+.address a { min-width: 0; font-weight: 600; overflow-wrap: break-word; }
+.address .button { flex: none; }
 .panel-actions { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
 
 .steps-commands { gap: var(--space-4); }
@@ -321,3 +325,19 @@ tr.inactive td { color: var(--text-muted); }
 .code-input { font-family: var(--font-mono); font-size: var(--text-lg); letter-spacing: 0.08em; text-transform: uppercase; max-width: 16ch; }
 .activate-result:focus { outline: none; }
 p.banner { margin: 0; }
+
+/* Deploy: deployment logs, a scrollable snapshot of recent output. */
+.log-output {
+  max-height: 24rem;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--code-surface);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+textarea[aria-invalid="true"] { border-color: var(--danger); }
+textarea { resize: vertical; }

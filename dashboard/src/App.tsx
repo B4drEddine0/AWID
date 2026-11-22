@@ -13,6 +13,8 @@ const LandingPage = lazy(() => import("./site/LandingPage").then((m) => ({ defau
 const OverviewPage = lazy(() => import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
 const TunnelsPage = lazy(() => import("./pages/TunnelsPage").then((m) => ({ default: m.TunnelsPage })));
 const ProjectsPage = lazy(() => import("./pages/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
+const DeployPage = lazy(() => import("./pages/DeployPage").then((m) => ({ default: m.DeployPage })));
+const DeploymentPage = lazy(() => import("./pages/DeploymentPage").then((m) => ({ default: m.DeploymentPage })));
 const TokensPage = lazy(() => import("./pages/TokensPage").then((m) => ({ default: m.TokensPage })));
 const UsagePage = lazy(() => import("./pages/UsagePage").then((m) => ({ default: m.UsagePage })));
 const AccountPage = lazy(() => import("./pages/AccountPage").then((m) => ({ default: m.AccountPage })));
@@ -50,6 +52,8 @@ export function App() {
             <Route index element={<OverviewPage />} />
             <Route path="tunnels" element={<TunnelsPage />} />
             <Route path="projects" element={<ProjectsPage />} />
+            <Route path="deploy" element={<DeployPage />} />
+            <Route path="deploy/:id" element={<DeploymentPage />} />
             <Route path="tokens" element={<TokensPage />} />
             <Route path="usage" element={<UsagePage />} />
             <Route path="account" element={<AccountPage />} />

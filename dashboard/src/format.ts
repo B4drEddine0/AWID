@@ -60,6 +60,9 @@ const auditLabels: Record<string, string> = {
   "tunnel.stopped": "Tunnel stopped",
   "user.email_verification_sent": "Verification email sent",
   "user.email_verified": "Email verified",
+  "deploy.created": "Deployment created",
+  "deploy.deleted": "Deployment deleted",
+  "deploy.delete_pending": "Deployment deletion pending",
 };
 
 export function auditLabel(type: string): string {
