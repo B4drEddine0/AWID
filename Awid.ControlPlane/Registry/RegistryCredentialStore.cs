@@ -304,6 +304,14 @@ public sealed class RegistryCredentialStore(AwidDbContext db)
         db.RegistryCredentials.AsNoTracking().SingleOrDefaultAsync(
             c => c.UserId == userId && (c.State == RegistryCredentialStates.Pending || c.State == RegistryCredentialStates.Active), cancellationToken);
 
+    /// <summary>The state of each of the given credentials that has a row (ids without a row are absent from the result). For reconciliation against what Azure lists.</summary>
+    public async Task<IReadOnlyDictionary<Guid, string>> GetStatesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0) return new Dictionary<Guid, string>();
+        var list = ids.ToList();
+        return await db.RegistryCredentials.AsNoTracking().Where(c => list.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.State, cancellationToken);
+    }
+
     public Task<RegistryCredential?> GetAsync(Guid id, CancellationToken cancellationToken) =>
         db.RegistryCredentials.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, cancellationToken);
 

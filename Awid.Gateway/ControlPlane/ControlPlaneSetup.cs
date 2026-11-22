@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Security.Claims;
 using AcsEmail = Azure.Communication.Email;
 using Microsoft.AspNetCore.Authentication;
@@ -71,6 +72,11 @@ public static class ControlPlaneSetup
         services.AddSingleton<IUsageSink>(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService<RetentionWorker>();
+        // Registry credential janitor: deletes Azure tokens/scope maps of revoked credentials. Does nothing unless Gateway:Registry:Enabled.
+        services.TryAddSingleton(new Registry.RegistryJanitorOptions());
+        services.TryAddSingleton<Registry.RegistryJanitorState>();
+        services.AddSingleton<Registry.RegistryCredentialJanitor>();
+        services.AddHostedService(sp => sp.GetRequiredService<Registry.RegistryCredentialJanitor>());
 
         // Email sender: ACS in production, DevEmailSender in development, DisabledEmailSender when opted out.
         var emailSection = builder.Configuration.GetSection(EmailOptions.SectionName);

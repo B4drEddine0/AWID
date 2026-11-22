@@ -50,7 +50,11 @@ public sealed class RegistryEndpointsTests
 
             foreach (var (key, value) in settings) overrides[$"Gateway:Registry:{key}"] = value;
             var endpoints = RegistryIssuerHarness.TestEndpoints(azure.BaseUri, azure.BaseUri);
-            var host = await ControlPlaneHost.StartAsync(overrides, configureServices: services => services.AddSingleton(endpoints));
+            var host = await ControlPlaneHost.StartAsync(overrides, configureServices: services =>
+            {
+                services.AddSingleton(endpoints);
+                services.AddSingleton(new RegistryJanitorOptions { Run = false });   // these tests look at rows the janitor would otherwise clean up at once
+            });
             return new Fixture(azure, host);
         }
 
