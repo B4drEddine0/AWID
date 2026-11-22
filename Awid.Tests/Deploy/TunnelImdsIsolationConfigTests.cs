@@ -164,4 +164,70 @@ public sealed class TunnelImdsIsolationConfigTests
         Assert.Contains("deploy/imds-isolation/*.service text eol=lf", attributes);
         Assert.Contains("deploy/imds-isolation/*.conf text eol=lf", attributes);
     }
+
+    // ---- containers that share the Gateway's bridge must not hold NET_RAW ------------------------------------------------------------
+
+    /// <summary>The text of one service in a compose file: from "  name:" to the next two-space key or top-level key.</summary>
+    private static string Service(string composeText, string name)
+    {
+        var m = Regex.Match(composeText, $@"(?ms)^  {Regex.Escape(name)}:\s*$(?<body>.*?)(?=^  \S|^\S|\z)");
+        Assert.True(m.Success, $"service {name} not found");
+        return m.Groups["body"].Value;
+    }
+
+    private static IEnumerable<string> ServicesOnEdge(string composeText)
+    {
+        var services = Regex.Match(composeText, @"(?ms)^services:\s*$(?<all>.*?)(?=^\S|\z)").Groups["all"].Value;
+        foreach (Match m in Regex.Matches(services, @"(?m)^  (?<name>[a-z][a-z0-9_-]*):\s*$"))
+        {
+            var body = Service(composeText, m.Groups["name"].Value);
+            if (Regex.IsMatch(body, @"(?m)^\s{4}networks:\s*\[[^\]]*\bedge\b") || Regex.IsMatch(body, @"(?m)^\s{6}edge:"))
+                yield return m.Groups["name"].Value;
+        }
+    }
+
+    private static readonly Regex DropsNetRaw = new(@"(?m)^\s{4}cap_drop:\s*\[[^\]]*\b(NET_RAW|ALL)\b[^\]]*\]\s*(#.*)?$");
+
+    [Fact]
+    public void Caddy_drops_NET_RAW_because_it_shares_the_gateways_bridge()
+    {
+        // The rule file identifies the Gateway by source address. A root container with NET_RAW can forge that address and poison ARP, so the
+        // address is only an identity if nothing else on the bridge holds the capability (the kernel tests in tests/flow-tests.sh show the attack).
+        var compose = Read(Compose);
+
+        Assert.Contains("caddy", ServicesOnEdge(compose));
+        Assert.Matches(DropsNetRaw, Service(compose, "caddy"));
+    }
+
+    [Fact]
+    public void Every_service_on_the_edge_bridge_except_the_gateway_drops_NET_RAW()
+    {
+        var compose = Read(Compose);
+
+        foreach (var name in ServicesOnEdge(compose).Where(n => n != "gateway"))
+            Assert.True(DropsNetRaw.IsMatch(Service(compose, name)), $"service '{name}' shares the edge bridge with the Gateway but does not drop NET_RAW");
+    }
+
+    [Fact]
+    public void No_compose_file_gives_any_container_the_capability_back()
+    {
+        // cap_add NET_RAW (or ALL), privileged mode or host networking would void the drop, and a Compose override cannot be allowed to do it either.
+        foreach (var file in new[] { Compose, "deploy/docker-compose.staging.yml" })
+        {
+            var text = Read(file);
+            Assert.DoesNotMatch(@"(?mi)^\s*cap_add:", text);
+            Assert.DoesNotMatch(@"(?mi)^\s*privileged:\s*true", text);
+            Assert.DoesNotMatch(@"(?mi)^\s*network_mode:\s*[""']?host", text);
+        }
+    }
+
+    [Fact]
+    public void The_capability_drop_keeps_what_caddy_needs_to_bind_ports_and_the_staging_override_does_not_replace_it()
+    {
+        var compose = Read(Compose);
+        Assert.DoesNotMatch(@"(?m)^\s{4}cap_drop:.*\b(ALL|NET_BIND_SERVICE)\b", Service(compose, "caddy"));   // Caddy binds 80 and 443: dropping ALL would stop it
+
+        // The staging file adds to the Caddy service (entrypoint, volumes, secrets). A key it does not mention keeps its base value when files are merged.
+        Assert.DoesNotMatch(@"(?m)^\s{4}cap_drop:", Service(Read("deploy/docker-compose.staging.yml"), "caddy"));
+    }
 }

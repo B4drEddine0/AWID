@@ -99,6 +99,11 @@ services:
     build: { context: ., dockerfile: caddy.Dockerfile }
     restart: unless-stopped
     ports: ["80:80", "443:443"]
+    # Caddy shares the edge bridge with the Gateway. With NET_RAW a root container can forge another container's source address and poison ARP, which
+    # would defeat a firewall rule that allows only the Gateway's address to reach the instance metadata service (deploy/imds-isolation/). Caddy needs
+    # no raw sockets: it was verified, with this capability dropped, to obtain certificates and serve HTTP/1.1, HTTP/2 and HTTP/3. Binding 80 and 443
+    # needs NET_BIND_SERVICE, which this leaves alone. Applying this file to a running stack recreates the Caddy container (certificates live in caddy_data).
+    cap_drop: [NET_RAW]
     environment:
       PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}

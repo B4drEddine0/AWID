@@ -17,7 +17,7 @@ has no identity yet, so there is nothing to steal yet). Only the Gateway may be 
    the Wire Server as the only thing allowed to `168.63.129.16`.
 2. **Persistence** (the Deploy VM pattern, `deploy-vm/`): `awid-tunnel-firewall-preload.service` (`Before=docker.service`),
    `awid-tunnel-firewall.service` (`After=docker.service`) and a `docker.service` drop-in. No `netfilter-persistent`.
-3. **`cap_drop: [NET_RAW]` on every root container that shares a bridge with the Gateway** (today: Caddy). A source address is not an
+3. **`cap_drop: [NET_RAW]` on every root container that shares a bridge with the Gateway** (today: Caddy; `deploy/docker-compose.yml` sets it and a static test requires it of every service on `edge`; applying that file to a running stack recreates Caddy). A source address is not an
    authenticator: with `NET_RAW` a container can forge the Gateway's source address and poison ARP (tests below).
 4. Optional hardening: `ipam.config.ip_range` on `edge` so dynamic containers can never be given `172.30.0.10`.
 

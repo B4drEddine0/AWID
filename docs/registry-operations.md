@@ -29,7 +29,7 @@ awid deploy push ──► Gateway ──► Azure Resource Manager ──► AC
 | A3 | Create the custom role below | No data actions. |
 | A4 | Assign the role to that identity **at the registry scope only** | |
 | A5 | Attach the identity to the **Tunnel VM only** | Verify the Deploy VM has no registry-management identity: `az vm show -g <rg> -n <deploy vm> --query identity`. |
-| A6 | Apply the IMDS firewall rule on the Tunnel VM **before** attaching the identity | `deploy/imds-isolation/` (proposed rules, units, tests, README). Without it, every container on the Tunnel VM's `edge` network can obtain the identity's token. Also add `cap_drop: [NET_RAW]` to Caddy (the README explains why a source-address rule alone is not enough). |
+| A6 | Apply the IMDS firewall rule on the Tunnel VM **before** attaching the identity | `deploy/imds-isolation/` (proposed rules, units, tests, README). Without it, every container on the Tunnel VM's `edge` network can obtain the identity's token. `deploy/docker-compose.yml` already sets `cap_drop: [NET_RAW]` for Caddy (the README explains why a source-address rule alone is not enough); it takes effect on the VM when that compose file is applied, which **recreates the Caddy container** (certificates are kept in the `caddy_data` volume). |
 | A7 | Set the non-secret `REGISTRY_*` values in `deploy/.env` | Leave `REGISTRY_ENABLED` off until A8 to A10 are done. |
 | A8 | Run the database migration | `$C --profile tools run --rm migrate` (adds `registry_credentials` and `registry_settings`). Migrations are an explicit step here, as always. |
 | A9 | Create the Azure Monitor alerts and the budget (section 8) | |
