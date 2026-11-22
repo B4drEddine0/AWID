@@ -72,12 +72,16 @@ public static class GatewayApplication
             "Gateway:AltDomains entries must be distinct, valid plain hostnames (no scheme, path, port, or wildcard), and must not duplicate Gateway:PublicDomain.")
             .ValidateOnStart();
 
+        // Gateway:Registry has many interdependent bounds: one validator that names the exact setting that is wrong.
+        builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<GatewayOptions>, Registry.RegistryOptionsValidator>();
+
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<AnonymousTunnelPolicy>();
         builder.Services.AddScoped<ControlPlane.ServiceTokenAuthFilter>();
         builder.Services.AddTransient<ControlPlane.DeployProxy>();
         builder.Services.AddSingleton<ControlPlane.DeployRateLimiter>();
         builder.Services.AddSingleton<ControlPlane.BearerFailureLimiter>();
+        builder.Services.AddTransient<ControlPlane.ApiCallerResolver>();
         builder.Services.AddHttpClient("deploy-proxy")
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })   // the service token must never follow a redirect
             .SetHandlerLifetime(TimeSpan.FromMinutes(10))

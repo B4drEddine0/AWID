@@ -29,6 +29,10 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
 
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
 
+    public DbSet<RegistryCredential> RegistryCredentials => Set<RegistryCredential>();
+
+    public DbSet<RegistrySettings> RegistrySettings => Set<RegistrySettings>();
+
     /// <summary>ASP.NET Core Data Protection keys, so auth cookies survive restarts and work across instances.</summary>
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -156,6 +160,37 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
             e.Property(s => s.ExternalRef).HasMaxLength(256);
             // Index for fast active-subscription lookup by user.
             e.HasIndex(s => new { s.UserId, s.Product, s.EndsAt });
+        });
+        model.Entity<RegistryCredential>(e =>
+        {
+            e.ToTable("registry_credentials");
+            // RESTRICT: a user with credential rows still in Azure cannot be deleted from under the janitor, which needs the names.
+            e.HasOne(c => c.User).WithMany().HasForeignKey(c => c.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.Property(c => c.State).HasMaxLength(16);
+            e.Property(c => c.TokenName).HasMaxLength(50);
+            e.Property(c => c.ScopeMapName).HasMaxLength(50);
+            e.Property(c => c.PasswordName).HasMaxLength(32);
+            e.Property(c => c.RepositoryPrefix).HasMaxLength(64);
+            e.Property(c => c.RevokeReason).HasMaxLength(16);
+            e.Property(c => c.LastError).HasMaxLength(512);
+            e.HasIndex(c => c.TokenName).IsUnique();
+            e.HasIndex(c => c.ScopeMapName).IsUnique();
+            // THE "one open credential per user" guarantee, enforced by the database: concurrent issuances cannot both insert.
+            e.HasIndex(c => c.UserId).HasFilter("state IN ('pending', 'active')").IsUnique().HasDatabaseName("ux_registry_credentials_user_open");
+            e.HasIndex(c => new { c.UserId, c.RequestedAt });
+            // The janitor's two scans.
+            e.HasIndex(c => c.NextAttemptAt).HasFilter("state = 'revoking'").HasDatabaseName("ix_registry_credentials_revoking_next_attempt");
+            e.HasIndex(c => c.ExpiresAt).HasFilter("state = 'active'").HasDatabaseName("ix_registry_credentials_active_expires");
+            e.ToTable(t => t.HasCheckConstraint("ck_registry_credentials_state", "state IN ('pending', 'active', 'revoking', 'closed')"));
+        });
+
+        model.Entity<RegistrySettings>(e =>
+        {
+            e.ToTable("registry_settings");
+            e.HasKey(s => s.Id);
+            e.Property(s => s.Id).ValueGeneratedNever();
+            e.Property(s => s.Note).HasMaxLength(256);
+            e.ToTable(t => t.HasCheckConstraint("ck_registry_settings_singleton", "id = 1"));
         });
     }
 }

@@ -135,6 +135,12 @@ public sealed class GatewayOptions
     public DeployFreePreviewOptions DeployFreePreview { get; set; } = new();
 
     /// <summary>
+    /// The registry credential issuer (<c>Gateway:Registry</c>), which mints short-lived Azure Container Registry push credentials for <c>awid deploy push</c>.
+    /// OFF by default: the endpoints answer 404 until the operator enables it. Holds NO secret: the Gateway authenticates to Azure with its managed identity.
+    /// </summary>
+    public RegistryOptions Registry { get; set; } = new();
+
+    /// <summary>
     /// Static credentials for development and tests, as SHA-256 hex digests of the token.
     /// Production deployments authenticate with database-backed access tokens instead.
     /// </summary>
@@ -193,6 +199,53 @@ public sealed class DeployFreePreviewOptions
 {
     /// <summary>Off unless set to true (<c>Gateway:DeployFreePreview:Enabled</c>, from <c>DEPLOY_FREE_PREVIEW_ENABLED</c> in <c>deploy/.env</c>).</summary>
     public bool Enabled { get; set; }
+}
+
+/// <summary>Settings of the registry credential issuer. See <c>docs/registry-operations.md</c>. Every value is non-secret.</summary>
+public sealed class RegistryOptions
+{
+    /// <summary>Off unless set to true (<c>Gateway:Registry:Enabled</c>, from <c>REGISTRY_ENABLED</c> in <c>deploy/.env</c>). While off, <c>/api/registry/*</c> answers 404.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Azure subscription id (a GUID) that holds the registry.</summary>
+    public string SubscriptionId { get; set; } = "";
+
+    public string ResourceGroup { get; set; } = "";
+
+    /// <summary>The registry's name (5-50 letters and digits), for example <c>awiddeploy</c>.</summary>
+    public string RegistryName { get; set; } = "";
+
+    /// <summary>The registry's login server, for example <c>awiddeploy.azurecr.io</c>. Must equal the Deploy API's <c>Deploy:AcrHostname</c>, or users would push where nothing pulls.</summary>
+    public string LoginServer { get; set; } = "";
+
+    /// <summary>Client id (a GUID) of the user-assigned managed identity that holds the issuer role. Always sent explicitly, so a VM that ever gains a second identity cannot pick the wrong one.</summary>
+    public string ManagedIdentityClientId { get; set; } = "";
+
+    /// <summary>How long an issued password works: 5 to 120 minutes.</summary>
+    public TimeSpan CredentialLifetime { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>Issuance attempts one user may start per rolling hour: 1 to 60.</summary>
+    public int IssuancesPerUserPerHour { get; set; } = 6;
+
+    /// <summary>Credentials that may exist in Azure at once (every row not yet closed): 1 to 90. A Basic registry holds 100 tokens and 100 scope maps.</summary>
+    public int MaxLiveCredentials { get; set; } = 60;
+
+    /// <summary>How long an issuance may stay <c>pending</c> before the janitor treats the request as dead and removes what it created.</summary>
+    public TimeSpan PendingTimeout { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>Slack after expiry before the janitor deletes the Azure resources (the password itself stops working at expiry).</summary>
+    public TimeSpan ExpiryGrace { get; set; } = TimeSpan.FromMinutes(2);
+
+    public TimeSpan JanitorInterval { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>How often the janitor lists the registry's tokens and scope maps to find strays.</summary>
+    public TimeSpan ReconcileInterval { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>Delete our-named resources that have no database row. Off by default: they are logged at critical level and left for a person to look at.</summary>
+    public bool RemoveUnknownResources { get; set; }
+
+    /// <summary>The whole issuance (every Azure call) must finish within this, regardless of the client's connection.</summary>
+    public TimeSpan IssueDeadline { get; set; } = TimeSpan.FromSeconds(45);
 }
 
 public sealed class StaticTokenOptions

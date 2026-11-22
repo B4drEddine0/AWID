@@ -29,6 +29,13 @@ public static class AuditTypes
     public const string DeployDeleted = "deploy.deleted";
     /// <summary>A delete was recorded but the teardown is not confirmed yet (HTTP 202): not "deleted".</summary>
     public const string DeployDeletePending = "deploy.delete_pending";
+
+    // Registry credentials (docs/registry-operations.md). The detail is the credential id; a password, token name secret or Azure response is never recorded.
+    public const string RegistryCredentialIssued = "registry.credential_issued";
+    public const string RegistryCredentialRevoked = "registry.credential_revoked";
+    public const string RegistryPaused = "registry.paused";
+    public const string RegistryResumed = "registry.resumed";
+    public const string RegistryRevokeAll = "registry.revoke_all";
 }
 
 /// <summary>Adds audit rows to the current unit of work so they commit atomically with the action they describe.</summary>

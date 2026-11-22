@@ -26,7 +26,7 @@ public sealed class DeployProxy(
     IOptions<GatewayOptions> options,
     IHttpClientFactory httpClientFactory,
     DeployRateLimiter deployRateLimiter,
-    BearerFailureLimiter bearerFailures,
+    ApiCallerResolver callers,
     ILoggerFactory loggers) : IMiddleware
 {
     private const string PathPrefix = "/api/deploy";
@@ -57,7 +57,7 @@ public sealed class DeployProxy(
         }
 
         // Who is calling: a CLI access token (Authorization: Bearer) or the dashboard's cookie session. Nothing else.
-        var caller = await ResolveCallerAsync(context);
+        var caller = await callers.ResolveAsync(context);
         if (caller is null) return;   // the response (401 or 429) has been written
 
         // CSRF check on mutation methods.
@@ -237,65 +237,6 @@ public sealed class DeployProxy(
                 context.Response.Headers.RetryAfter = "30";
             }
         }
-    }
-
-    /// <summary>The identity the Gateway vouches for to the Deploy API.</summary>
-    private sealed record DeployCaller(Guid UserId, string Email, bool EmailVerified);
-
-    /// <summary>
-    /// Authenticates the caller, or writes the failure response and returns null.
-    ///
-    /// An <c>Authorization</c> header, when present, GOVERNS: it must be exactly one <c>Bearer</c> credential in the access-token format and it must validate
-    /// (unknown, malformed, wrong secret, expired, revoked, or owned by a disabled user: 401). There is no fallback to the cookie, so a valid cookie does not
-    /// rescue an invalid token and a request never has two possible identities. The service secret and any other credential format are simply invalid here.
-    /// Without an <c>Authorization</c> header only the dashboard's cookie session is accepted, as before.
-    ///
-    /// Only this proxy accepts bearer tokens: the default authentication scheme is unchanged, so account, session, password and token-management endpoints
-    /// remain cookie-only. Failed attempts are charged to the client address; a client over its budget gets 429 before any token is looked up.
-    /// </summary>
-    private async Task<DeployCaller?> ResolveCallerAsync(HttpContext context)
-    {
-        var header = context.Request.Headers.Authorization;
-        if (header.Count == 0)
-        {
-            if (!(context.User.Identity?.IsAuthenticated ?? false))
-            {
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                return null;
-            }
-
-            return new DeployCaller(
-                context.User.GetUserId(),
-                context.User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value ?? "",
-                // Email and the verified flag are derived from the account record on every request during session validation
-                // (see ControlPlaneSetup.WithAccountClaims); they are never taken from the client.
-                context.User.HasClaim(c => c.Type == ControlPlaneSetup.EmailVerifiedClaim && c.Value == "true"));
-        }
-
-        var client = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        if (bearerFailures.IsBlocked(client))
-        {
-            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-            context.Response.Headers.RetryAfter = "60";
-            return null;
-        }
-
-        string? secret = null;
-        if (header.Count == 1 && header[0] is { } value && value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-            secret = value["Bearer ".Length..].Trim();
-
-        var accessToken = secret is { Length: > 0 }
-            ? await context.RequestServices.GetRequiredService<Awid.ControlPlane.Services.AccessTokenService>().ValidateAsync(secret, context.RequestAborted)
-            : null;
-        if (accessToken is null)
-        {
-            bearerFailures.RecordFailure(client);
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            context.Response.Headers.WWWAuthenticate = "Bearer";
-            return null;
-        }
-
-        return new DeployCaller(accessToken.UserId, accessToken.User.Email, accessToken.User.EmailVerifiedAt.HasValue);
     }
 
     private async Task RecordDeployAuditAsync(

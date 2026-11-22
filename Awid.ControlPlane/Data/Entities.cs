@@ -272,3 +272,81 @@ public sealed class EmailVerificationToken
     /// <summary>Set when the token is consumed. Null = still valid.</summary>
     public DateTimeOffset? UsedAt { get; set; }
 }
+
+/// <summary>
+/// One registry credential issuance: a short-lived Azure Container Registry token (and the scope map that confines it to the user's namespace) created for
+/// <c>awid deploy push</c>. The PASSWORD IS NEVER STORED; only the names of the two Azure resources, so they can be deleted whatever happens to the process.
+/// Lifecycle: <c>pending</c> (rows exist, Azure calls in flight) → <c>active</c> (password handed to the caller) → <c>revoking</c> (expired, revoked or failed;
+/// the janitor deletes the token, then the scope map) → <c>closed</c>. See <c>Awid.ControlPlane.Registry.RegistryCredentialStore</c>.
+/// </summary>
+public sealed class RegistryCredential
+{
+    public Guid Id { get; set; }
+
+    public Guid UserId { get; set; }
+
+    public User User { get; set; } = null!;
+
+    /// <summary>One of <see cref="Awid.ControlPlane.Registry.RegistryCredentialStates"/>.</summary>
+    public required string State { get; set; }
+
+    public DateTimeOffset RequestedAt { get; set; }
+
+    /// <summary>When the password was generated (the row became <c>active</c>).</summary>
+    public DateTimeOffset? IssuedAt { get; set; }
+
+    /// <summary>When the password stops working. Set together with <see cref="IssuedAt"/>.</summary>
+    public DateTimeOffset? ExpiresAt { get; set; }
+
+    /// <summary>Azure token name, derived from <see cref="Id"/> (<c>awid-t-&lt;32 hex&gt;</c>), unique.</summary>
+    public required string TokenName { get; set; }
+
+    /// <summary>Azure scope-map name, derived from <see cref="Id"/> (<c>awid-s-&lt;32 hex&gt;</c>), unique.</summary>
+    public required string ScopeMapName { get; set; }
+
+    /// <summary>The Azure credential (password) slot the password was generated into.</summary>
+    public required string PasswordName { get; set; }
+
+    /// <summary>The registry namespace this credential may write to and read from: the owner's user id.</summary>
+    public required string RepositoryPrefix { get; set; }
+
+    /// <summary>One of <see cref="Awid.ControlPlane.Registry.RegistryRevokeReasons"/>; set when the row leaves <c>pending</c>/<c>active</c>.</summary>
+    public string? RevokeReason { get; set; }
+
+    public DateTimeOffset? RevokeRequestedAt { get; set; }
+
+    public DateTimeOffset? TokenDeletedAt { get; set; }
+
+    public DateTimeOffset? ScopeMapDeletedAt { get; set; }
+
+    public DateTimeOffset? ClosedAt { get; set; }
+
+    /// <summary>Failed cleanup attempts since the last success; drives the exponential back-off.</summary>
+    public int CleanupAttempts { get; set; }
+
+    /// <summary>Earliest time the janitor may try this <c>revoking</c> row again. Null = now.</summary>
+    public DateTimeOffset? NextAttemptAt { get; set; }
+
+    /// <summary>The last cleanup failure, already sanitized (never a secret, a URL query or a response body). At most 512 characters.</summary>
+    public string? LastError { get; set; }
+
+    /// <summary>A janitor instance owns the row until this time (several Gateway instances can run; a crashed one's claim simply lapses).</summary>
+    public DateTimeOffset? LeaseUntil { get; set; }
+}
+
+/// <summary>The registry's single settings row (<see cref="Id"/> is always 1). It exists so the operator's pause survives a restart.</summary>
+public sealed class RegistrySettings
+{
+    public const int SingletonId = 1;
+
+    public int Id { get; set; } = SingletonId;
+
+    public bool IssuancePaused { get; set; }
+
+    public DateTimeOffset? PausedAt { get; set; }
+
+    /// <summary>Operator note. Not shown to users.</summary>
+    public string? Note { get; set; }
+
+    public DateTimeOffset UpdatedAt { get; set; }
+}

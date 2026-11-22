@@ -23,6 +23,7 @@ public static class ControlPlaneServiceCollectionExtensions
         services.AddScoped<ProjectService>();
         services.AddScoped<UsageStore>();
         services.AddScoped<RetentionService>();
+        services.AddScoped<Registry.RegistryCredentialStore>();
         services.AddSingleton<PasswordResetEmailLimiter>();
         services.AddScoped<PasswordResetService>();
         services.AddScoped<EmailVerificationService>();
