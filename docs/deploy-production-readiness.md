@@ -96,3 +96,19 @@ Deploy API on the host (listen address, how it reaches PostgreSQL, the Caddy rou
 Decided and implemented in the repository: Deploy API on `172.30.0.1:9090` (host service), Caddy fixed at `172.30.0.2` and the only allowed client, PostgreSQL published on `127.0.0.1:5432` only, tenants blocked by the existing host-input
 tenant block that stays first; package version `0.1.0`; build image pinned by verified digest. See `docs/deploy-packaging.md` section 5 for the topology, the proof (real packets through a real iptables) and the remaining live gates
 (Docker 29 loopback publication, Caddy-to-listener, tenant timeout), now G11 in `docs/deploy-operations.md`. No blocker was found in the existing firewall architecture; the M0 files are byte-identical.
+
+## 9. Update: registry credential issuer (repository only)
+
+The Gateway can issue short-lived, namespace-confined push credentials (`docs/registry-operations.md`). It is **off by default** and nothing here changes the Deploy VM, which keeps only its pull credential. Verified in the repository: the issuance, janitor, operator controls, CLI and dashboard card, against a strict fake Azure and, for the CLI's isolation mechanism, a real authenticating registry. **Not verified against real Azure** (operator drills, runbook section 9).
+
+**Gates before `REGISTRY_ENABLED=true` in production** (each needs the operator, and its own approval):
+
+1. The managed identity, its custom role at registry scope only, and its attachment to the Tunnel VM only; the Deploy VM verified to have no registry-management identity.
+2. The IMDS firewall rule (`deploy/imds-isolation/`) installed and verified **before** the identity is attached, and `cap_drop: [NET_RAW]` on Caddy.
+3. The registry kept in the legacy role-assignment mode (the pull service principal's `AcrPull` is not honored in `rbac-abac` mode).
+4. The database migration applied (`registry_credentials`, `registry_settings`).
+5. The kill-switch, pause and alert drills passed, and the unverified Azure behaviors in runbook section 9 measured (token revocation latency, role sufficiency, concurrency, expiry enforcement).
+6. Storage alerts (60 % and 90 % of 10 GiB) and a budget created and test-fired.
+7. The CLI push verified on Windows, macOS and Linux.
+
+**Accepted risks:** a compromised Gateway can mint credentials for any namespace; no per-user byte cap while users push directly; the lifetime of an already-issued bearer token after revocation is undocumented by Microsoft; account deletion (not yet a feature) must revoke registry credentials first. The free preview stays disabled until the runbook's free-preview gate (section 10) is met.

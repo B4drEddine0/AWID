@@ -26,7 +26,7 @@ AWID is a developer tunneling platform. It exposes a local HTTP application thro
 | `Awid.LocalServer/` | Sample local app for trying things out |
 | `Awid.Tests/` | Unit, protocol-abuse, end-to-end and PostgreSQL integration tests |
 | `deploy/`, `Dockerfile` | Production stack: Caddy (TLS) → gateway → PostgreSQL |
-| `docs/` | [protocol](docs/protocol.md), [architecture & threat model](docs/architecture.md), [deployment](docs/deployment.md), [staging without a domain](docs/staging.md), [release checklist](docs/release-checklist.md) |
+| `docs/` | [protocol](docs/protocol.md), [architecture & threat model](docs/architecture.md), [deployment](docs/deployment.md), [staging without a domain](docs/staging.md), [release checklist](docs/release-checklist.md), [registry credentials runbook](docs/registry-operations.md) |
 
 ## Prerequisites
 

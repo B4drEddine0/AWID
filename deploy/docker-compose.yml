@@ -59,6 +59,20 @@ services:
       # AWID Deploy free preview: true gives every account with a verified email the free-preview limits (2 deployments, 256 MB, 0.5 CPU, 512 MB disk) as the last
       # entitlement source, after an active beta entitlement and an active subscription. A revoked beta entitlement still blocks it. OFF unless deploy/.env says true.
       Gateway__DeployFreePreview__Enabled: ${DEPLOY_FREE_PREVIEW_ENABLED:-false}
+      # AWID Deploy registry credentials (docs/registry-operations.md): the Gateway mints short-lived Azure Container Registry push credentials for `awid deploy push`.
+      # OFF unless deploy/.env says REGISTRY_ENABLED=true; while off, /api/registry/* and /api/operator/registry/* answer 404 and the janitor does nothing. NO SECRET is involved:
+      # the Gateway authenticates to Azure with its user-assigned managed identity (REGISTRY_MANAGED_IDENTITY_CLIENT_ID is a client id, not a credential). The values below are
+      # validated at startup when enabled; the numeric defaults are the approved ones (the Gateway's own defaults, pinned by tests).
+      Gateway__Registry__Enabled: ${REGISTRY_ENABLED:-false}
+      Gateway__Registry__SubscriptionId: ${REGISTRY_SUBSCRIPTION_ID:-}
+      Gateway__Registry__ResourceGroup: ${REGISTRY_RESOURCE_GROUP:-}
+      Gateway__Registry__RegistryName: ${REGISTRY_NAME:-}
+      Gateway__Registry__LoginServer: ${REGISTRY_LOGIN_SERVER:-}
+      Gateway__Registry__ManagedIdentityClientId: ${REGISTRY_MANAGED_IDENTITY_CLIENT_ID:-}
+      Gateway__Registry__CredentialLifetime: ${REGISTRY_CREDENTIAL_LIFETIME:-00:30:00}
+      Gateway__Registry__IssuancesPerUserPerHour: ${REGISTRY_ISSUANCES_PER_USER_PER_HOUR:-6}
+      Gateway__Registry__MaxLiveCredentials: ${REGISTRY_MAX_LIVE_CREDENTIALS:-60}
+      Gateway__Registry__RemoveUnknownResources: ${REGISTRY_REMOVE_UNKNOWN_RESOURCES:-false}
       # Cloudflare Turnstile (docs/deployment.md). Both keys must be set to enable CAPTCHA on register/login.
       # The secret key is private; never put it in a build argument or the frontend. The site key is public.
       ControlPlane__TurnstileSecretKey: ${TURNSTILE_SECRET_KEY:-}

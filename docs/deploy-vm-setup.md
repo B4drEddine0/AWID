@@ -488,6 +488,8 @@ Caddyfile and update this section — the architecture (§11) lists this syntax 
 
 ## 9. Set up ACR Basic
 
+> **This VM only PULLS.** The credential created below is pull-only (`AcrPull`) and is the only registry credential the Deploy VM holds. Push credentials are issued per push by the Gateway on the Tunnel VM (`docs/registry-operations.md`); the Deploy VM must have **no** registry-management identity or role. Keep the registry in the legacy role-assignment mode (`az acr show -n <registry> --query roleAssignmentMode`): in `rbac-abac` mode `AcrPull` is not honored and switching modes invalidates issued credentials.
+
 ```bash
 # Create ACR (do this in Azure portal or CLI)
 az acr create --resource-group <your-rg> --name <your-registry> --sku Basic

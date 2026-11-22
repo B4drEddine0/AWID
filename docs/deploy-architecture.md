@@ -1631,6 +1631,8 @@ sequenceDiagram
     DeployAPI-->>CLI: 200 OK, push credentials
 ```
 
+> **Superseded for push authentication (the registry credential issuer).** The per-user persistent ACR tokens, the Deploy-API-generated tokens and the `docker login` flow described in this section and the next two were the first design. The implemented design is: the **Gateway** (not the Deploy API) issues one short-lived token per push, with its own scope map confined to `repositories/<user id>/*`, using a user-assigned managed identity with a custom role scoped to the registry; one open credential per user (409, never superseded), 30-minute lifetime, 6 attempts per user per hour, at most 60 live; the CLI writes a temporary `DOCKER_CONFIG` with a single `auths` entry (no `docker login`) and revokes the credential after the push; revoke is CLI-only and the dashboard is read-only. The Deploy VM keeps only its pull-only credential. See `docs/registry-operations.md`. The comparison of ACR and a self-hosted registry below still holds.
+
 ### Registry strategy
 
 The CLI must be able to push images, but the registry must be protected from unauthorized access. Two approaches compared:

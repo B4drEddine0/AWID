@@ -96,6 +96,7 @@ Gateway settings use environment variables (`Gateway__Name`). See the README tab
 | `Gateway__GatewayDeployServiceTokenSha256`, `Gateway__GatewayDeployServiceSecret`, `Gateway__DeployApiUrl` | from `GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256`, `GATEWAY_DEPLOY_SERVICE_SECRET`, `DEPLOY_API_URL` in `deploy/.env`, default empty: Gateway → Deploy API integration off (see "AWID Deploy integration") |
 | `Gateway__DeployServiceTokenSha256` | from `DEPLOY_SERVICE_TOKEN_SHA256` in `deploy/.env`, default empty: `/api/internal/*` answers 404 (see "AWID Deploy integration") |
 | `Gateway__DeployFreePreview__Enabled` | from `DEPLOY_FREE_PREVIEW_ENABLED` in `deploy/.env`, default `false` (see "AWID Deploy free preview") |
+| `Gateway__Registry__Enabled`, `__SubscriptionId`, `__ResourceGroup`, `__RegistryName`, `__LoginServer`, `__ManagedIdentityClientId`, `__CredentialLifetime`, `__IssuancesPerUserPerHour`, `__MaxLiveCredentials`, `__RemoveUnknownResources` | from the `REGISTRY_*` variables in `deploy/.env`; **`Gateway__Registry__Enabled` defaults to `false`**, the others to empty (or the approved numbers). None is a secret (see "AWID Deploy registry credentials" and `docs/registry-operations.md`) |
 | `ControlPlane__DashboardUrl` | from `DASHBOARD_URL` in `deploy/.env`; base URL for password-reset and email-verification links. Defaults to `https://awid.dev` in Compose; **startup fails in non-Development without it.** |
 
 Data Protection keys (which sign session cookies) are stored in PostgreSQL. Sessions therefore survive restarts.
@@ -219,6 +220,16 @@ It is **off by default** (unset or `false`): nothing changes until it is turned 
 
 The Runtime Manager's own capacity limits still apply to every deployment: when the host is full, a new deployment is refused with 503 whatever the entitlement says.
 
+### AWID Deploy registry credentials (optional)
+
+`awid deploy push` can obtain a **short-lived, namespace-confined Azure Container Registry credential** from the Gateway instead of relying on the user's own `docker login`. It is **off by default** (`REGISTRY_ENABLED` unset or `false`): `/api/registry/*` and `/api/operator/registry/*` answer 404, the janitor does nothing, and the CLI keeps pushing with the user's own login. The Gateway holds **no registry secret**: it authenticates to Azure with a user-assigned managed identity attached to this VM, and `REGISTRY_*` values are coordinates (subscription, resource group, registry, login server, the identity's client id), not credentials.
+
+**Do not enable it before** the Azure prerequisites in [`registry-operations.md`](registry-operations.md) are done: the identity and its role, the IMDS firewall rule and `cap_drop: [NET_RAW]` for Caddy (`deploy/imds-isolation/`), and the database migration below. The Gateway refuses to start when it is enabled with a malformed or missing value and names the setting; it does not contact Azure at start.
+
+Order of a release that adds it: run `$C run --rm migrate` (it adds the `registry_credentials` and `registry_settings` tables), deploy the new Gateway with the registry still off, check that `/api/registry` answers 404, set the `REGISTRY_*` values and `REGISTRY_ENABLED=true`, and `$C up -d gateway`. Pause, revoke-all, the janitor, recovery and how to switch it off safely are in the runbook.
+
+What users see: `awid deploy push` requests a credential right before the push, pushes from a temporary Docker configuration that only the push sees, and revokes the credential when the digest is known; `awid deploy registry status` and `awid deploy registry revoke` show or remove it. The dashboard's Deploy page has a read-only "Push your image" card (registry, namespace, image path, the credential's state); it can neither issue, show nor revoke a credential.
+
 ## 5. Build, migrate, start
 
 ```bash
@@ -267,6 +278,8 @@ $C exec -T postgres pg_restore -U mytunnel -d mytunnel --clean < backup.dump    
 ```
 
 Copy backups off the host. Test a restore at least once.
+
+The database also holds the registry credential rows (names of Azure resources and their state, never a password). If you restore a backup, credentials issued after it have no rows and show up as `critical` "no registry credential row" log lines until they expire (30 minutes); see `registry-operations.md` section 7.
 
 ## 9. Logs and monitoring
 
