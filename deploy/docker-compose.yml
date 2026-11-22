@@ -56,6 +56,9 @@ services:
       Gateway__DeployApiUrl: ${DEPLOY_API_URL:-}
       # Deploy API -> Core (/api/internal/*): only the digest lives here; the raw token stays on the Deploy VM.
       Gateway__DeployServiceTokenSha256: ${DEPLOY_SERVICE_TOKEN_SHA256:-}
+      # AWID Deploy free preview: true gives every account with a verified email the free-preview limits (2 deployments, 256 MB, 0.5 CPU, 512 MB disk) as the last
+      # entitlement source, after an active beta entitlement and an active subscription. A revoked beta entitlement still blocks it. OFF unless deploy/.env says true.
+      Gateway__DeployFreePreview__Enabled: ${DEPLOY_FREE_PREVIEW_ENABLED:-false}
       # Cloudflare Turnstile (docs/deployment.md). Both keys must be set to enable CAPTCHA on register/login.
       # The secret key is private; never put it in a build argument or the frontend. The site key is public.
       ControlPlane__TurnstileSecretKey: ${TURNSTILE_SECRET_KEY:-}

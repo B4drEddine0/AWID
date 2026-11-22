@@ -67,6 +67,7 @@ public static class ControlPlaneSetup
         services.AddSingleton<ITunnelAuthenticator, DbTunnelAuthenticator>();
         services.AddSingleton<ISubdomainClaimPolicy, DbSubdomainClaimPolicy>();
         services.AddSingleton<UsageAggregator>();
+        services.AddScoped<DeployEntitlementResolver>();   // the one decision behind /api/me/deploy and /api/internal/users/{id}/entitlements
         services.AddSingleton<IUsageSink>(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService<RetentionWorker>();

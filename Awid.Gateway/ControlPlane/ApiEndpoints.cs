@@ -43,13 +43,17 @@ public sealed record TunnelDto(string TunnelId, string Subdomain, string PublicU
 public sealed record UsageDto(DateOnly Day, string Subdomain, long Requests, long Errors, long BytesIn, long BytesOut);
 public sealed record AuditDto(string Type, DateTimeOffset CreatedAt, string? IpAddress, string? Detail);
 
-/// <summary>Returned by <c>GET /api/me/deploy</c>: the user's Deploy entitlements.</summary>
+/// <summary>
+/// Returned by <c>GET /api/me/deploy</c>: the user's Deploy entitlements. <c>Access</c> is where they come from: "beta", "subscription", "preview" or "none"
+/// (the limits are then all zero). <c>BetaAccess</c> is kept for existing clients and is true only for "beta"; new clients should read the limits and <c>Access</c>.
+/// </summary>
 public sealed record DeployStatusDto(
     bool BetaAccess,
     int MaxDeployments,
     int MaxMemoryMb,
     double MaxCpuCores,
-    int MaxDiskMb);
+    int MaxDiskMb,
+    string Access = "none");
 
 public static class ApiEndpoints
 {
@@ -228,60 +232,23 @@ public static class ApiEndpoints
     }
 
     /// <summary>
-    /// Returns the user's Deploy entitlements for the dashboard.
-    /// <c>BetaAccess: false</c> means the user is not on the allowlist — the dashboard hides the Deploy section.
+    /// Returns the user's Deploy entitlements for the dashboard, decided by <see cref="DeployEntitlementResolver"/> (the same decision the Deploy API enforces
+    /// through <c>/api/internal/users/{id}/entitlements</c>). <c>Access: "none"</c> with zero limits means the user has no Deploy access.
     /// </summary>
-    private static async Task<IResult> GetDeployStatusAsync(HttpContext context, AwidDbContext db, CancellationToken ct)
+    private static async Task<IResult> GetDeployStatusAsync(HttpContext context, DeployEntitlementResolver resolver, CancellationToken ct)
     {
-        var userId = context.User.GetUserId();
-        var now = DateTimeOffset.UtcNow;
+        // A signed-in user always exists; a missing row is treated like "no entitlement".
+        var entitlement = await resolver.ResolveAsync(context.User.GetUserId(), ct)
+            ?? new DeployEntitlementResult(DeployAccessSource.None, null);
 
-        // 1. Beta allowlist (free beta access).
-        var hasBetaAccess = await db.BetaEntitlements
-            .AnyAsync(b => b.UserId == userId && b.Product == "deploy" && b.RevokedAt == null, ct);
-
-        if (hasBetaAccess)
-        {
-            return Results.Ok(new DeployStatusDto(
-                BetaAccess: true,
-                MaxDeployments: 2,
-                MaxMemoryMb: 256,
-                MaxCpuCores: 0.5,
-                MaxDiskMb: 512));
-        }
-
-        // 2. Active paid subscription (M7 billing path).
-        var activeSub = await db.Subscriptions
-            .Where(s => s.UserId == userId
-                && s.Product == "deploy"
-                && s.StartsAt <= now
-                && s.EndsAt > now
-                && s.CanceledAt == null)
-            .OrderByDescending(s => s.EndsAt)
-            .FirstOrDefaultAsync(ct);
-
-        if (activeSub is not null)
-        {
-            var (maxDeploy, maxMem, maxCpu, maxDisk) = activeSub.Plan.ToLowerInvariant() switch
-            {
-                "pro" => (5, 512, 1.0, 2048),
-                _ => (2, 256, 0.5, 512), // starter (default)
-            };
-
-            return Results.Ok(new DeployStatusDto(
-                BetaAccess: false,
-                MaxDeployments: maxDeploy,
-                MaxMemoryMb: maxMem,
-                MaxCpuCores: maxCpu,
-                MaxDiskMb: maxDisk));
-        }
-
+        var limits = entitlement.Limits;
         return Results.Ok(new DeployStatusDto(
-            BetaAccess: false,
-            MaxDeployments: 0,
-            MaxMemoryMb: 0,
-            MaxCpuCores: 0,
-            MaxDiskMb: 0));
+            BetaAccess: entitlement.Source == DeployAccessSource.Beta,
+            MaxDeployments: limits?.MaxDeployments ?? 0,
+            MaxMemoryMb: limits?.MaxMemoryMb ?? 0,
+            MaxCpuCores: limits?.MaxCpuCores ?? 0,
+            MaxDiskMb: limits?.MaxDiskMb ?? 0,
+            Access: entitlement.Access));
     }
 
     private static async Task<IResult> ChangePasswordAsync(ChangePasswordRequest body, HttpContext context, AccountService accounts, CancellationToken ct)

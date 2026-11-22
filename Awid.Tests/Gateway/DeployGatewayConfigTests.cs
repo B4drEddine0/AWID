@@ -156,6 +156,32 @@ public sealed class DeployGatewayConfigTests
     }
 
     [Fact]
+    public void Compose_forwards_the_free_preview_switch_to_the_gateway_and_it_defaults_to_false()
+    {
+        var lines = Read("deploy/docker-compose.yml").Split('\n');
+        var start = Array.FindIndex(lines, l => l == "  gateway:");
+        Assert.True(start >= 0);
+        var end = Array.FindIndex(lines, start + 1, l => l.Length > 0 && !l.StartsWith("   ", StringComparison.Ordinal));
+        var gateway = string.Join('\n', lines[start..end]);
+
+        Assert.Matches(@"(?m)^\s+Gateway__DeployFreePreview__Enabled: \$\{DEPLOY_FREE_PREVIEW_ENABLED:-false\}\s*$", gateway);   // off unless deploy/.env says otherwise
+    }
+
+    [Fact]
+    public void No_environment_example_turns_the_free_preview_on_and_the_docs_say_it_is_off_by_default()
+    {
+        foreach (var file in new[] { "deploy/.env.example", "deploy/.env.staging.example", "deploy-vm/.env.example" })
+            Assert.DoesNotMatch(@"(?m)^\s*#?\s*DEPLOY_FREE_PREVIEW_ENABLED=\s*true", Read(file));   // not even as a commented-out suggestion
+
+        Assert.Matches(@"(?m)^# DEPLOY_FREE_PREVIEW_ENABLED=false\b", Read("deploy/.env.example"));   // documented, with its default
+
+        var doc = Read("docs/deployment.md");
+        Assert.Contains("Gateway__DeployFreePreview__Enabled", doc);
+        Assert.Contains("It is **off by default**", doc);
+        Assert.Contains("no beta entitlement row for Deploy at all", doc);       // the revoked-row rule is documented
+    }
+
+    [Fact]
     public void Deploy_vm_env_example_holds_no_service_token_or_registry_secret_and_says_where_each_credential_lives()
     {
         var example = Read("deploy-vm/.env.example");

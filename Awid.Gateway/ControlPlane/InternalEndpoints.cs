@@ -20,9 +20,11 @@ public sealed record DeployEntitlement(
     double MaxCpuCores,
     int MaxDiskMb);
 
+/// <summary><c>Access</c> says where the entitlement comes from: "beta", "subscription", "preview" or "none" (then <c>Deploy</c> is null).</summary>
 public sealed record EntitlementsResponse(
     string UserId,
-    DeployEntitlement? Deploy);
+    DeployEntitlement? Deploy,
+    string Access = "none");
 
 public sealed record UsageReportRequest(
     string? UserId,
@@ -40,20 +42,6 @@ public sealed record UsageReportRequest(
 /// </summary>
 public static class InternalEndpoints
 {
-    // Beta entitlements (private beta allowlist — no charge).
-    private static readonly DeployEntitlement BetaEntitlements = new(
-        MaxDeployments: 2,
-        MaxMemoryMb: 256,
-        MaxCpuCores: 0.5,
-        MaxDiskMb: 512);
-
-    // Subscription plan limits. The plan name is stored in subscriptions.plan.
-    private static readonly Dictionary<string, DeployEntitlement> PlanLimits = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["starter"] = new(MaxDeployments: 2, MaxMemoryMb: 256, MaxCpuCores: 0.5, MaxDiskMb: 512),
-        ["pro"] = new(MaxDeployments: 5, MaxMemoryMb: 512, MaxCpuCores: 1.0, MaxDiskMb: 2048),
-    };
-
     public static void MapInternalApi(this WebApplication app)
     {
         var group = app.MapGroup("/api/internal")
@@ -88,13 +76,13 @@ public static class InternalEndpoints
     }
 
     /// <summary>
-    /// Returns the product entitlements for a user.
-    /// The <c>deploy</c> field is non-null only when the user has an active <see cref="BetaEntitlement"/>
-    /// for the "deploy" product. After M7 (billing), this will also check subscriptions.
+    /// Returns the product entitlements for a user, decided by <see cref="DeployEntitlementResolver"/> (the same decision <c>GET /api/me/deploy</c> shows):
+    /// an active beta entitlement, else an active subscription, else the free preview when it is enabled and the account qualifies, else nothing.
+    /// The <c>deploy</c> field is null when there is none (<c>access</c> is then "none"); 404 for an unknown user.
     /// </summary>
     private static async Task<IResult> GetEntitlementsAsync(
         string userId,
-        AwidDbContext db,
+        DeployEntitlementResolver resolver,
         CancellationToken ct)
     {
         if (!Guid.TryParse(userId, out var id))
@@ -102,39 +90,17 @@ public static class InternalEndpoints
             return Results.NotFound();
         }
 
-        var user = await db.Users.FindAsync([id], ct);
-        if (user is null)
+        var entitlement = await resolver.ResolveAsync(id, ct);
+        if (entitlement is null)
         {
             return Results.NotFound();
         }
 
-        var now = DateTimeOffset.UtcNow;
-
-        // 1. Check beta allowlist (highest priority — overrides any subscription).
-        var hasBetaAccess = await db.BetaEntitlements
-            .AnyAsync(b => b.UserId == id && b.Product == "deploy" && b.RevokedAt == null, ct);
-
-        if (hasBetaAccess)
-        {
-            return Results.Ok(new EntitlementsResponse(UserId: userId, Deploy: BetaEntitlements));
-        }
-
-        // 2. Check active subscriptions (M7 billing path).
-        var activeSub = await db.Subscriptions
-            .Where(s => s.UserId == id
-                && s.Product == "deploy"
-                && s.StartsAt <= now
-                && s.EndsAt > now
-                && s.CanceledAt == null)
-            .OrderByDescending(s => s.EndsAt) // Most recently-ending sub wins
-            .FirstOrDefaultAsync(ct);
-
-        if (activeSub is not null && PlanLimits.TryGetValue(activeSub.Plan, out var planLimits))
-        {
-            return Results.Ok(new EntitlementsResponse(UserId: userId, Deploy: planLimits));
-        }
-
-        return Results.Ok(new EntitlementsResponse(UserId: userId, Deploy: null));
+        var limits = entitlement.Limits;
+        return Results.Ok(new EntitlementsResponse(
+            UserId: userId,
+            Deploy: limits is null ? null : new DeployEntitlement(limits.MaxDeployments, limits.MaxMemoryMb, limits.MaxCpuCores, limits.MaxDiskMb),
+            Access: entitlement.Access));
     }
 
     /// <summary>

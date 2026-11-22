@@ -130,6 +130,11 @@ public sealed class GatewayOptions
     public string? DeployApiUrl { get; set; }
 
     /// <summary>
+    /// The AWID Deploy free preview (<c>Gateway:DeployFreePreview</c>). OFF by default: nothing changes until the operator turns it on at release.
+    /// </summary>
+    public DeployFreePreviewOptions DeployFreePreview { get; set; } = new();
+
+    /// <summary>
     /// Static credentials for development and tests, as SHA-256 hex digests of the token.
     /// Production deployments authenticate with database-backed access tokens instead.
     /// </summary>
@@ -177,6 +182,17 @@ public sealed class AnonymousTunnelOptions
 
     /// <summary>CIDR ranges (e.g. "198.51.100.0/24") that may not open anonymous tunnels.</summary>
     public string[] BlockedNetworks { get; set; } = [];
+}
+
+/// <summary>
+/// The free preview of AWID Deploy: when enabled, every account with a verified email address (and not disabled) gets the free-preview limits as the LAST
+/// entitlement source, after an active beta entitlement and an active subscription. An account that has ANY beta entitlement row for Deploy, revoked ones
+/// included, never gets it: revoking a beta entitlement stays a way to cut an account off.
+/// </summary>
+public sealed class DeployFreePreviewOptions
+{
+    /// <summary>Off unless set to true (<c>Gateway:DeployFreePreview:Enabled</c>, from <c>DEPLOY_FREE_PREVIEW_ENABLED</c> in <c>deploy/.env</c>).</summary>
+    public bool Enabled { get; set; }
 }
 
 public sealed class StaticTokenOptions

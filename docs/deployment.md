@@ -95,6 +95,7 @@ Gateway settings use environment variables (`Gateway__Name`). See the README tab
 | `Gateway__OperatorTokenSha256` | from `OPERATOR_TOKEN_SHA256` in `deploy/.env`, default empty (see below) |
 | `Gateway__GatewayDeployServiceTokenSha256`, `Gateway__GatewayDeployServiceSecret`, `Gateway__DeployApiUrl` | from `GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256`, `GATEWAY_DEPLOY_SERVICE_SECRET`, `DEPLOY_API_URL` in `deploy/.env`, default empty: Gateway → Deploy API integration off (see "AWID Deploy integration") |
 | `Gateway__DeployServiceTokenSha256` | from `DEPLOY_SERVICE_TOKEN_SHA256` in `deploy/.env`, default empty: `/api/internal/*` answers 404 (see "AWID Deploy integration") |
+| `Gateway__DeployFreePreview__Enabled` | from `DEPLOY_FREE_PREVIEW_ENABLED` in `deploy/.env`, default `false` (see "AWID Deploy free preview") |
 | `ControlPlane__DashboardUrl` | from `DASHBOARD_URL` in `deploy/.env`; base URL for password-reset and email-verification links. Defaults to `https://awid.dev` in Compose; **startup fails in non-Development without it.** |
 
 Data Protection keys (which sign session cookies) are stored in PostgreSQL. Sessions therefore survive restarts.
@@ -202,6 +203,21 @@ grep '^GATEWAY_DEPLOY_SERVICE_SECRET=' "$f" | cut -d= -f2- | tr -d '\n' | sha256
 ```
 
 Then `$C up -d gateway`. Through the gateway, `/api/deploy/*` answers 404 when the integration is off, 401 when the digest on the Deploy VM does not match the token, 503 when the Deploy API is unreachable, 502 when it answers with a redirect (the gateway never follows redirects: check `DEPLOY_API_URL`).
+
+### AWID Deploy free preview
+
+Who may deploy is decided by the Gateway, in one place, for both the dashboard (`GET /api/me/deploy`) and the Deploy API (`GET /api/internal/users/{id}/entitlements`). The first source that applies wins:
+
+1. an **active beta entitlement** (the operator allowlist, `POST /api/operator/beta-entitlements`);
+2. an **active subscription** (`starter` or `pro`);
+3. the **free preview**, only when `DEPLOY_FREE_PREVIEW_ENABLED=true` in `deploy/.env`;
+4. otherwise nothing.
+
+The free preview gives **2 deployments, 256 MB memory, 0.5 CPU cores and 512 MB disk** to an account that has a **verified email address**, is **not disabled** and has **no beta entitlement row for Deploy at all**. A revoked beta entitlement is a refusal and also blocks the preview; revoking is therefore still how the operator cuts an account off. Existing beta users and subscribers keep exactly what they had.
+
+It is **off by default** (unset or `false`): nothing changes until it is turned on, with `DEPLOY_FREE_PREVIEW_ENABLED=true` and `$C up -d gateway`. The setting needs no database change and applies to everyone at the next Gateway start; setting it back to `false` removes the preview again (deployments already running are not stopped by it). Both endpoints report where the access comes from as `access` (`beta`, `subscription`, `preview` or `none`); `GET /api/me/deploy` keeps `betaAccess`, which is true only for `beta`.
+
+The Runtime Manager's own capacity limits still apply to every deployment: when the host is full, a new deployment is refused with 503 whatever the entitlement says.
 
 ## 5. Build, migrate, start
 

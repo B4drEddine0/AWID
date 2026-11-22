@@ -56,7 +56,8 @@ public sealed class GatewayDeployCompositionTests
 
         /// <param name="deployExpectsGatewayToken">The secret whose digest the Deploy API accepts from the Gateway; default: the one the Gateway presents.</param>
         /// <param name="deployPresentsCoreSecret">The secret the Deploy API presents to the Gateway's internal API; default: the one the Gateway accepts.</param>
-        public static async Task<Stack> StartAsync(string? deployExpectsGatewayToken = null, string? deployPresentsCoreSecret = null)
+        /// <param name="freePreview">Sets <c>Gateway:DeployFreePreview:Enabled</c>; left unset (the default, off) when false.</param>
+        public static async Task<Stack> StartAsync(string? deployExpectsGatewayToken = null, string? deployPresentsCoreSecret = null, bool freePreview = false)
         {
             var stack = new Stack(RandomSecret("gateway-to-deploy"), RandomSecret("deploy-to-core"));
             DeployApp? deploy = null;
@@ -68,14 +69,20 @@ public sealed class GatewayDeployCompositionTests
                     options.DeployCoreServiceSecret = deployPresentsCoreSecret ?? stack.DeployToCoreSecret;
                 }, realCoreApi: true);
 
-                stack.Host = await ControlPlaneHost.StartAsync(new Dictionary<string, string?>
+                var gatewaySettings = new Dictionary<string, string?>
                 {
                     ["Gateway:GatewayDeployServiceTokenSha256"] = Sha256(stack.GatewayToDeploySecret),
                     ["Gateway:GatewayDeployServiceSecret"] = stack.GatewayToDeploySecret,
                     ["Gateway:DeployApiUrl"] = deploy.Address,
                     ["Gateway:DeployServiceTokenSha256"] = Sha256(stack.DeployToCoreSecret),
                     ["Gateway:OperatorTokenSha256"] = Sha256(stack._operatorToken),
-                });
+                };
+                if (freePreview)
+                {
+                    gatewaySettings["Gateway:DeployFreePreview:Enabled"] = "true";
+                }
+
+                stack.Host = await ControlPlaneHost.StartAsync(gatewaySettings);
 
                 // The Gateway's address is only known now (OS-assigned port); the Deploy API reads it at its first call.
                 deploy.Options.CoreUrl = stack.GatewayAddress;
@@ -111,6 +118,16 @@ public sealed class GatewayDeployCompositionTests
             }
 
             return (client, userId);
+        }
+
+        /// <summary>The operator revokes a user's beta entitlement for Deploy.</summary>
+        public async Task RevokeBetaAsync(Guid userId)
+        {
+            using var operatorHttp = new HttpClient { BaseAddress = Host.Gateway.BaseUri };
+            operatorHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _operatorToken);
+            operatorHttp.DefaultRequestHeaders.Add("X-Awid-Csrf", "1");
+            using var revoke = await operatorHttp.DeleteAsync($"/api/operator/beta-entitlements/{userId}/deploy");
+            Assert.True(revoke.IsSuccessStatusCode, $"revoke answered {(int)revoke.StatusCode}");
         }
 
         /// <summary>A direct call to the Gateway's internal API with the given service token (no session, no proxy).</summary>
@@ -362,6 +379,45 @@ public sealed class GatewayDeployCompositionTests
 
         // End to end: the refusal the user sees comes from the Gateway's real answer.
         using (var refused = await plainUser.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("no-beta-app", plainId)))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Equal("Beta access required", (await JsonAsync(refused)).GetProperty("title").GetString());
+        }
+
+        Assert.Empty(stack.DeployApi.Repo.All);
+        Assert.Empty(stack.DeployApi.Runtime.StartCalls);
+    }
+
+    // ---- the free preview, end to end -----------------------------------------------------------------------------------------------------
+
+    [PostgresFact]
+    public async Task With_the_free_preview_on_a_verified_account_with_no_grant_creates_a_deployment_at_the_preview_limits()
+    {
+        await using var stack = await Stack.StartAsync(freePreview: true);
+        var (user, userId) = await stack.CreateUserAsync("preview-user@example.com", betaAccess: false);   // verified, and the operator granted nothing
+        using var _ = user;
+
+        using (var created = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("preview-app", userId)))
+        {
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
+        // The Deploy API enforced what the Gateway's real answer said: the preview's 256 MB, 0.5 CPU and 512 MB disk, not what the request asked for.
+        var row = Assert.Single(stack.DeployApi.Repo.All);
+        Assert.Equal(userId, row.UserId);
+        Assert.Equal((256, 0.5, 512), (row.MemoryMb, row.CpuCores, row.DiskMb));
+        Assert.Single(stack.DeployApi.Runtime.StartCalls);
+    }
+
+    [PostgresFact]
+    public async Task With_the_free_preview_on_a_revoked_beta_account_is_still_refused_and_nothing_is_started()
+    {
+        await using var stack = await Stack.StartAsync(freePreview: true);
+        var (user, userId) = await stack.CreateUserAsync("revoked-preview@example.com", betaAccess: true);
+        using var _ = user;
+        await stack.RevokeBetaAsync(userId);
+
+        using (var refused = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("revoked-app", userId)))
         {
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
             Assert.Equal("Beta access required", (await JsonAsync(refused)).GetProperty("title").GetString());
