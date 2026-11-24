@@ -246,9 +246,9 @@ $C logs -f gateway caddy
 1. Back up the database first (section 8).
 2. Run `git pull`, then `$C --profile tools build`. Without `--profile tools` the migrations image is not rebuilt, and the next step would apply the previous release's migrations.
 3. Run `$C run --rm migrate`. Migrations are additive. Review each new migration for destructive operations before running it in production.
-4. Run `$C up -d gateway`. Connected CLIs reconnect automatically with backoff and keep their subdomains.
+4. Run `$C up -d --no-deps gateway`. This is the Gateway-only replacement: it recreates the Gateway and nothing else, so Caddy (and with it every HTTPS name and its certificates) and PostgreSQL are left alone. Connected CLIs reconnect automatically with backoff and keep their subdomains. A bare `$C up -d`, or any command that also names `caddy`, recreates Caddy whenever its definition changed (see "Replacing the Gateway image" below).
 
-Rollback: check out the previous tag, rebuild, and run `$C up -d gateway`. If the release included a migration that the old version cannot run against, restore the pre-upgrade backup.
+Rollback: check out the previous tag, rebuild, and run `$C up -d --no-deps gateway` (or, with `GATEWAY_IMAGE`, put the previous image tag back, below). The migrations are additive, so the previous version normally runs against the migrated schema. Do **not** restore the pre-upgrade backup over the live database as a routine rollback: that discards everything written since the backup (accounts, tokens, usage, registry credential rows). A restore is disaster recovery, and goes into a new, empty database (section 8).
 
 Upgrading a deployment made under the MyTunnel name needs no extra step. The Compose project, volumes, database and role keep the name `mytunnel`, and the old configuration names are still read. See [`migrating-from-mytunnel.md`](migrating-from-mytunnel.md).
 
@@ -258,10 +258,20 @@ The Gateway runs the image Compose builds from this checkout. **Do not run a Gat
 
 1. **Inspect first** (read-only; no `docker compose config` without a `grep` behind it, its output contains the database connection string): `git -C <checkout> status --short`, `git -C <checkout> log -1 --format=%H`, `docker inspect <gateway container> --format '{{.Config.Image}} {{.Image}}'`, and `docker image ls 'mytunnel-gateway*'`. Write down the **running** image's tag and ID: that is the rollback target. The checkout must be clean and on the commit you are releasing; a local edit to `deploy/docker-compose.yml` is not acceptable: copy it aside, compare it with the repository file (the Deploy variables such a hand edit added are in the repository file now), `git checkout -- deploy/docker-compose.yml`, and put any remaining value in `deploy/.env`.
 2. **Keep the running image under its own tag**, so that rollback needs no rebuild: `docker tag <running image ID> mytunnel-gateway:rollback-<date>`.
-3. **Build the new image under a unique tag** from the checked-out commit: set `GATEWAY_IMAGE=mytunnel-gateway:<version-or-short-commit>` in `deploy/.env`, then `$C build gateway`. A new Gateway that carries no control-plane migration needs no `migrate` run (check `git diff <previous-commit>..HEAD --stat -- Awid.ControlPlane/Data/Migrations`).
-4. **Recreate only the Gateway**: `$C up -d --no-deps gateway`. Never name `postgres`, and never `up` or `run` without `--no-deps`. Connected tunnel clients reconnect by themselves (a few seconds of dropped tunnels).
+   **Back up the tunnel database** (database and role `mytunnel`, Compose service `postgres`) before any release that carries a control-plane migration. It is a different database from the Deploy API's on the Deploy VM, and the repository has no backup script or timer for it, so make the backup by hand and check it (section 8 shows the restore check):
+   ```bash
+   umask 077; mkdir -p -m 700 ~/backups/tunnel; B=~/backups/tunnel/mytunnel-$(date -u +%Y%m%dT%H%M%SZ).dump
+   $C exec -T postgres pg_dump -U mytunnel -Fc mytunnel > "$B" && sha256sum "$B" > "$B.sha256"
+   $C exec -T postgres pg_restore --list < "$B" > /dev/null && echo "dump readable"   # a truncated or corrupt dump fails here
+   ```
+   Then restore it into a scratch database and compare row counts, as section 8 describes. The dump holds password hashes, access-token and reset-token hashes, sessions, usage and audit records, the ASP.NET data-protection keys and the registry credential rows: keep it mode `0600`, never copy it anywhere unencrypted, and drop the scratch database afterwards.
+3. **Build the new images under a unique tag** from the checked-out commit: set `GATEWAY_IMAGE=mytunnel-gateway:<version-or-short-commit>` in `deploy/.env`, then `$C build gateway`. Also build the migration image when the release carries a control-plane migration (check `git diff <previous-commit>..HEAD --stat -- Awid.ControlPlane/Data/Migrations`; the release that adds the registry credential tables, `AddRegistryCredentials`, does): `$C --profile tools build migrate`. A Gateway release without a new control-plane migration needs neither.
+   **Run the migration BEFORE the new Gateway starts**, while the old Gateway keeps running (the new tables are additive and the old Gateway ignores them): `$C run --rm --no-deps migrate`. It applies every pending migration in order, so a database that predates this release may also receive `AddDeploySupport` and `AddSubscriptions`. The Gateway does not migrate on start (`Database__MigrateOnStartup` is `false`). A new Gateway on an unmigrated database still starts, but its hourly retention purge touches the missing `registry_credentials` table and logs `Retention purge failed` until the migration is applied. Check the result in the migration history: `$C exec -T postgres psql -U mytunnel -d mytunnel -Atc 'SELECT migration_id FROM "__EFMigrationsHistory" ORDER BY 1'` must include `20261122173200_AddRegistryCredentials`.
+4. **Recreate only the Gateway**: `$C up -d --no-deps gateway` is the Gateway-only replacement command. Never name `postgres` or `caddy`, and do not use a bare `$C up -d`. Without `--no-deps`, Compose also reconciles the services the Gateway depends on (PostgreSQL), and recreates one whose definition changed. Connected tunnel clients reconnect by themselves (a few seconds of dropped tunnels).
 5. **Verify** with section 7's checks (`/health`, `/ready`, the dashboard) and `docker inspect` of the gateway container: the image tag is the new one. `docker compose logs gateway` must show no options-validation error naming `Gateway:` (the Gateway refuses to start on a bad setting, for example a timeout outside 1 second to 10 minutes).
-6. **Roll back** by setting `GATEWAY_IMAGE` back to the rollback tag and `$C up -d --no-deps gateway`. A Gateway release with no migration can always be rolled back this way.
+6. **Roll back** by setting `GATEWAY_IMAGE` back to the rollback tag and `$C up -d --no-deps gateway`. A Gateway release with no migration can always be rolled back this way. After `AddRegistryCredentials` the same rollback is expected to work, because the migration only adds two tables that the previous Gateway never reads; that has not been rehearsed, so rehearse it on a scratch database first. If the registry was enabled, switch it off safely first (`registry-operations.md`): the previous Gateway does not clean up Azure credentials. Do not restore the backup over the live database to "undo" a release (section 8).
+
+Caddy is not part of a Gateway release. The compose file drops the `NET_RAW` capability from Caddy, so the first command after a checkout update that recreates Caddy (a bare `$C up -d`, or any command naming `caddy`) replaces the Caddy container: a brief outage of every HTTPS name, with the certificates kept in the `caddy_data` volume. Do that deliberately, in its own step, and not as a side effect of replacing the Gateway.
 
 Settings a Deploy-capable release adds, all optional with safe defaults: `DEPLOY_CREATE_TIMEOUT` and `DEPLOY_UPDATE_TIMEOUT` (default `00:01:30` each; keep them under 100 seconds while Cloudflare proxies the Gateway, whose origin limit is 125 seconds), `GATEWAY_IMAGE`.
 
@@ -287,10 +297,18 @@ Only after these steps succeed can the tunnel be called publicly usable.
 
 ```bash
 $C exec -T postgres pg_dump -U mytunnel -Fc mytunnel > backup-$(date +%F).dump    # daily via cron; keep 14+
-$C exec -T postgres pg_restore -U mytunnel -d mytunnel --clean < backup.dump     # restore
 ```
 
-Copy backups off the host. Test a restore at least once.
+Copy backups off the host (encrypted: a dump holds password hashes, token hashes, sessions and the data-protection keys). **Check that a backup restores**, always into a scratch database and never over the live one:
+
+```bash
+$C exec -T postgres createdb -U mytunnel mytunnel_restore_check
+$C exec -T postgres pg_restore -U mytunnel -d mytunnel_restore_check --no-owner < backup.dump
+# compare a row count (for example users) in mytunnel and mytunnel_restore_check; they match when the Gateway has been quiet since the dump
+$C exec -T postgres dropdb -U mytunnel mytunnel_restore_check
+```
+
+A restore is **disaster recovery, not a rollback**. Restoring over the live database (`pg_restore --clean`) throws away everything written since the backup, and a failure half-way leaves a database that is neither old nor new. Use it only when the live database is lost or corrupt: stop the Gateway first (`$C stop gateway`), restore into a newly created, empty database (no `--clean`), check it, and only then switch to it, keeping the damaged one until the new one is verified. Rehearse that on a scratch copy before you ever need it. To undo a release, roll back the image or the checkout (section 6).
 
 The database also holds the registry credential rows (names of Azure resources and their state, never a password). If you restore a backup, credentials issued after it have no rows and show up as `critical` "no registry credential row" log lines until they expire (30 minutes); see `registry-operations.md` section 7.
 
