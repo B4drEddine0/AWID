@@ -97,6 +97,10 @@ public sealed class HealthChecker(
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(options.Value.HealthCheckTimeout);
 
+            // A deployment recorded without a container (a failed replacement whose previous container could not be restored) has nothing to probe: it is unhealthy,
+            // so that its restart - from the request the registry holds - is attempted, and counted, like any other.
+            if (string.IsNullOrEmpty(deployment.ContainerId)) return false;
+
             var url = $"http://{deployment.ContainerIp}:{deployment.Port}{deployment.HealthCheckPath}";
             var client = httpClientFactory.CreateClient("health-check");
             var response = await client.GetAsync(url, cts.Token);

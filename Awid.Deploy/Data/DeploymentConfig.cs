@@ -1,0 +1,53 @@
+using System.Text.Json;
+
+namespace Awid.Deploy.Data;
+
+/// <summary>
+/// The part of a <see cref="Deployment"/> an update may change: what runs and how. The name (and so the public URL) is NOT part of it, which is how names stay immutable.
+/// Stored as JSON in <see cref="Deployment.PreviousConfigJson"/> while an update is in progress.
+/// </summary>
+public sealed record DeploymentConfig(
+    string ImageRef,
+    int Port,
+    int MemoryMb,
+    double CpuCores,
+    int DiskMb,
+    string HealthCheckPath,
+    string EnvVarsJson)
+{
+    public static DeploymentConfig From(Deployment d) =>
+        new(d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson);
+
+    public string ToJson() => JsonSerializer.Serialize(this);
+
+    /// <summary>Null when the text is missing, is not a configuration, or lacks a required value: a stored snapshot is never half-trusted.</summary>
+    public static DeploymentConfig? TryParse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            var config = JsonSerializer.Deserialize<DeploymentConfig>(json);
+            return config is { ImageRef: not null, HealthCheckPath: not null, EnvVarsJson: not null } && config.ImageRef.Length > 0 ? config : null;
+        }
+        catch (JsonException) { return null; }
+    }
+}
+
+public enum UpdateBeginOutcome
+{
+    /// <summary>The update was recorded: the row holds the new configuration, the old one is saved, and <see cref="UpdateBeginResult.Revision"/> is the token for complete or rollback.</summary>
+    Started,
+    /// <summary>No such deployment, or it belongs to another user (indistinguishable on purpose).</summary>
+    NotFound,
+    /// <summary>The deployment is no longer wanted (deleting, failed to start, stopped): it cannot be updated.</summary>
+    NotActive,
+    /// <summary>The first start of the deployment is still in progress (<see cref="Deployment.CreationCompletedAt"/> is null): there is nothing to replace yet.</summary>
+    StillCreating,
+    /// <summary>Another update of this deployment has not finished.</summary>
+    AlreadyUpdating,
+}
+
+/// <param name="Outcome">What happened.</param>
+/// <param name="Revision">The token of the begun update (only for <see cref="UpdateBeginOutcome.Started"/>).</param>
+/// <param name="Previous">The configuration that was saved for a rollback (only for <see cref="UpdateBeginOutcome.Started"/>).</param>
+public sealed record UpdateBeginResult(UpdateBeginOutcome Outcome, int Revision = 0, DeploymentConfig? Previous = null);

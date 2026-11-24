@@ -17,6 +17,26 @@ public sealed class DeploymentDeletedException(string deploymentId)
 public sealed class DeploymentStoppingException(string deploymentId)
     : InvalidOperationException($"Deployment {deploymentId} is being deleted; retry the delete, then start again.");
 
+/// <summary>A replacement of a deployment the Runtime Manager does not hold (never started here, or lost with a restart of this process): there is nothing to replace. Nothing was changed.</summary>
+public sealed class DeploymentNotFoundException(string deploymentId)
+    : InvalidOperationException($"Deployment {deploymentId} is not held by the Runtime Manager; there is nothing to replace.");
+
+/// <summary>A replacement of a deployment that is in a state it cannot be replaced from (its start is still in flight). Nothing was changed.</summary>
+public sealed class DeploymentNotReplaceableException(string deploymentId, string why)
+    : InvalidOperationException($"Deployment {deploymentId} cannot be replaced: {why}.");
+
+/// <summary>
+/// A replacement started and failed (<see cref="Exception.InnerException"/> says why). <see cref="RolledBack"/>: the previous container runs again, registered, routed and
+/// holding the previous configuration. Otherwise the deployment is recorded as Failed without a container and the health checker keeps trying to restart the PREVIOUS configuration
+/// (<see cref="RestoreProblem"/> says why the first attempt did not work).
+/// </summary>
+public sealed class ReplaceFailedException(Exception cause, bool rolledBack, string? restoreProblem)
+    : InvalidOperationException(cause.Message, cause)
+{
+    public bool RolledBack { get; } = rolledBack;
+    public string? RestoreProblem { get; } = restoreProblem;
+}
+
 public enum RestartOutcome
 {
     Restarted,
@@ -129,6 +149,170 @@ public sealed class DeploymentService(
             AppliedDiskMb = started.Applied.DiskMb,
             AppliedPidsLimit = started.Applied.PidsLimit,
         };
+    }
+
+    /// <summary>
+    /// Replaces the container of a deployment the Runtime Manager holds with one built from <paramref name="request"/>, keeping everything that makes it the same deployment: its ID,
+    /// hostname, Caddy route (same id, replaced in place) and tenant network. The brief downtime is the time between removing the old container and the new one passing its start.
+    ///
+    /// ORDER (what has not been touched when each step fails): admission (capacity, on the new limits) - nothing; firewall, network check, image pull and verification - the old container
+    /// still runs; then the old container is removed, the new one created, verified and started, Caddy attached, and the route replaced. A failure from the removal on is ROLLED BACK:
+    /// whatever the attempt left is removed, and the PREVIOUS request is started again and routed (<see cref="RollBackReplacementAsync"/>). The registry never holds a container that
+    /// does not exist: while the attempt runs it holds a provisioning placeholder without one, and afterwards the new container, the restored one, or - when even that failed -
+    /// a Failed entry without one (the health checker retries it).
+    ///
+    /// CANCELLATION: a delete of the deployment cancels the attempt and wins (nothing is restored; the delete removes whatever is there). The caller going away does not: the
+    /// previous container is restored first, then the cancellation is passed on. Everything holds the deployment's lock, so a replacement, a delete, a health-check restart and a
+    /// reconciliation of the same deployment never interleave, and two replacements run one after the other.
+    /// </summary>
+    /// <exception cref="ReplaceFailedException">The attempt failed after it changed something. Any other exception: nothing was changed.</exception>
+    public async Task<StartResponse> ReplaceAsync(StartRequest request, CancellationToken ct)
+    {
+        var problems = RequestValidator.Validate(request, options.Value);
+        if (problems.Count > 0) throw new InvalidStartRequestException(problems);
+
+        var id = request.DeploymentId;
+
+        // Cancelled only by a delete (not linked to the caller): the rollback must outlive a caller that went away, and must yield to a delete.
+        using var deleteCts = new CancellationTokenSource();
+        _starts[id] = deleteCts;
+        try
+        {
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct, deleteCts.Token);
+            using var held = await locks.LockAsync(KeyedLocks.DeploymentKey(id), attempt.Token);
+            return await ReplaceLockedAsync(request, deleteCts, attempt.Token);
+        }
+        finally
+        {
+            _starts.TryRemove(new KeyValuePair<string, CancellationTokenSource>(id, deleteCts));
+        }
+    }
+
+    private async Task<StartResponse> ReplaceLockedAsync(StartRequest request, CancellationTokenSource deleteCts, CancellationToken attempt)
+    {
+        var id = request.DeploymentId;
+        var opts = options.Value;
+
+        if (registry.IsStopping(id)) throw new DeploymentStoppingException(id);
+        if (registry.WasRecentlyDeleted(id)) throw new DeploymentDeletedException(id);
+        var prior = registry.Get(id) ?? throw new DeploymentNotFoundException(id);
+        if (prior.Provisioning) throw new DeploymentNotReplaceableException(id, "its start is still in progress");
+        // The hostname (and with it the route and the public URL) belongs to the name, the image namespace to the owner: a replacement changes neither.
+        if (!string.Equals(prior.StartRequest.DeploymentName, request.DeploymentName, StringComparison.Ordinal)
+            || !string.Equals(prior.StartRequest.OwnerId, request.OwnerId, StringComparison.Ordinal))
+            throw new InvalidStartRequestException(["A replacement keeps the deployment's name and owner."]);
+
+        // Judged on the NEW limits (the container being replaced is not counted twice); reserved at the larger of old and new until the end, because a rollback needs the old room.
+        using var reservation = await capacity.AdmitAsync(request, ContainerManager.ClampLimits(request, opts), attempt, alsoReserve: ContainerManager.ClampLimits(prior.StartRequest, opts));
+
+        registry.BeginProvisioning(request);   // a placeholder without a container: never health-checked, never restarted, reported as Starting
+
+        try
+        {
+            var started = await containers.StartAsync(request, attempt);
+            await caddy.UpsertRouteAsync(id, request.DeploymentName, started.ContainerIp, request.Port, attempt);   // same route id: replaced in place
+            if (!registry.CompleteProvisioning(id, started.ContainerId, started.ContainerIp))
+                throw new DeploymentStoppingException(id);
+
+            return new StartResponse
+            {
+                DeploymentId = id,
+                ContainerId = started.ContainerId,
+                PublicUrl = $"https://{request.DeploymentName}.{opts.PublicDomain}",
+                AppliedMemoryMb = started.Applied.MemoryMb,
+                AppliedCpuCores = started.Applied.CpuCores,
+                AppliedDiskMb = started.Applied.DiskMb,
+                AppliedPidsLimit = started.Applied.PidsLimit,
+            };
+        }
+        catch (Exception ex)
+        {
+            var byDelete = deleteCts.IsCancellationRequested;
+            var (restored, problem) = await RollBackReplacementAsync(prior, mayRestart: !byDelete && !registry.IsStopping(id), deleteCts.Token);
+
+            if (byDelete) throw ex is OperationCanceledException ? ex : new OperationCanceledException("The replacement was cancelled by a delete of the same deployment.", ex, deleteCts.Token);
+            if (ex is OperationCanceledException) throw;   // the caller went away; the previous container is back (or recorded as Failed) before it learns
+            throw new ReplaceFailedException(ex, restored, problem);
+        }
+    }
+
+    /// <summary>
+    /// Puts back what a failed replacement attempt took away, under the deployment's lock. Returns whether the previous container runs again, and why not otherwise.
+    /// 1. Whatever container the attempt left under the deployment's name (not the previous one) is removed; the network, Caddy's attachment and the route are left.
+    /// 2. If the previous container is still there and running (the attempt failed before it removed it) it simply stays: the placeholder gives way to the previous entry.
+    /// 3. Otherwise, unless a delete is under way, the previous request is started again and routed, and registered with the NEW container's ID.
+    /// 4. If that fails too, the deployment is recorded as Failed with NO container and its route is removed (nothing may keep pointing at an address that is gone).
+    /// </summary>
+    private async Task<(bool Restored, string? Problem)> RollBackReplacementAsync(DeploymentState prior, bool mayRestart, CancellationToken deleteToken)
+    {
+        var id = prior.DeploymentId;
+
+        using (var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        {
+            try
+            {
+                var current = await containers.FindContainerAsync(id, cleanup.Token);
+                var isPrevious = current is not null && prior.ContainerId.Length > 0 && string.Equals(current.Id, prior.ContainerId, StringComparison.Ordinal);
+                if (current is not null && !isPrevious)
+                    await containers.RemoveContainerAsync(id, cleanup.Token);
+
+                if (isPrevious && current!.Running)
+                {
+                    registry.AbortProvisioning(id, prior);   // never touched: the previous entry is true again
+                    logger.LogWarning("Replacement of deployment {DeploymentId} failed before the previous container was touched; it keeps running.", id);
+                    return (true, null);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Replacement of deployment {DeploymentId} failed and the clean-up of what it left could not be completed", id);
+                registry.MarkFailedWithoutContainer(id, prior.StartRequest, "A replacement failed and the previous container could not be confirmed.", prior.RestartCount);
+                return (false, $"clean-up failed: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        if (!mayRestart)
+        {
+            registry.MarkFailedWithoutContainer(id, prior.StartRequest, "The replacement was cancelled by a delete.", prior.RestartCount);
+            return (false, "a delete of the deployment is in progress");
+        }
+
+        using var restoreCts = CancellationTokenSource.CreateLinkedTokenSource(deleteToken);
+        restoreCts.CancelAfter(options.Value.ReplaceRollbackTimeout);
+        var previous = prior.StartRequest;
+        try
+        {
+            registry.BeginProvisioning(previous);   // the placeholder carries the previous request again
+            var restored = await containers.StartAsync(previous, restoreCts.Token);
+            try
+            {
+                await caddy.UpsertRouteAsync(id, previous.DeploymentName, restored.ContainerIp, previous.Port, restoreCts.Token);
+                if (!registry.CompleteProvisioning(id, restored.ContainerId, restored.ContainerIp))
+                    throw new DeploymentStoppingException(id);
+            }
+            catch
+            {
+                await TryRemoveContainerAsync(id);
+                throw;
+            }
+
+            logger.LogWarning("Replacement of deployment {DeploymentId} failed; the previous configuration was started again.", id);
+            return (true, null);
+        }
+        catch (Exception restoreFailure)
+        {
+            logger.LogError(restoreFailure, "Replacement of deployment {DeploymentId} failed and the previous container could not be restored; the health checker will keep trying.", id);
+            registry.MarkFailedWithoutContainer(id, previous, "A replacement failed and the previous configuration could not be restored.", prior.RestartCount);
+            try { await caddy.RemoveRouteAsync(id, CancellationToken.None); }
+            catch (Exception routeFailure) { logger.LogError(routeFailure, "The route of {DeploymentId} could not be removed after a failed restoration; the reconciler will retry", id); }
+            return (false, $"{restoreFailure.GetType().Name}: {restoreFailure.Message}");
+        }
+    }
+
+    private async Task TryRemoveContainerAsync(string deploymentId)
+    {
+        try { await containers.RemoveContainerAsync(deploymentId, CancellationToken.None); }
+        catch (Exception ex) { logger.LogError(ex, "Removing the container of {DeploymentId} after a failed replacement also failed; the reconciler will retry", deploymentId); }
     }
 
     /// <summary>Deletes a deployment: container stopped first (it can no longer be re-exposed), then the route, the container, Caddy's attachment and the network.</summary>

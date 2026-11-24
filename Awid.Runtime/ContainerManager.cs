@@ -325,6 +325,24 @@ public sealed partial class ContainerManager(
         await networks.RemoveNetworkAsync(deploymentId, ct);
     }
 
+    /// <summary>The container that carries the deployment's name right now (its ID and whether it runs), or null when there is none. Read-only.</summary>
+    public async Task<ContainerRef?> FindContainerAsync(string deploymentId, CancellationToken ct)
+    {
+        try
+        {
+            var inspect = await docker.Containers.InspectContainerAsync(ContainerName(TenantNaming.RequireDeploymentId(deploymentId)), ct);
+            return new ContainerRef(inspect.ID, inspect.State?.Running == true);
+        }
+        catch (DockerContainerNotFoundException) { return null; }
+    }
+
+    /// <summary>
+    /// Removes the deployment's container (and its anonymous volumes) and NOTHING else: the tenant network, Caddy's attachment and the route stay. For the replacement of a
+    /// deployment, which keeps its network; <see cref="StopAsync"/> is the teardown. Idempotent.
+    /// </summary>
+    public Task RemoveContainerAsync(string deploymentId, CancellationToken ct) =>
+        RemoveIfExistsAsync(ContainerName(TenantNaming.RequireDeploymentId(deploymentId)), ct);
+
     /// <summary>Every managed container (running or not) with what a reconciler needs, taken from Docker's labels and list output.</summary>
     public async Task<IReadOnlyList<ManagedContainer>> ListManagedContainersAsync(CancellationToken ct)
     {
@@ -510,6 +528,9 @@ public sealed partial class ContainerManager(
         return net.IPAddress;
     }
 }
+
+/// <summary>A container as Docker has it under a deployment's name.</summary>
+public sealed record ContainerRef(string Id, bool Running);
 
 /// <summary>What Docker says about one managed container.</summary>
 public sealed record ManagedContainer(string ContainerId, string DeploymentId, string? DeploymentName, int? Port, bool Running, string? Ip)

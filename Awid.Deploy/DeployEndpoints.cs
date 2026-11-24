@@ -19,6 +19,7 @@ public static class DeployEndpoints
             .AddEndpointFilter<GatewayTokenAuthFilter>();
 
         group.MapPost("/deployments", CreateDeploymentAsync);
+        group.MapPut("/deployments/{id}", UpdateDeploymentAsync);
         group.MapGet("/deployments", ListDeploymentsAsync);
         group.MapGet("/deployments/{id}", GetDeploymentAsync);
         group.MapDelete("/deployments/{id}", DeleteDeploymentAsync);
@@ -143,18 +144,19 @@ public static class DeployEndpoints
                 await repo.UpdateAppliedLimitsAsync(deploymentId, startResponse.AppliedMemoryMb, startResponse.AppliedCpuCores, startResponse.AppliedDiskMb, ct);
 
             await repo.UpdateStatusAsync(deploymentId, DeploymentRepository.StatusStarting, null, ct);
+            await repo.MarkCreationCompletedAsync(deploymentId, DateTimeOffset.UtcNow, ct);   // the first start is over: from now on the deployment can be updated
 
             logger.LogInformation("User {UserId} created deployment {DeploymentId} ({Name}) → {Url}",
                 identity.UserId, deploymentId, body.Name, startResponse.PublicUrl);
 
-            return Results.Created($"/api/deploy/deployments/{deploymentId}", new DeploymentResponse
+            return Results.Created($"/api/deploy/deployments/{deploymentId}", WithConfiguration(new DeploymentResponse
             {
                 DeploymentId = deploymentId,
                 Name = body.Name,
                 PublicUrl = startResponse.PublicUrl,
                 Status = "starting",
                 CreatedAt = record.CreatedAt,
-            });
+            }, record));
         }
         catch (RuntimeException ex)
         {
@@ -213,6 +215,150 @@ public static class DeployEndpoints
 
     private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max];
 
+    /// <summary>The response with the deployment's configuration (see <see cref="DeploymentResponse"/>). While an update is in progress the row already holds the NEW configuration (the status says "updating").</summary>
+    private static DeploymentResponse WithConfiguration(DeploymentResponse response, Deployment d) => response with
+    {
+        ImageRef = d.ImageRef, Port = d.Port, MemoryMb = d.MemoryMb, CpuCores = d.CpuCores, DiskMb = d.DiskMb, HealthCheckPath = d.HealthCheckPath,
+        EnvVarNames = EnvironmentNames(d.EnvVarsJson),
+    };
+
+    /// <summary>The names, sorted, of the environment variables in the stored JSON; never a value. Unreadable JSON has no names.</summary>
+    private static string[] EnvironmentNames(string json)
+    {
+        try { return (JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? []).Keys.Order(StringComparer.Ordinal).ToArray(); }
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>
+    /// Updates a deployment in place: the same ID, name and public URL, a new image and configuration. The request is the creation request (the same fields, the same validation, the
+    /// same entitlement clamping); the name must be the deployment's own (names are immutable). The previous configuration is kept until the update has succeeded, a failed update
+    /// restores it, and a failed update never deletes the deployment or frees its slot: only <see cref="DeleteDeploymentAsync"/> does. 200: the new version runs (it may still be
+    /// starting). Every failure says that the previous version is (being) restored; 409 also for a deployment that is still being created, already being updated, or deleted.
+    /// The work after the update has begun runs to its end even when the caller goes away (a 30-second proxy timeout must not leave an update half done): look at the status.
+    /// </summary>
+    private static async Task<IResult> UpdateDeploymentAsync(
+        string id,
+        CreateDeploymentRequest body,
+        HttpContext http,
+        CoreApiClient coreApi,
+        IRuntimeClient runtime,
+        IDeploymentRepository repo,
+        DeploymentUpdater updater,
+        IOptions<DeployOptions> options,
+        IHostApplicationLifetime lifetime,
+        ILogger<CreateDeploymentRequest> logger,
+        CancellationToken ct)
+    {
+        var identity = ExtractIdentity(http);
+        if (identity is null) return Results.Unauthorized();
+        if (!identity.EmailVerified)
+        {
+            // Explicit: Results.Forbid() needs an authentication scheme, which this service does not have (it would answer 500).
+            return Results.Json(new ProblemDetails { Title = "Email not verified", Detail = "Please verify your email address before updating a deployment.", Status = 403 }, statusCode: 403);
+        }
+
+        // The same field checks as a creation, before anything is read or written.
+        var ownerId = identity.UserId.ToString("D");
+        var problems = RequestValidator.ValidateFields(body.Name, body.Port, body.ImageRef, ownerId, body.MemoryMb, body.CpuCores, body.DiskMb,
+            RuntimePidsLimit, body.HealthCheckPath, body.EnvVars, new RuntimeOptions { AcrHostname = options.Value.AcrHostname });
+        if (problems.Count > 0)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = [.. problems] }, title: "Invalid deployment request", statusCode: 400);
+
+        // Somebody else's deployment is indistinguishable from none.
+        var deployment = await repo.GetAsync(id, ct);
+        if (deployment is null || deployment.UserId != identity.UserId)
+            return Results.NotFound();
+
+        if (!string.Equals(body.Name, deployment.Name, StringComparison.Ordinal))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["name"] = [$"The name of a deployment cannot be changed (it is '{deployment.Name}'). Create a new deployment to use another name."] },
+                title: "Invalid deployment request", statusCode: 400);
+        }
+
+        var entitlements = await coreApi.GetEntitlementsAsync(identity.UserId, ct);
+        if (entitlements is null)
+        {
+            return Results.Json(new ProblemDetails
+            {
+                Title = "Beta access required",
+                Detail = "Deploy is currently in private beta. Request access at awid.tech/deploy.",
+                Status = 403,
+            }, statusCode: 403);
+        }
+
+        // Checked BEFORE the update begins: an unreachable Runtime Manager is refused with nothing recorded.
+        if (!await runtime.IsAvailableAsync(ct))
+        {
+            return Results.Json(new ProblemDetails
+            {
+                Title = "Runtime Manager unavailable",
+                Detail = "The deployment runtime is temporarily unavailable. Please try again. Your deployment was not changed.",
+                Status = 503,
+            }, statusCode: 503);
+        }
+
+        ct.ThrowIfCancellationRequested();   // the last point at which the caller can still say no
+
+        var next = new DeploymentConfig(
+            body.ImageRef, body.Port,
+            Math.Min(body.MemoryMb, entitlements.MaxMemoryMb), Math.Min(body.CpuCores, entitlements.MaxCpuCores), Math.Min(body.DiskMb, entitlements.MaxDiskMb),
+            body.HealthCheckPath, JsonSerializer.Serialize(body.EnvVars));
+
+        // From here on the update runs to its end whatever the caller does; only the shutdown of this process interrupts it.
+        var outcome = await updater.UpdateAsync(identity.UserId, id, deployment.Name, next, lifetime.ApplicationStopping);
+
+        switch (outcome.Kind)
+        {
+            case UpdateKind.Updated:
+                logger.LogInformation("User {UserId} updated deployment {DeploymentId} ({Name}) → {Url}", identity.UserId, id, deployment.Name, deployment.PublicUrl);
+                var updated = await repo.GetAsync(id, CancellationToken.None);   // for the time the update was recorded; the row read above is from before it
+                return Results.Ok(WithConfiguration(new DeploymentResponse
+                {
+                    DeploymentId = id,
+                    Name = deployment.Name,
+                    PublicUrl = deployment.PublicUrl,
+                    Status = "starting",
+                    CreatedAt = deployment.CreatedAt,
+                    UpdatedAt = updated?.UpdatedAt,
+                }, updated ?? deployment));
+
+            case UpdateKind.Refused:
+                return outcome.Begin switch
+                {
+                    UpdateBeginOutcome.NotFound => Results.NotFound(),
+                    UpdateBeginOutcome.NotActive => Results.Problem("This deployment has been deleted or is being deleted.", statusCode: 409, title: "Deployment deleted"),
+                    UpdateBeginOutcome.StillCreating => Results.Problem("This deployment is still being created. Try again in a moment.", statusCode: 409, title: "Deployment still starting"),
+                    _ => Results.Problem("Another update of this deployment is still in progress. Check its status and try again.", statusCode: 409, title: "Update in progress"),
+                };
+
+            case UpdateKind.Deleted:
+                return Results.Problem("The deployment was deleted while it was being updated.", statusCode: 409, title: "Deployment deleted");
+
+            case UpdateKind.Unresolved:
+                logger.LogError(outcome.Failure, "Update of deployment {DeploymentId} for user {UserId} could not be resolved yet.", id, identity.UserId);
+                return Results.Problem("The update did not finish. The previous version is being restored automatically; check the deployment's status.", statusCode: 500, title: "Update did not finish");
+        }
+
+        // A failure the Runtime Manager answered (or none): the user is told what they can act on, and what became of the running version.
+        var ex = outcome.Failure as RuntimeException;
+        var restored = outcome.Kind switch
+        {
+            UpdateKind.NothingChanged => "Your deployment was not changed.",
+            UpdateKind.RolledBack => "Your previous version was restored and is running.",
+            _ => "Your previous version could not be restored yet; it is being retried automatically. Check the deployment's status.",
+        };
+        var (status, title, detail) = ex?.StatusCode switch
+        {
+            System.Net.HttpStatusCode.UnprocessableEntity => (422, "Update refused", ex.Detail ?? "The image is not acceptable."),
+            System.Net.HttpStatusCode.BadGateway => (502, "Image pull failed", "The image could not be pulled from the registry. Check that it exists in your namespace and the digest is correct."),
+            System.Net.HttpStatusCode.ServiceUnavailable => (503, "Runtime unavailable", "The deployment runtime cannot take this update right now. Please try again later."),
+            System.Net.HttpStatusCode.Conflict => (409, "Deployment busy", "The deployment is being changed by something else. Please try again."),
+            System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed => (409, "Deployment not running", "The runtime does not hold this deployment right now, so it cannot be updated."),
+            _ => (500, "Update failed", "The update failed. Please try again."),
+        };
+        return Results.Problem($"{detail} {restored}", statusCode: status, title: title);
+    }
+
     private static async Task<IResult> ListDeploymentsAsync(
         HttpContext http,
         IDeploymentRepository repo,
@@ -237,14 +383,18 @@ public static class DeployEndpoints
             }
             catch { /* use persisted status */ }
 
-            responses.Add(new DeploymentResponse
+            // While an update runs, what the Runtime Manager reports (a container being replaced) is not the deployment's status.
+            if (d.UpdateStartedAt is not null) status = DeploymentRepository.StatusUpdating;
+
+            responses.Add(WithConfiguration(new DeploymentResponse
             {
                 DeploymentId = d.DeploymentId,
                 Name = d.Name,
                 PublicUrl = d.PublicUrl,
                 Status = status,
                 CreatedAt = d.CreatedAt,
-            });
+                UpdatedAt = d.UpdatedAt,
+            }, d));
         }
 
         return Results.Ok(responses);
@@ -283,16 +433,19 @@ public static class DeployEndpoints
         }
         catch { /* use persisted values */ }
 
-        return Results.Ok(new DeploymentResponse
+        if (deployment.UpdateStartedAt is not null && deployment.StoppedAt is null) status = DeploymentRepository.StatusUpdating;
+
+        return Results.Ok(WithConfiguration(new DeploymentResponse
         {
             DeploymentId = id,
             Name = deployment.Name,
             PublicUrl = deployment.PublicUrl,
             Status = status,
             CreatedAt = deployment.CreatedAt,
+            UpdatedAt = deployment.UpdatedAt,
             RestartCount = restartCount,
             LastError = lastError,
-        });
+        }, deployment));
     }
 
     private static async Task<IResult> GetDeploymentLogsAsync(
@@ -397,6 +550,23 @@ public sealed record DeploymentResponse
     public required string PublicUrl { get; init; }
     public required string Status { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>
+    /// When the last in-place update COMPLETED (null until the first one). It changes only when an update succeeds - not when one begins, fails or is rolled back - so a client that
+    /// lost the answer to its update (a timeout) can tell, once the status is no longer "updating", whether its update took effect: this value moved.
+    /// </summary>
+    public DateTimeOffset? UpdatedAt { get; init; }
+
     public int? RestartCount { get; init; }
     public string? LastError { get; init; }
+
+    // What the deployment is configured to run: read-only, so that a client can show the resources and prefill an update (which replaces the whole configuration).
+    // The values of the environment variables are secrets and are NEVER returned; only their names are.
+    public string? ImageRef { get; init; }
+    public int? Port { get; init; }
+    public int? MemoryMb { get; init; }
+    public double? CpuCores { get; init; }
+    public int? DiskMb { get; init; }
+    public string? HealthCheckPath { get; init; }
+    public IReadOnlyList<string>? EnvVarNames { get; init; }
 }

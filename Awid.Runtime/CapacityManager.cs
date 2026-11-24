@@ -41,7 +41,7 @@ public sealed class CapacityManager(ContainerManager containers, KeyedLocks lock
     /// Admits the deployment or throws <see cref="CapacityException"/>. The returned reservation must be disposed when the start has finished.
     /// Fails closed: when Docker cannot be read the deployment is refused.
     /// </summary>
-    public async Task<IDisposable> AdmitAsync(StartRequest request, AppliedLimits limits, CancellationToken ct)
+    public async Task<IDisposable> AdmitAsync(StartRequest request, AppliedLimits limits, CancellationToken ct, AppliedLimits? alsoReserve = null)
     {
         var o = options.Value;
         if (ConfigurationProblem() is { } problem) throw new CapacityException(problem);
@@ -85,7 +85,10 @@ public sealed class CapacityManager(ContainerManager containers, KeyedLocks lock
             logger.LogWarning("CapacityMode=TestingUnlimited: capacity limits {Missing} are not set and are NOT enforced. This is for isolated testing only.", string.Join(", ", o.Capacity.Missing()));
         }
 
-        lock (_sync) _reservations[request.DeploymentId] = new ManagedUsage(request.DeploymentId, limits.MemoryMb, limits.CpuCores, limits.DiskMb);
+        // A replacement (alsoReserve = the limits of what runs now) may have to put the previous container back, so until it has finished it reserves the larger of the two
+        // per resource; admission itself was judged on the new limits only (the old container is the one being replaced).
+        var toReserve = alsoReserve is null ? limits : new AppliedLimits(Math.Max(limits.MemoryMb, alsoReserve.MemoryMb), Math.Max(limits.CpuCores, alsoReserve.CpuCores), Math.Max(limits.DiskMb, alsoReserve.DiskMb), limits.PidsLimit);
+        lock (_sync) _reservations[request.DeploymentId] = new ManagedUsage(request.DeploymentId, toReserve.MemoryMb, toReserve.CpuCores, toReserve.DiskMb);
         return new Reservation(this, request.DeploymentId);
     }
 

@@ -24,6 +24,13 @@ public sealed class Deployment
     public required DateTimeOffset CreatedAt { get; set; }
 
     /// <summary>
+    /// Set when the FIRST start of this deployment is over (the create handler saw the Runtime Manager finish it, or the reconciliation saw the deployment past its start);
+    /// null while it is still being created. An update is refused while it is null: the Runtime Manager would be asked to replace something that is not there yet.
+    /// Rows that existed before this column was added were given their <see cref="CreatedAt"/>.
+    /// </summary>
+    public DateTimeOffset? CreationCompletedAt { get; set; }
+
+    /// <summary>
     /// Set when the deployment is no longer WANTED: the user deleted it, its start failed, or the reconciler found nothing behind it. Null while active.
     /// This records intent only; the container, route and network are gone only when <see cref="DeleteConfirmedAt"/> is set.
     /// </summary>
@@ -51,4 +58,23 @@ public sealed class Deployment
 
     /// <summary>Last time usage was reported to the Core API. Used to avoid duplicate reporting.</summary>
     public DateTimeOffset? LastUsageReportedAt { get; set; }
+
+    // ---- Update state (see DeploymentRepository.TryBeginUpdateAsync) -------------------------
+    // An update replaces the configuration of a wanted deployment IN PLACE: its ID, name, public URL and creation time never change, and it never
+    // stops counting against the user's limit (StoppedAt is not touched by any update transition). The state machine is
+    //   idle --begin--> updating --complete--> idle      (the new configuration stays)
+    //                           \--rollback--> idle      (the previous configuration is restored)
+    // "updating" is the marker UpdateStartedAt, NOT only Status, because reconciliation copies the runtime's status over Status.
+
+    /// <summary>Counts the updates that were begun; the value a begun update was given is the token its complete or rollback must present (a stale handler cannot finish a newer update).</summary>
+    public int Revision { get; set; }
+
+    /// <summary>When the last update COMPLETED. Null until then (CreatedAt is the first start).</summary>
+    public DateTimeOffset? UpdatedAt { get; set; }
+
+    /// <summary>Set while an update is in progress, null otherwise. While it is set the row already holds the NEW configuration and <see cref="PreviousConfigJson"/> holds the one to roll back to.</summary>
+    public DateTimeOffset? UpdateStartedAt { get; set; }
+
+    /// <summary>The configuration to restore if the update fails (a <see cref="DeploymentConfig"/> as JSON, environment included, so as sensitive as <see cref="EnvVarsJson"/>: stored, never returned to callers). Null when no update is in progress.</summary>
+    public string? PreviousConfigJson { get; set; }
 }

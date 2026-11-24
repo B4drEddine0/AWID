@@ -66,6 +66,25 @@ public sealed class ReconciliationServiceTests
         Assert.Empty(runtime.StopCalls);
     }
 
+    [Theory]
+    [InlineData(DeploymentStatus.Running, true)]
+    [InlineData(DeploymentStatus.Failed, true)]
+    [InlineData(DeploymentStatus.CrashLooping, true)]
+    [InlineData(DeploymentStatus.Starting, false)]
+    public async Task A_deployment_the_runtime_reports_past_its_start_is_marked_as_created_even_if_the_create_handler_died(DeploymentStatus reported, bool marked)
+    {
+        // The Deploy API restarted in the middle of a create: the row has no marker, so it could never be updated. Starting is the one status that still means "in flight".
+        var (svc, repo, runtime, clock) = CreateSut();
+        var row = Starting("orphaned-create", clock, TimeSpan.FromMinutes(1));
+        row.CreationCompletedAt = null;
+        repo.Seed(row);
+        runtime.SetStatus("orphaned-create", RuntimeStatus("orphaned-create", reported));
+
+        await svc.ReconcileAsync(CancellationToken.None);
+
+        Assert.Equal(marked, repo.Find("orphaned-create")!.CreationCompletedAt is not null);
+    }
+
     [Fact]
     public async Task A_start_the_runtime_reports_as_Starting_is_left_alone_however_old_it_is()
     {

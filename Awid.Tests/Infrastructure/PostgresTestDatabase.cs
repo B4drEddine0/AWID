@@ -23,6 +23,18 @@ public sealed class PostgresFactAttribute : FactAttribute
     }
 }
 
+/// <summary>The data-driven form of <see cref="PostgresFactAttribute"/>: skipped (not passed) without AWID_TEST_POSTGRES.</summary>
+public sealed class PostgresTheoryAttribute : TheoryAttribute
+{
+    public PostgresTheoryAttribute()
+    {
+        if (string.IsNullOrEmpty(PostgresTestDatabase.AdminConnectionString))
+        {
+            Skip = "Set AWID_TEST_POSTGRES to run PostgreSQL integration tests.";
+        }
+    }
+}
+
 /// <summary>A uniquely named, throwaway database per test.</summary>
 public sealed class PostgresTestDatabase : IAsyncDisposable
 {

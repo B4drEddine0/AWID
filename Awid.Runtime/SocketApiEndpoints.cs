@@ -16,6 +16,50 @@ public static class SocketApiEndpoints
         IOptions<RuntimeOptions> options,
         ILogger logger)
     {
+        // The status a start or a replacement failure is reported with. One place, so a start and a replacement can never answer the same failure differently.
+        IResult MapStartFailure(Exception failure, string deploymentId, CancellationToken ct)
+        {
+            switch (failure)
+            {
+                case InvalidStartRequestException ex:
+                    return Results.BadRequest(new { error = "Invalid start request", problems = ex.Problems });
+                case DeploymentNotFoundException ex:
+                    return Results.NotFound(new { error = ex.Message });
+                case DeploymentExistsException or DeploymentStoppingException or DeploymentDeletedException or DeploymentNotReplaceableException:
+                    return Results.Conflict(new { error = failure.Message });
+                case FirewallNotVerifiedException ex:
+                    logger.LogError(ex, "Refusing to start deployment {DeploymentId}: firewall not verified", deploymentId);
+                    return Results.Problem(ex.Message, statusCode: 503);
+                case CapacityException ex:
+                    logger.LogWarning("Refusing to start deployment {DeploymentId}: {Reason}", deploymentId, ex.Message);
+                    return Results.Problem(ex.Message, statusCode: 503);
+                case ImageStorageException ex:
+                    logger.LogWarning("Refusing to start deployment {DeploymentId}: {Reason}", deploymentId, ex.Message);
+                    return Results.Problem(ex.Message, statusCode: 503);
+                case ImagePolicyException ex:
+                    logger.LogWarning("Refusing to start deployment {DeploymentId}: {Reason}", deploymentId, ex.Message);
+                    return Results.Problem(ex.Message, statusCode: 422);
+                case ImagePullException ex:
+                    logger.LogWarning("Image pull failed for deployment {DeploymentId}: {Reason}", deploymentId, ex.Message);
+                    return Results.Problem(ex.Message, statusCode: 502);
+                case RegistryCredentialException ex:
+                    logger.LogError("Registry credential problem starting deployment {DeploymentId}: {Reason}", deploymentId, ex.Message);
+                    return Results.Problem("The registry credential of the Runtime Manager is unusable; see its log.", statusCode: 503);
+                case AppliedConfigurationException ex:
+                    logger.LogError(ex, "Docker did not apply the requested configuration for deployment {DeploymentId}", deploymentId);
+                    return Results.Problem(ex.Message, statusCode: 500);
+                case OperationCanceledException when !ct.IsCancellationRequested:
+                    // Not the caller's cancellation: a delete of this deployment cancelled the start. Nothing is left behind.
+                    return Results.Conflict(new { error = "The start was cancelled by a delete of the same deployment." });
+                case BridgeNameCollisionException or NetworkConfigurationException or CaddyClient.HostnameInUseException:
+                    logger.LogError(failure, "Network conflict starting deployment {DeploymentId}", deploymentId);
+                    return Results.Problem(failure.Message, statusCode: 409);
+                default:
+                    logger.LogError(failure, "Failed to start deployment {DeploymentId}", deploymentId);
+                    return Results.Problem(failure.Message, statusCode: 500);
+            }
+        }
+
         // POST /deployments  — start a container
         app.MapPost("/deployments", async (StartRequest request, CancellationToken ct) =>
         {
@@ -29,63 +73,37 @@ public static class SocketApiEndpoints
                 var response = await deployments.StartAsync(request, ct);
                 return Results.Created($"/deployments/{request.DeploymentId}", response);
             }
-            catch (InvalidStartRequestException ex)
+            catch (Exception ex)
             {
-                return Results.BadRequest(new { error = "Invalid start request", problems = ex.Problems });
+                return MapStartFailure(ex, request.DeploymentId, ct);
             }
-            catch (Exception ex) when (ex is DeploymentExistsException or DeploymentStoppingException or DeploymentDeletedException)
+        });
+
+        // PUT /deployments/{id}  — replace the container of a deployment this Runtime Manager holds (same ID, hostname, route and network). 200 with the start response.
+        // A failure after the replacement changed something carries X-Awid-Rolled-Back: true when the previous container runs again, false when it could not be restored
+        // (the deployment is then recorded as Failed and the health checker keeps trying to start the previous configuration). A refusal before anything changed (400, 404, 409, 503)
+        // carries no header; the Deploy API reads any other failure without the header as "unknown", not as "nothing changed".
+        app.MapPut("/deployments/{id}", async (string id, StartRequest request, CancellationToken ct) =>
+        {
+            if (!TenantNaming.IsValidDeploymentId(id)) return Results.BadRequest(new { error = "Invalid deployment ID" });
+            if (!string.Equals(id, request.DeploymentId, StringComparison.Ordinal))
+                return Results.BadRequest(new { error = "Invalid start request", problems = new[] { "The deployment ID in the body is not the one in the path." } });
+            var problems = RequestValidator.Validate(request, options.Value);
+            if (problems.Count > 0)
+                return Results.BadRequest(new { error = "Invalid start request", problems });
+
+            try
             {
-                return Results.Conflict(new { error = ex.Message });
+                return Results.Ok(await deployments.ReplaceAsync(request, ct));
             }
-            catch (FirewallNotVerifiedException ex)
+            catch (ReplaceFailedException ex)
             {
-                logger.LogError(ex, "Refusing to start deployment {DeploymentId}: firewall not verified", request.DeploymentId);
-                return Results.Problem(ex.Message, statusCode: 503);
-            }
-            catch (CapacityException ex)
-            {
-                logger.LogWarning("Refusing to start deployment {DeploymentId}: {Reason}", request.DeploymentId, ex.Message);
-                return Results.Problem(ex.Message, statusCode: 503);
-            }
-            catch (ImageStorageException ex)
-            {
-                logger.LogWarning("Refusing to start deployment {DeploymentId}: {Reason}", request.DeploymentId, ex.Message);
-                return Results.Problem(ex.Message, statusCode: 503);
-            }
-            catch (ImagePolicyException ex)
-            {
-                logger.LogWarning("Refusing to start deployment {DeploymentId}: {Reason}", request.DeploymentId, ex.Message);
-                return Results.Problem(ex.Message, statusCode: 422);
-            }
-            catch (ImagePullException ex)
-            {
-                logger.LogWarning("Image pull failed for deployment {DeploymentId}: {Reason}", request.DeploymentId, ex.Message);
-                return Results.Problem(ex.Message, statusCode: 502);
-            }
-            catch (RegistryCredentialException ex)
-            {
-                logger.LogError("Registry credential problem starting deployment {DeploymentId}: {Reason}", request.DeploymentId, ex.Message);
-                return Results.Problem("The registry credential of the Runtime Manager is unusable; see its log.", statusCode: 503);
-            }
-            catch (AppliedConfigurationException ex)
-            {
-                logger.LogError(ex, "Docker did not apply the requested configuration for deployment {DeploymentId}", request.DeploymentId);
-                return Results.Problem(ex.Message, statusCode: 500);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                // Not the caller's cancellation: a delete of this deployment cancelled the start. Nothing is left behind.
-                return Results.Conflict(new { error = "The start was cancelled by a delete of the same deployment." });
-            }
-            catch (Exception ex) when (ex is BridgeNameCollisionException or NetworkConfigurationException or CaddyClient.HostnameInUseException)
-            {
-                logger.LogError(ex, "Network conflict starting deployment {DeploymentId}", request.DeploymentId);
-                return Results.Problem(ex.Message, statusCode: 409);
+                logger.LogError(ex, "Replacement of deployment {DeploymentId} failed ({Outcome})", id, ex.RolledBack ? "the previous container runs again" : "the previous container could not be restored: " + ex.RestoreProblem);
+                return new RollbackHeaderResult(MapStartFailure(ex.InnerException ?? ex, id, ct), ex.RolledBack);
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Failed to start deployment {DeploymentId}", request.DeploymentId);
-                return Results.Problem(ex.Message, statusCode: 500);
+                return MapStartFailure(ex, id, ct);
             }
         });
 
@@ -239,5 +257,17 @@ public static class SocketApiEndpoints
                 ? Results.Ok(new { status = "ok", firewall = "verified" })
                 : Results.Json(new { status = "degraded", firewall = verdict.Reason }, statusCode: 503);
         });
+    }
+}
+
+/// <summary>Sets <c>X-Awid-Rolled-Back</c> on the response of a failed replacement, then lets the wrapped result write the rest.</summary>
+internal sealed class RollbackHeaderResult(IResult inner, bool rolledBack) : IResult
+{
+    public const string HeaderName = "X-Awid-Rolled-Back";
+
+    public Task ExecuteAsync(HttpContext httpContext)
+    {
+        httpContext.Response.Headers[HeaderName] = rolledBack ? "true" : "false";
+        return inner.ExecuteAsync(httpContext);
     }
 }

@@ -168,6 +168,9 @@ public sealed class RuntimeOptions
 
     /// <summary>Consecutive restart failures before marking the deployment as CrashLooping.</summary>
     public int RestartFailuresBeforeCrashLoop { get; set; } = 5;
+
+    /// <summary>How long the restoration of the previous container may take after a failed replacement (it includes an image pull). A delete of the deployment still cuts it short.</summary>
+    public TimeSpan ReplaceRollbackTimeout { get; set; } = TimeSpan.FromMinutes(5);
 }
 
 public enum CapacityMode

@@ -17,6 +17,8 @@ namespace Awid.Deploy;
 ///   <item>DB active, Runtime does not know it otherwise → the deployment is gone or its start never completed. The row is NOT simply marked stopped: it
 ///         becomes "deleting" (a start that never completed: "failed") through the same durable path as a user's delete, so anything a late start leaves behind is
 ///         removed and confirmed by <see cref="DeletionRetryService"/>.</item>
+///   <item>An update in progress ("updating") → never deleted, restarted or re-labelled. One that nobody runs any more (the Deploy API died in the middle) is first rolled
+///         back by <see cref="DeploymentUpdater.RecoverInterruptedAsync"/>: the previous configuration is put back on the Runtime Manager and on the row.</item>
 ///   <item>Runtime unreachable → leave unchanged (Runtime may be starting).</item>
 /// </list>
 /// </summary>
@@ -172,17 +174,37 @@ public sealed class ReconciliationService(
                 logger.LogWarning(ex, "ReconciliationService: the orphan sweep could not run; the status reconciliation goes on.");
             }
 
+            // Then the updates the Deploy API died in the middle of: the previous configuration is put back (on the Runtime Manager, then on the row) BEFORE the status rules
+            // below look at the row, so a deployment whose update was interrupted is never mistaken for one that is gone.
+            try
+            {
+                var resolved = await scope.ServiceProvider.GetRequiredService<DeploymentUpdater>().RecoverInterruptedAsync(ct);
+                if (resolved > 0) logger.LogWarning("ReconciliationService: {Count} interrupted update(s) rolled back.", resolved);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "ReconciliationService: the recovery of interrupted updates could not run; the status reconciliation goes on.");
+            }
+
             var active = await repo.GetAllActiveAsync(ct);
             if (active.Count == 0) return;
 
             logger.LogInformation("ReconciliationService: reconciling {Count} active deployments.", active.Count);
 
-            int orphaned = 0, updated = 0, inFlight = 0, recovered = 0;
+            int orphaned = 0, updated = 0, inFlight = 0, recovered = 0, updating = 0;
             foreach (var deployment in active)
             {
                 ct.ThrowIfCancellationRequested();
                 try
                 {
+                    // An update owns the row (and the container it replaces) until it completes or rolls back: the Runtime Manager's momentary view of a deployment that is being
+                    // replaced is not a reason to delete, restart or re-label it. An update that nobody runs any more was handled above (or is retried at the next pass).
+                    if (deployment.UpdateStartedAt is not null)
+                    {
+                        updating++;
+                        continue;
+                    }
+
                     var status = await runtime.GetStatusAsync(deployment.DeploymentId, ct);
                     var now = time.GetUtcNow();
 
@@ -209,6 +231,11 @@ public sealed class ReconciliationService(
                     {
                         var runtimeStatus = status.Status.ToString().ToLowerInvariant();
 
+                        // The Runtime Manager reports a start that is still in flight as Starting (and a delete as Stopping). Any other status means the first start is over -
+                        // also when the create handler died before it could say so (a Deploy API restart), which would otherwise leave the deployment un-updatable.
+                        if (deployment.CreationCompletedAt is null && status.Status is not (DeploymentStatus.Starting or DeploymentStatus.Stopping))
+                            await repo.MarkCreationCompletedAsync(deployment.DeploymentId, now, ct);
+
                         if (status.Status == DeploymentStatus.Running) _recoveryAttempts.Remove(deployment.DeploymentId);   // seen healthy: the count starts over
 
                         // The database still wants it and the Runtime Manager reports it STOPPED (its container exists but is not running: a VM or Docker restart, a crash).
@@ -234,8 +261,8 @@ public sealed class ReconciliationService(
             }
 
             logger.LogInformation(
-                "ReconciliationService: complete. {Updated} status updates, {Orphaned} orphaned deployments queued for cleanup, {InFlight} starts in flight, {Recovered} stopped deployments started again.",
-                updated, orphaned, inFlight, recovered);
+                "ReconciliationService: complete. {Updated} status updates, {Orphaned} orphaned deployments queued for cleanup, {InFlight} starts in flight, {Recovered} stopped deployments started again, {Updating} updates in progress left alone.",
+                updated, orphaned, inFlight, recovered, updating);
         }
         catch (OperationCanceledException) { /* shutting down */ }
         catch (Exception ex)

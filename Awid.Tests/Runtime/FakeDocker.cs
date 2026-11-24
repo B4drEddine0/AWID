@@ -236,6 +236,8 @@ public sealed class FakeDocker
                     _ => throw new NotSupportedException(_kind),
                 };
             }
+            if (_owner.AnswerGates.TryGetValue(name, out var voidGate) && method.ReturnType == typeof(Task))
+                return AfterGateVoid(voidGate);   // a call without a result (a container removal): it has taken effect, its answer waits
             if (_owner.AnswerGates.TryGetValue(name, out var answerGate) && method.ReturnType.IsGenericType && method.ReturnType.GetGenericTypeDefinition() == typeof(Task<>))
                 return typeof(DockerProxy).GetMethod(nameof(AfterGate), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.MakeGenericMethod(method.ReturnType.GetGenericArguments()[0]).Invoke(null, [answerGate, result]);
             return Wrap(method.ReturnType, result, _owner.MethodLatency.TryGetValue(name, out var methodLatency) ? methodLatency : _owner.Latency);
@@ -251,6 +253,8 @@ public sealed class FakeDocker
         }
 
         private static async Task<T> AfterGate<T>(Func<Task> gate, T value) { await gate(); return value; }
+
+        private static async Task AfterGateVoid(Func<Task> gate) { await gate(); }
 
         private static async Task<T> After<T>(TimeSpan delay, T value) { await Task.Delay(delay); return value; }
 

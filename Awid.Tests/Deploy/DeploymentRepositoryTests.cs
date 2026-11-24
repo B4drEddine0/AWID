@@ -549,6 +549,488 @@ public sealed class DeploymentRepositoryTests
         var row = await f.Repo.GetAsync("lim1", CancellationToken.None);
         Assert.Equal((128, 0.5, 256), (row!.MemoryMb, row.CpuCores, row.DiskMb));
     }
+
+    // ---- In-place updates (Stage 1) ---------------------------------------------------
+
+    private static readonly DateTimeOffset T0 = new(2026, 11, 23, 12, 0, 0, TimeSpan.Zero);
+
+    private const string OldImage = "registry/app@sha256:aaaa";
+    private const string NewImage = "registry/app@sha256:bbbb";
+
+    /// <summary>A running deployment with a recognisable configuration (so a restore is distinguishable from a no-op).</summary>
+    private static Deployment Live(Guid userId, string id) => new()
+    {
+        DeploymentId = id, UserId = userId, Name = "my-app", ImageRef = OldImage, PublicUrl = "https://my-app.awid.tech",
+        Status = DeploymentRepository.StatusRunning, CreatedAt = T0.AddDays(-3),
+        Port = 8080, MemoryMb = 256, CpuCores = 0.25, DiskMb = 512, HealthCheckPath = "/health", EnvVarsJson = "{\"MODE\":\"old\"}",
+        CreationCompletedAt = T0.AddDays(-3),
+    };
+
+    private static DeploymentConfig Next(string image = NewImage) => new(image, 9090, 512, 0.5, 1024, "/ready", "{\"MODE\":\"new\"}");
+
+    private static DeploymentConfig OldConfig() => new(OldImage, 8080, 256, 0.25, 512, "/health", "{\"MODE\":\"old\"}");
+
+    private static async Task<(Guid User, string Id)> SeedLiveAsync(RepoFixture f, string id = "up1", int maxDeployments = 1)
+    {
+        var user = Guid.NewGuid();
+        Assert.True(await f.Repo.TryCreateAsync(Live(user, id), maxDeployments, CancellationToken.None));
+        return (user, id);
+    }
+
+    private static DeploymentConfig ConfigOf(Deployment d) => DeploymentConfig.From(d);
+
+    [PostgresFact]
+    public async Task Begin_saves_the_old_configuration_writes_the_new_one_and_never_touches_identity_or_the_quota_columns()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+
+        var result = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0, CancellationToken.None);
+
+        Assert.Equal(UpdateBeginOutcome.Started, result.Outcome);
+        Assert.Equal(1, result.Revision);
+        Assert.Equal(OldConfig(), result.Previous);
+        var row = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal(Next(), ConfigOf(row));                                          // intent first: the row holds what was asked for
+        Assert.Equal(OldConfig(), DeploymentConfig.TryParse(row.PreviousConfigJson)); // and the way back
+        Assert.Equal(DeploymentRepository.StatusUpdating, row.Status);
+        Assert.Equal(T0.ToUnixTimeSeconds(), row.UpdateStartedAt!.Value.ToUnixTimeSeconds());
+        Assert.Equal(1, row.Revision);
+        Assert.Null(row.UpdatedAt);
+        Assert.Null(row.LastError);
+        // The deployment stays the same deployment, and still counts against the limit.
+        Assert.Equal((id, user, "my-app", "https://my-app.awid.tech"), (row.DeploymentId, row.UserId, row.Name, row.PublicUrl));
+        Assert.Equal(T0.AddDays(-3).ToUnixTimeSeconds(), row.CreatedAt.ToUnixTimeSeconds());
+        Assert.Null(row.StoppedAt);
+        Assert.Null(row.DeleteConfirmedAt);
+        Assert.Equal(1, await f.Repo.CountActiveForUserAsync(user, CancellationToken.None));
+    }
+
+    [PostgresFact]
+    public async Task Begin_is_refused_while_the_first_start_is_still_in_progress_and_accepted_once_it_is_over()
+    {
+        await using var f = await CreateRepoAsync();
+        var user = Guid.NewGuid();
+        var creating = Live(user, "creating");
+        creating.Status = DeploymentRepository.StatusStarting;
+        creating.CreationCompletedAt = null;                                              // what the create handler inserts
+        Assert.True(await f.Repo.TryCreateAsync(creating, 5, CancellationToken.None));
+
+        var refused = await f.Repo.TryBeginUpdateAsync("creating", user, Next(), T0, CancellationToken.None);
+
+        Assert.Equal(UpdateBeginOutcome.StillCreating, refused.Outcome);
+        var row = (await f.Repo.GetAsync("creating", CancellationToken.None))!;
+        Assert.Equal(OldConfig(), ConfigOf(row));                                         // nothing was written
+        Assert.Equal((DeploymentRepository.StatusStarting, 0, null), (row.Status, row.Revision, row.UpdateStartedAt));
+        Assert.Null(row.PreviousConfigJson);
+
+        await f.Repo.MarkCreationCompletedAsync("creating", T0, CancellationToken.None);
+        await f.Repo.MarkCreationCompletedAsync("creating", T0.AddHours(1), CancellationToken.None);   // idempotent: set once
+        var after = (await f.Repo.GetAsync("creating", CancellationToken.None))!;
+        Assert.Equal(T0.ToUnixTimeSeconds(), after.CreationCompletedAt!.Value.ToUnixTimeSeconds());
+        Assert.Equal((DeploymentRepository.StatusStarting, (DateTimeOffset?)null), (after.Status, after.StoppedAt));   // the marker touches nothing else
+
+        Assert.Equal(UpdateBeginOutcome.Started, (await f.Repo.TryBeginUpdateAsync("creating", user, Next(), T0.AddMinutes(1), CancellationToken.None)).Outcome);
+    }
+
+    [PostgresFact]
+    public async Task Marking_a_creation_as_completed_neither_frees_nor_takes_a_quota_slot()
+    {
+        await using var f = await CreateRepoAsync();
+        var user = Guid.NewGuid();
+        var creating = Live(user, "c1");
+        creating.CreationCompletedAt = null;
+        Assert.True(await f.Repo.TryCreateAsync(creating, 1, CancellationToken.None));
+
+        await f.Repo.MarkCreationCompletedAsync("c1", T0, CancellationToken.None);
+
+        Assert.Equal(1, await f.Repo.CountActiveForUserAsync(user, CancellationToken.None));
+    }
+
+    [PostgresFact]
+    public async Task Begin_for_a_missing_deployment_or_another_users_deployment_is_not_found_and_changes_nothing()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+
+        Assert.Equal(UpdateBeginOutcome.NotFound, (await f.Repo.TryBeginUpdateAsync("nope", user, Next(), T0, CancellationToken.None)).Outcome);
+        Assert.Equal(UpdateBeginOutcome.NotFound, (await f.Repo.TryBeginUpdateAsync(id, Guid.NewGuid(), Next(), T0, CancellationToken.None)).Outcome);
+
+        var row = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal(OldConfig(), ConfigOf(row));
+        Assert.Equal(DeploymentRepository.StatusRunning, row.Status);
+        Assert.Null(row.UpdateStartedAt);
+        Assert.Equal(0, row.Revision);
+    }
+
+    [PostgresTheory]
+    [InlineData("stopped")]
+    [InlineData("deleting")]
+    [InlineData("failed-start")]
+    public async Task Begin_for_a_deployment_that_is_no_longer_wanted_is_refused_and_changes_nothing(string how)
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f, maxDeployments: 5);
+        var (status, confirm) = how switch
+        {
+            "stopped" => (DeploymentRepository.StatusStopped, true),
+            "deleting" => (DeploymentRepository.StatusDeleting, false),
+            _ => (DeploymentRepository.StatusFailed, false),
+        };
+        await f.Repo.RequestDeletionAsync(id, T0, status, "gone", CancellationToken.None);
+        if (confirm) await f.Repo.MarkDeleteConfirmedAsync(id, T0, CancellationToken.None);
+        var before = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+
+        var result = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0.AddMinutes(1), CancellationToken.None);
+
+        Assert.Equal(UpdateBeginOutcome.NotActive, result.Outcome);
+        var after = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal(ConfigOf(before), ConfigOf(after));
+        Assert.Equal((before.Status, before.Revision, before.StoppedAt, before.UpdateStartedAt, before.PreviousConfigJson),
+                     (after.Status, after.Revision, after.StoppedAt, after.UpdateStartedAt, after.PreviousConfigJson));
+    }
+
+    [PostgresFact]
+    public async Task A_second_begin_while_an_update_is_in_progress_is_refused_and_keeps_the_first_updates_state()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        await f.Repo.TryBeginUpdateAsync(id, user, Next(NewImage), T0, CancellationToken.None);
+
+        var second = await f.Repo.TryBeginUpdateAsync(id, user, Next("registry/app@sha256:cccc"), T0.AddMinutes(1), CancellationToken.None);
+
+        Assert.Equal(UpdateBeginOutcome.AlreadyUpdating, second.Outcome);
+        var row = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal(NewImage, row.ImageRef);                                                   // the first update's target, not overwritten
+        Assert.Equal(OldConfig(), DeploymentConfig.TryParse(row.PreviousConfigJson));           // the way back is still the ORIGINAL, not the first update's target
+        Assert.Equal(1, row.Revision);
+    }
+
+    [PostgresFact]
+    public async Task Concurrent_begins_of_the_same_deployment_let_exactly_one_start_and_the_row_holds_that_ones_target()
+    {
+        const int contenders = 8;
+        var testDb = await PostgresTestDatabase.CreateAsync();
+        try
+        {
+            await using (var db0 = PostgresDeployDatabase.Open(testDb.ConnectionString))
+            {
+                await db0.Database.MigrateAsync();
+                Assert.True(await new DeploymentRepository(db0).TryCreateAsync(Live(Guid.Parse("11111111-1111-1111-1111-111111111111"), "race"), 1, CancellationToken.None));
+            }
+
+            var user = Guid.Parse("11111111-1111-1111-1111-111111111111");
+            var barrier = new Barrier(contenders);
+            var tasks = Enumerable.Range(0, contenders).Select(i => Task.Run(async () =>
+            {
+                await using var db = PostgresDeployDatabase.Open(testDb.ConnectionString);
+                barrier.SignalAndWait();
+                var image = $"registry/app@sha256:{i:x4}";
+                return (Image: image, Result: await new DeploymentRepository(db).TryBeginUpdateAsync("race", user, Next(image), T0.AddSeconds(i), CancellationToken.None));
+            })).ToArray();
+
+            var results = await Task.WhenAll(tasks);
+
+            var winners = results.Where(r => r.Result.Outcome == UpdateBeginOutcome.Started).ToList();
+            Assert.Single(winners);
+            Assert.All(results.Where(r => r.Result.Outcome != UpdateBeginOutcome.Started), r => Assert.Equal(UpdateBeginOutcome.AlreadyUpdating, r.Result.Outcome));
+            await using var verify = PostgresDeployDatabase.Open(testDb.ConnectionString);
+            var row = (await new DeploymentRepository(verify).GetAsync("race", CancellationToken.None))!;
+            Assert.Equal(winners[0].Image, row.ImageRef);
+            Assert.Equal(OldConfig(), DeploymentConfig.TryParse(row.PreviousConfigJson));
+            Assert.Equal(1, row.Revision);
+        }
+        finally
+        {
+            await testDb.DisposeAsync();
+        }
+    }
+
+    [PostgresFact]
+    public async Task Complete_keeps_the_new_configuration_drops_the_saved_one_and_leaves_the_quota_slot_taken()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        var begin = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0, CancellationToken.None);
+
+        var done = await f.Repo.CompleteUpdateAsync(id, begin.Revision, T0.AddMinutes(2), DeploymentRepository.StatusStarting, CancellationToken.None);
+
+        Assert.True(done);
+        var row = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal(Next(), ConfigOf(row));
+        Assert.Equal(DeploymentRepository.StatusStarting, row.Status);
+        Assert.Null(row.UpdateStartedAt);
+        Assert.Null(row.PreviousConfigJson);
+        Assert.Null(row.LastError);
+        Assert.Equal(T0.AddMinutes(2).ToUnixTimeSeconds(), row.UpdatedAt!.Value.ToUnixTimeSeconds());
+        Assert.Equal(1, row.Revision);
+        Assert.Null(row.StoppedAt);
+        Assert.False(await f.Repo.TryCreateAsync(Live(user, "another"), 1, CancellationToken.None));   // the slot is still taken
+    }
+
+    [PostgresFact]
+    public async Task Rollback_restores_every_part_of_the_old_configuration_and_never_frees_the_quota_slot()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        var begin = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0, CancellationToken.None);
+
+        var rolledBack = await f.Repo.RollbackUpdateAsync(id, begin.Revision, DeploymentRepository.StatusStarting, "image pull failed", CancellationToken.None);
+
+        Assert.True(rolledBack);
+        var row = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal(OldConfig(), ConfigOf(row));                                     // image, port, limits, health path AND environment
+        Assert.Equal(DeploymentRepository.StatusStarting, row.Status);
+        Assert.Equal("image pull failed", row.LastError);
+        Assert.Null(row.UpdateStartedAt);
+        Assert.Null(row.PreviousConfigJson);
+        Assert.Null(row.UpdatedAt);                                                   // nothing was updated
+        Assert.Equal(1, row.Revision);                                                // the attempt happened; the token is spent
+        Assert.Equal((id, user, "my-app", "https://my-app.awid.tech"), (row.DeploymentId, row.UserId, row.Name, row.PublicUrl));
+        Assert.Null(row.StoppedAt);
+        Assert.Null(row.DeleteConfirmedAt);
+        Assert.Equal(1, await f.Repo.CountActiveForUserAsync(user, CancellationToken.None));
+        Assert.False(await f.Repo.TryCreateAsync(Live(user, "another"), 1, CancellationToken.None));
+        Assert.Empty(await f.Repo.GetPendingDeletionsAsync(10, CancellationToken.None));   // and nothing is queued for deletion
+    }
+
+    [PostgresFact]
+    public async Task A_failed_update_can_be_followed_by_a_new_one_which_gets_the_next_revision()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        var first = await f.Repo.TryBeginUpdateAsync(id, user, Next("registry/app@sha256:dead"), T0, CancellationToken.None);
+        await f.Repo.RollbackUpdateAsync(id, first.Revision, DeploymentRepository.StatusRunning, "boom", CancellationToken.None);
+
+        var second = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0.AddMinutes(5), CancellationToken.None);
+
+        Assert.Equal(UpdateBeginOutcome.Started, second.Outcome);
+        Assert.Equal(2, second.Revision);
+        Assert.Equal(OldConfig(), second.Previous);                                    // the previous configuration is the restored one
+        Assert.True(await f.Repo.CompleteUpdateAsync(id, 2, T0.AddMinutes(6), DeploymentRepository.StatusStarting, CancellationToken.None));
+        Assert.Equal(Next(), ConfigOf((await f.Repo.GetAsync(id, CancellationToken.None))!));
+    }
+
+    [PostgresFact]
+    public async Task Complete_and_rollback_do_nothing_when_no_update_is_in_progress()
+    {
+        await using var f = await CreateRepoAsync();
+        var (_, id) = await SeedLiveAsync(f);
+        var before = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+
+        Assert.False(await f.Repo.CompleteUpdateAsync(id, 0, T0, DeploymentRepository.StatusRunning, CancellationToken.None));
+        Assert.False(await f.Repo.RollbackUpdateAsync(id, 0, DeploymentRepository.StatusRunning, "x", CancellationToken.None));
+        Assert.False(await f.Repo.CompleteUpdateAsync("nope", 1, T0, DeploymentRepository.StatusRunning, CancellationToken.None));
+        Assert.False(await f.Repo.RollbackUpdateAsync("nope", 1, DeploymentRepository.StatusRunning, "x", CancellationToken.None));
+
+        var after = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal((before.Status, before.LastError, before.UpdatedAt, before.Revision), (after.Status, after.LastError, after.UpdatedAt, after.Revision));
+        Assert.Equal(ConfigOf(before), ConfigOf(after));
+    }
+
+    [PostgresFact]
+    public async Task A_finished_update_cannot_be_finished_again_in_either_direction()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        var begin = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0, CancellationToken.None);
+        Assert.True(await f.Repo.CompleteUpdateAsync(id, begin.Revision, T0.AddMinutes(1), DeploymentRepository.StatusStarting, CancellationToken.None));
+
+        Assert.False(await f.Repo.CompleteUpdateAsync(id, begin.Revision, T0.AddMinutes(2), DeploymentRepository.StatusRunning, CancellationToken.None));
+        Assert.False(await f.Repo.RollbackUpdateAsync(id, begin.Revision, DeploymentRepository.StatusFailed, "late", CancellationToken.None));   // a late rollback must not undo a success
+
+        var row = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal(Next(), ConfigOf(row));
+        Assert.Equal(DeploymentRepository.StatusStarting, row.Status);
+        Assert.Null(row.LastError);
+        Assert.Equal(T0.AddMinutes(1).ToUnixTimeSeconds(), row.UpdatedAt!.Value.ToUnixTimeSeconds());
+    }
+
+    [PostgresFact]
+    public async Task A_stale_handler_cannot_finish_a_newer_update()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        var first = await f.Repo.TryBeginUpdateAsync(id, user, Next("registry/app@sha256:1111"), T0, CancellationToken.None);
+        await f.Repo.RollbackUpdateAsync(id, first.Revision, DeploymentRepository.StatusRunning, "recovered by the reconciliation", CancellationToken.None);
+        var second = await f.Repo.TryBeginUpdateAsync(id, user, Next("registry/app@sha256:2222"), T0.AddMinutes(10), CancellationToken.None);
+
+        // The first update's handler wakes up late, holding revision 1.
+        Assert.False(await f.Repo.CompleteUpdateAsync(id, first.Revision, T0.AddMinutes(11), DeploymentRepository.StatusStarting, CancellationToken.None));
+        Assert.False(await f.Repo.RollbackUpdateAsync(id, first.Revision, DeploymentRepository.StatusFailed, "stale", CancellationToken.None));
+
+        var row = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal("registry/app@sha256:2222", row.ImageRef);
+        Assert.Equal(DeploymentRepository.StatusUpdating, row.Status);
+        Assert.NotNull(row.UpdateStartedAt);
+        Assert.Equal(second.Revision, row.Revision);
+        Assert.True(await f.Repo.CompleteUpdateAsync(id, second.Revision, T0.AddMinutes(12), DeploymentRepository.StatusStarting, CancellationToken.None));   // the real owner still can
+    }
+
+    [PostgresFact]
+    public async Task A_delete_requested_during_an_update_wins_and_a_late_complete_or_rollback_cannot_bring_the_deployment_back()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        var begin = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0, CancellationToken.None);
+        await f.Repo.RequestDeletionAsync(id, T0.AddMinutes(1), DeploymentRepository.StatusDeleting, null, CancellationToken.None);
+
+        Assert.False(await f.Repo.CompleteUpdateAsync(id, begin.Revision, T0.AddMinutes(2), DeploymentRepository.StatusRunning, CancellationToken.None));
+        Assert.False(await f.Repo.RollbackUpdateAsync(id, begin.Revision, DeploymentRepository.StatusRunning, "x", CancellationToken.None));
+
+        var row = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal(DeploymentRepository.StatusDeleting, row.Status);
+        Assert.NotNull(row.StoppedAt);
+        Assert.Equal(0, await f.Repo.CountActiveForUserAsync(user, CancellationToken.None));
+        Assert.Contains(await f.Repo.GetPendingDeletionsAsync(10, CancellationToken.None), d => d.DeploymentId == id);   // the delete still goes ahead
+        Assert.Empty(await f.Repo.GetInterruptedUpdatesAsync(T0.AddHours(1), 10, CancellationToken.None));             // and is not mistaken for an interrupted update
+    }
+
+    [PostgresFact]
+    public async Task A_status_write_during_an_update_changes_nothing_and_works_again_after_it()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        var begin = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0, CancellationToken.None);
+
+        await f.Repo.UpdateStatusAsync(id, DeploymentRepository.StatusRunning, "reconciliation copied the runtime's momentary status", CancellationToken.None);
+
+        var during = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.Equal(DeploymentRepository.StatusUpdating, during.Status);
+        Assert.Null(during.LastError);
+
+        await f.Repo.CompleteUpdateAsync(id, begin.Revision, T0.AddMinutes(1), DeploymentRepository.StatusStarting, CancellationToken.None);
+        await f.Repo.UpdateStatusAsync(id, DeploymentRepository.StatusRunning, null, CancellationToken.None);
+        Assert.Equal(DeploymentRepository.StatusRunning, (await f.Repo.GetAsync(id, CancellationToken.None))!.Status);
+    }
+
+    [PostgresFact]
+    public async Task A_rollback_whose_saved_configuration_is_unreadable_throws_and_leaves_the_marker_for_someone_to_see()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        var begin = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0, CancellationToken.None);
+        await using (var db = PostgresDeployDatabase.Open(f.ConnectionString))
+            await db.Database.ExecuteSqlRawAsync("UPDATE deployments SET previous_config_json = '{{\"imageRef\":null}}'");   // doubled braces: ExecuteSqlRaw formats its text
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Repo.RollbackUpdateAsync(id, begin.Revision, DeploymentRepository.StatusRunning, "x", CancellationToken.None));
+
+        var row = (await f.Repo.GetAsync(id, CancellationToken.None))!;
+        Assert.NotNull(row.UpdateStartedAt);
+        Assert.Equal(NewImage, row.ImageRef);                    // nothing was guessed at
+        Assert.Contains(await f.Repo.GetInterruptedUpdatesAsync(T0.AddHours(1), 10, CancellationToken.None), d => d.DeploymentId == id);
+    }
+
+    [PostgresFact]
+    public async Task A_very_long_error_does_not_make_the_rollback_fail()
+    {
+        await using var f = await CreateRepoAsync();
+        var (user, id) = await SeedLiveAsync(f);
+        var begin = await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0, CancellationToken.None);
+
+        Assert.True(await f.Repo.RollbackUpdateAsync(id, begin.Revision, DeploymentRepository.StatusRunning, new string('e', 10_000), CancellationToken.None));
+
+        Assert.Equal(2000, (await f.Repo.GetAsync(id, CancellationToken.None))!.LastError!.Length);
+    }
+
+    [PostgresFact]
+    public async Task Interrupted_updates_are_the_wanted_ones_that_began_before_the_cut_off_oldest_first_and_limited()
+    {
+        await using var f = await CreateRepoAsync();
+        var user = Guid.NewGuid();
+        foreach (var (id, minute) in new[] { ("i-c", 30), ("i-a", 10), ("i-b", 20), ("i-new", 55) })
+        {
+            Assert.True(await f.Repo.TryCreateAsync(Live(user, id), 10, CancellationToken.None));
+            await f.Repo.TryBeginUpdateAsync(id, user, Next(), T0.AddMinutes(minute), CancellationToken.None);
+        }
+        Assert.True(await f.Repo.TryCreateAsync(Live(user, "idle"), 10, CancellationToken.None));   // never updated
+
+        var found = await f.Repo.GetInterruptedUpdatesAsync(T0.AddMinutes(40), 10, CancellationToken.None);
+        var limited = await f.Repo.GetInterruptedUpdatesAsync(T0.AddMinutes(40), 2, CancellationToken.None);
+
+        Assert.Equal(["i-a", "i-b", "i-c"], found.Select(d => d.DeploymentId).ToArray());
+        Assert.Equal(["i-a", "i-b"], limited.Select(d => d.DeploymentId).ToArray());
+    }
+
+    [PostgresFact]
+    public async Task The_update_migration_adds_the_columns_and_the_partial_index_and_the_model_matches_it()
+    {
+        await using var f = await CreateRepoAsync();
+        await using var db = PostgresDeployDatabase.Open(f.ConnectionString);
+
+        Assert.False(db.Database.HasPendingModelChanges(), "the model snapshot does not match the entity model");
+        Assert.Contains("20261123120000_AddDeploymentUpdates", await db.Database.GetAppliedMigrationsAsync());
+        var columns = await db.Database.SqlQueryRaw<string>("SELECT column_name AS \"Value\" FROM information_schema.columns WHERE table_name = 'deployments'").ToListAsync();
+        Assert.Contains("revision", columns);
+        Assert.Contains("updated_at", columns);
+        Assert.Contains("update_started_at", columns);
+        Assert.Contains("previous_config_json", columns);
+        Assert.Contains("creation_completed_at", columns);
+        var indexes = await db.Database.SqlQueryRaw<string>("SELECT indexname AS \"Value\" FROM pg_indexes WHERE tablename = 'deployments'").ToListAsync();
+        Assert.Contains("ix_deployments_update_in_progress", indexes);
+        Assert.Contains("ix_deployments_pending_delete", indexes);                    // the earlier index is still there
+        Assert.DoesNotContain(indexes, i => i.Contains("name", StringComparison.OrdinalIgnoreCase));   // and no unique-name index was added (not decided yet)
+    }
+
+    [PostgresFact]
+    public async Task The_update_migration_leaves_existing_rows_as_they_were_and_can_be_reverted()
+    {
+        var testDb = await PostgresTestDatabase.CreateAsync();
+        try
+        {
+            const string previous = "20261116120000_AddDeleteConfirmation";
+            await using var db = PostgresDeployDatabase.Open(testDb.ConnectionString);
+            var migrator = Microsoft.EntityFrameworkCore.Infrastructure.AccessorExtensions.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>(db);
+
+            await migrator.MigrateAsync(previous);                                        // the schema production has today
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO deployments (deployment_id, user_id, name, image_ref, public_url, status, created_at, restart_count, port, memory_mb, cpu_cores, disk_mb, health_check_path, env_vars_json) " +
+                "VALUES ('old-row', gen_random_uuid(), 'legacy', 'r/a@sha256:1', 'https://legacy.awid.tech', 'running', now(), 0, 8080, 256, 0.25, 512, '/health', '{{}}')");
+
+            await migrator.MigrateAsync();                                                // up
+
+            var repo = new DeploymentRepository(db);
+            var row = (await repo.GetAsync("old-row", CancellationToken.None))!;
+            Assert.Equal((0, null, null, null, "running", null), (row.Revision, row.UpdatedAt, row.UpdateStartedAt, row.PreviousConfigJson, row.Status, row.StoppedAt));
+            Assert.Equal(row.CreatedAt.ToUnixTimeSeconds(), row.CreationCompletedAt!.Value.ToUnixTimeSeconds());                 // an existing deployment counts as created
+            Assert.Equal(UpdateBeginOutcome.Started, (await repo.TryBeginUpdateAsync("old-row", row.UserId, Next(), T0, CancellationToken.None)).Outcome);   // an existing deployment can be updated
+
+            await migrator.MigrateAsync(previous);                                        // down
+            var columns = await db.Database.SqlQueryRaw<string>("SELECT column_name AS \"Value\" FROM information_schema.columns WHERE table_name = 'deployments'").ToListAsync();
+            Assert.DoesNotContain("revision", columns);
+            Assert.DoesNotContain("previous_config_json", columns);
+            Assert.DoesNotContain("update_started_at", columns);
+            Assert.DoesNotContain("updated_at", columns);
+            Assert.DoesNotContain("creation_completed_at", columns);
+            Assert.Equal(1, await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM deployments WHERE deployment_id = 'old-row'").SingleAsync());
+        }
+        finally
+        {
+            await testDb.DisposeAsync();
+        }
+    }
+
+    // ---- DeploymentConfig (no database) -----------------------------------------------
+
+    [Fact]
+    public void A_configuration_round_trips_through_its_json()
+    {
+        Assert.Equal(Next(), DeploymentConfig.TryParse(Next().ToJson()));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("not json")]
+    [InlineData("{}")]
+    [InlineData("{\"imageRef\":null,\"port\":1,\"memoryMb\":1,\"cpuCores\":1,\"diskMb\":1,\"healthCheckPath\":\"/\",\"envVarsJson\":\"{}\"}")]
+    [InlineData("{\"imageRef\":\"\",\"port\":1,\"memoryMb\":1,\"cpuCores\":1,\"diskMb\":1,\"healthCheckPath\":\"/\",\"envVarsJson\":\"{}\"}")]
+    [InlineData("{\"imageRef\":\"i\",\"port\":1,\"memoryMb\":1,\"cpuCores\":1,\"diskMb\":1,\"healthCheckPath\":null,\"envVarsJson\":\"{}\"}")]
+    public void A_saved_configuration_that_is_missing_or_incomplete_is_never_accepted(string? json)
+    {
+        Assert.Null(DeploymentConfig.TryParse(json));
+    }
 }
 
 // ---- Test infrastructure for the Deploy DB ------------------------------------------

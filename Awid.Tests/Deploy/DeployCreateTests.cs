@@ -94,6 +94,35 @@ public sealed class DeployCreateTests
     }
 
     [Fact]
+    public async Task A_created_deployment_is_marked_as_created_only_once_its_start_has_finished()
+    {
+        await using var app = DeployApp.Start();
+        var observedDuringStart = new List<DateTimeOffset?>();
+        app.Runtime.StartBehavior = (request, _) =>
+        {
+            observedDuringStart.Add(app.Repo.Find(request.DeploymentId)!.CreationCompletedAt);   // the row exists and is listed, but its first start is not over
+            return Task.FromResult(new Awid.Runtime.StartResponse { DeploymentId = request.DeploymentId, ContainerId = "c1", PublicUrl = "https://my-app.awid.tech" });
+        };
+
+        var response = await CreateAsync(app);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal([(DateTimeOffset?)null], observedDuringStart);
+        Assert.NotNull(Assert.Single(app.Repo.All).CreationCompletedAt);
+    }
+
+    [Fact]
+    public async Task A_failed_start_never_gets_the_marker()
+    {
+        await using var app = DeployApp.Start();
+        app.Runtime.StartBehavior = (_, _) => throw new RuntimeException("boom", System.Net.HttpStatusCode.InternalServerError);
+
+        await CreateAsync(app);
+
+        Assert.Null(Assert.Single(app.Repo.All).CreationCompletedAt);
+    }
+
+    [Fact]
     public async Task The_owner_is_never_taken_from_the_request_body()
     {
         await using var app = DeployApp.Start();

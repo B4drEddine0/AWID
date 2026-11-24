@@ -66,6 +66,23 @@ public sealed class DeploymentRegistry(TimeProvider? time = null)
         }
     }
 
+    /// <summary>
+    /// Records that the deployment is wanted, with this request, and has NO container: status Failed, no container ID and no address. The honest state after a replacement
+    /// failed and its previous container could not be brought back: nothing points at a container that does not exist, and the health checker (which treats a deployment
+    /// without a container as unhealthy) keeps trying to start this request, bounded by the restart limit. Ignored for a deployment that is being deleted.
+    /// </summary>
+    public void MarkFailedWithoutContainer(string deploymentId, StartRequest request, string reason, int restartCount)
+    {
+        lock (_sync)
+        {
+            if (_stopping.Contains(deploymentId)) return;
+            _deployments[deploymentId] = NewState(request, "", "", provisioning: false) with
+            {
+                Status = DeploymentStatus.Failed, LastError = reason, StartedAt = null, RestartCount = restartCount,
+            };
+        }
+    }
+
     public DeploymentState Register(StartRequest request, string containerId, string containerIp)
     {
         lock (_sync)

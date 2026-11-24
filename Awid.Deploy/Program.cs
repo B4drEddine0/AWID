@@ -57,6 +57,7 @@ builder.Services.AddScoped<CoreApiClient>();
 builder.Services.AddScoped<RuntimeClient>();
 builder.Services.AddScoped<DeletionConfirmer>();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddDeploymentUpdates();   // updates in place (PUT /deployments/{id}) and the recovery of interrupted ones
 builder.Services.AddScoped<IRuntimeClient>(sp => sp.GetRequiredService<RuntimeClient>());
 
 // ---- App -----------------------------------------------------------------------------

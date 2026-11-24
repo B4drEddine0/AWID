@@ -36,6 +36,10 @@ namespace Awid.Deploy.Data.Migrations
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("created_at");
 
+                b.Property<DateTimeOffset?>("CreationCompletedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("creation_completed_at");
+
                 b.Property<DateTimeOffset?>("DeleteConfirmedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("delete_confirmed_at");
@@ -84,6 +88,10 @@ namespace Awid.Deploy.Data.Migrations
                     .HasColumnType("integer")
                     .HasColumnName("port");
 
+                b.Property<string>("PreviousConfigJson")
+                    .HasColumnType("text")
+                    .HasColumnName("previous_config_json");
+
                 b.Property<string>("PublicUrl")
                     .IsRequired()
                     .HasMaxLength(512)
@@ -94,6 +102,10 @@ namespace Awid.Deploy.Data.Migrations
                     .HasColumnType("integer")
                     .HasColumnName("restart_count");
 
+                b.Property<int>("Revision")
+                    .HasColumnType("integer")
+                    .HasColumnName("revision");
+
                 b.Property<string>("Status")
                     .IsRequired()
                     .HasMaxLength(32)
@@ -103,6 +115,14 @@ namespace Awid.Deploy.Data.Migrations
                 b.Property<DateTimeOffset?>("StoppedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("stopped_at");
+
+                b.Property<DateTimeOffset?>("UpdateStartedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("update_started_at");
+
+                b.Property<DateTimeOffset?>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at");
 
                 b.Property<Guid>("UserId")
                     .HasColumnType("uuid")

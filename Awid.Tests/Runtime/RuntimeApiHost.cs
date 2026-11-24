@@ -43,6 +43,7 @@ internal sealed class RuntimeApiHost : IAsyncDisposable
     }
 
     public Task<HttpResponseMessage> PostAsync(StartRequest request) => Client.PostAsJsonAsync("deployments", request);
+    public Task<HttpResponseMessage> PutAsync(string id, StartRequest request) => Client.PutAsJsonAsync($"deployments/{id}", request);
     public Task<HttpResponseMessage> GetAsync(string id) => Client.GetAsync($"deployments/{id}");
     public Task<HttpResponseMessage> DeleteAsync(string id) => Client.DeleteAsync($"deployments/{id}");
 

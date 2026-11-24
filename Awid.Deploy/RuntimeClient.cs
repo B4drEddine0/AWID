@@ -37,6 +37,18 @@ public sealed class RuntimeClient(IHttpClientFactory httpClientFactory, IOptions
         return (await response.Content.ReadFromJsonAsync<StartResponse>(JsonOptions, ct))!;
     }
 
+    /// <summary>Replaces the container of a deployment (see <see cref="IRuntimeClient.ReplaceAsync"/>). Gets the same timeout as a start: it includes the image pull.</summary>
+    public async Task<StartResponse> ReplaceAsync(StartRequest request, CancellationToken ct)
+    {
+        using var response = await SendAsync("replace", options.Value.RuntimeStartTimeout, ct,
+            (client, token) => client.PutAsJsonAsync($"http://runtime/deployments/{request.DeploymentId}", request, JsonOptions, token));
+
+        if (!response.IsSuccessStatusCode)
+            throw await FailureAsync("replace", response, ct);
+
+        return (await response.Content.ReadFromJsonAsync<StartResponse>(JsonOptions, ct))!;
+    }
+
     /// <summary>Returns the current status of a deployment, or null if not found.</summary>
     public async Task<ContainerStatusResponse?> GetStatusAsync(string deploymentId, CancellationToken ct)
     {
@@ -142,7 +154,8 @@ public sealed class RuntimeClient(IHttpClientFactory httpClientFactory, IOptions
         }
         catch (JsonException) { /* not a problem document */ }
 
-        return new RuntimeException($"Runtime Manager rejected {what} request ({response.StatusCode}): {body}", response.StatusCode, detail);
+        bool? rolledBack = response.Headers.TryGetValues("X-Awid-Rolled-Back", out var values) && bool.TryParse(values.FirstOrDefault(), out var parsed) ? parsed : null;
+        return new RuntimeException($"Runtime Manager rejected {what} request ({response.StatusCode}): {body}", response.StatusCode, detail) { RolledBack = rolledBack };
     }
 
     /// <summary>Configures the named HTTP client to connect via the Runtime Manager Unix socket.</summary>
@@ -175,4 +188,8 @@ public sealed class RuntimeException(string message, HttpStatusCode? statusCode 
 
     /// <summary>The "detail" of the Runtime Manager's problem document, when it sent one.</summary>
     public string? Detail { get; } = detail;
+
+    /// <summary>Only for a failed replacement: true when the Runtime Manager changed something and the previous container runs again, false when it could not restore it, null when it did not say
+    /// (with a refusal status that means it changed nothing; otherwise nothing is known - see <see cref="IRuntimeClient.ReplaceAsync"/>).</summary>
+    public bool? RolledBack { get; init; }
 }

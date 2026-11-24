@@ -75,6 +75,15 @@ public sealed class DeployOptions
     /// </summary>
     public int RecoveryMaxAttempts { get; set; } = 5;
 
+    /// <summary>
+    /// An update whose marker is older than the Deploy API process is interrupted for certain. One that is younger is only treated as interrupted once it is older than this
+    /// (a process other than the one that began it, or a handler that vanished): it must be longer than an update at its slowest (an image pull, and a restore with another pull).
+    /// </summary>
+    public TimeSpan UpdateInterruptedAfter { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>How many reconciliation passes may fail to put an interrupted update's previous configuration back before the record is rolled back anyway (and marked failed).</summary>
+    public int UpdateRecoveryMaxAttempts { get; set; } = 3;
+
     /// <summary>Why the Gateway token digest is unusable (null when fine): it is required and must be exactly 64 hexadecimal characters (a SHA-256), not a raw token or a typo.</summary>
     public string? GatewayDeployServiceTokenSha256Problem() =>
         string.IsNullOrEmpty(GatewayDeployServiceTokenSha256) ? "is required"

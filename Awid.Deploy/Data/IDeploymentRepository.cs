@@ -35,4 +35,35 @@ public interface IDeploymentRepository
     Task MarkDeleteConfirmedAsync(string deploymentId, DateTimeOffset at, CancellationToken ct);
 
     Task UpdateLastUsageReportedAtAsync(string deploymentId, DateTimeOffset reportedAt, CancellationToken ct);
+
+    /// <summary>Records that the first start of the deployment is over (see <see cref="Deployment.CreationCompletedAt"/>). Idempotent: the time is set once.</summary>
+    Task MarkCreationCompletedAsync(string deploymentId, DateTimeOffset at, CancellationToken ct);
+
+    // ---- In-place updates ---------------------------------------------------------------
+    // An update never touches StoppedAt, so a failed update can neither delete the deployment nor free the user's limit slot.
+
+    /// <summary>
+    /// Records, atomically, that the deployment of <paramref name="userId"/> is being updated: saves its current configuration for a rollback, writes
+    /// <paramref name="next"/> as the configuration (intent first, as for a delete: a restart or a recovery during the update starts what was asked for), sets
+    /// the status to "updating" and returns the revision token. Refused (see <see cref="UpdateBeginOutcome"/>) for a deployment that does not exist or is
+    /// not the user's, is no longer wanted, is still being created, or is already being updated. Of two concurrent calls exactly one starts.
+    /// </summary>
+    Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig next, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>
+    /// The update succeeded: the new configuration stays, the saved one is dropped, the status becomes <paramref name="status"/>, the error is cleared and
+    /// <c>UpdatedAt</c> is set. False (and nothing changes) when this is not the update <paramref name="revision"/> identifies: it was already finished,
+    /// rolled back or superseded, or the deployment is no longer wanted.
+    /// </summary>
+    Task<bool> CompleteUpdateAsync(string deploymentId, int revision, DateTimeOffset at, string status, CancellationToken ct);
+
+    /// <summary>
+    /// The update failed: the saved configuration is restored, the marker is cleared, the status becomes <paramref name="status"/> and the error
+    /// <paramref name="lastError"/> is recorded. False (and nothing changes) in the same cases as <see cref="CompleteUpdateAsync"/>. Throws when the saved
+    /// configuration is unreadable (it is never guessed at; the marker stays so that the problem is seen).
+    /// </summary>
+    Task<bool> RollbackUpdateAsync(string deploymentId, int revision, string status, string? lastError, CancellationToken ct);
+
+    /// <summary>Updates that began before <paramref name="startedBefore"/> and were neither completed nor rolled back (the Deploy API died in the middle), oldest first. Only wanted deployments.</summary>
+    Task<List<Deployment>> GetInterruptedUpdatesAsync(DateTimeOffset startedBefore, int limit, CancellationToken ct);
 }
