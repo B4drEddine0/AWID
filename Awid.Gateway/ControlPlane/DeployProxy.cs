@@ -88,7 +88,9 @@ public sealed class DeployProxy(
             return;
         }
 
-        // Rate limit: prevent rapid container creation (POST /api/deploy/deployments only).
+        // Rate limit: prevent rapid container creation (POST /api/deploy/deployments) and rapid updates (PUT /api/deploy/deployments/{id}), each with its own per-user budget.
+        // After the CSRF, authentication and email checks, so that a request that would be refused anyway costs the user nothing; before anything is forwarded.
+        var isUpdate = HttpMethods.IsPut(method) && IsDeploymentItemPath(context.Request.Path);
         if (HttpMethods.IsPost(method)
             && context.Request.Path.Equals(DeploymentCreationPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -100,6 +102,18 @@ public sealed class DeployProxy(
                 context.Response.Headers.RetryAfter = "60";
                 context.Response.ContentType = "text/plain; charset=utf-8";
                 await context.Response.WriteAsync("Deployment creation rate limit exceeded. Try again in a minute.", context.RequestAborted);
+                return;
+            }
+        }
+        else if (isUpdate)
+        {
+            using var lease = deployRateLimiter.TryAcquireForUpdate(caller.UserId);
+            if (!lease.IsAcquired)
+            {
+                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                context.Response.Headers.RetryAfter = "60";
+                context.Response.ContentType = "text/plain; charset=utf-8";
+                await context.Response.WriteAsync("Deployment update rate limit exceeded. Try again in a minute.", context.RequestAborted);
                 return;
             }
         }
@@ -126,7 +140,8 @@ public sealed class DeployProxy(
 
         // Detect streaming (SSE / log tails) by content-type hint or Accept: text/event-stream.
         var isStreaming = context.Request.Headers.Accept.ToString().Contains("text/event-stream", StringComparison.OrdinalIgnoreCase);
-        var timeout = isStreaming ? StreamingTimeout : DefaultTimeout;
+        var isCreate = HttpMethods.IsPost(method) && context.Request.Path.Equals(DeploymentCreationPath, StringComparison.OrdinalIgnoreCase);
+        var timeout = TimeoutFor(isStreaming, isUpdate, opts, isCreate);
 
         // Build the upstream request.
         var upstreamPath = context.Request.Path.ToString();
@@ -180,16 +195,22 @@ public sealed class DeployProxy(
             }
         }
 
+        // What the update audit needs (see RecordUpdateAuditAsync): the status the Deploy API answered, or why there was no answer.
+        HttpStatusCode? upstreamStatus = null;
+        string? noAnswer = null;
+
         try
         {
             var http = httpClientFactory.CreateClient("deploy-proxy");
             var response = await http.SendAsync(upstream, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            upstreamStatus = response.StatusCode;
 
             // Redirects are never followed (the client is configured with AllowAutoRedirect = false) and never relayed: the Deploy API does not redirect, so a 3xx means
             // a misconfigured DEPLOY_API_URL (for example a plain-http or wrong-host address in front of it) and its Location would only leak the upstream address.
             if ((int)response.StatusCode is >= 300 and < 400 && response.StatusCode != HttpStatusCode.NotModified)
             {
                 _log.LogWarning("Deploy API answered {Status} (a redirect) for {Path}; check Gateway:DeployApiUrl", (int)response.StatusCode, upstreamPath);
+                upstreamStatus = HttpStatusCode.BadGateway;
                 context.Response.StatusCode = StatusCodes.Status502BadGateway;
                 return;
             }
@@ -217,25 +238,107 @@ public sealed class DeployProxy(
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
-            // Browser disconnected — normal.
+            // Browser disconnected — normal. (For an update the Deploy API carries on regardless: it never stops an update because its caller went away.)
+            noAnswer = "client_disconnected";
         }
         catch (OperationCanceledException)
         {
             // Timed out waiting for Deploy API.
+            noAnswer = "timeout";
             _log.LogWarning("Deploy proxy timed out for {Path}", upstreamPath);
             if (!context.Response.HasStarted)
             {
                 context.Response.StatusCode = StatusCodes.Status504GatewayTimeout;
+                if (isUpdate)
+                {
+                    // The request WAS forwarded (and is never repeated by the Gateway): the Deploy API finishes or rolls back the update by itself. Say so, and do not say "failed".
+                    context.Response.Headers.RetryAfter = "15";
+                    await context.Response.WriteAsJsonAsync(new
+                    {
+                        title = "The update is taking longer than expected",
+                        status = 504,
+                        detail = "The update was sent and is still being applied, or has just finished. Do not assume it failed and do not send it again yet: check the deployment's status.",
+                        outcome = "unknown",
+                    }, options: null, contentType: "application/problem+json", CancellationToken.None);
+                }
             }
         }
         catch (HttpRequestException ex)
         {
+            noAnswer = "upstream_unreachable";
             _log.LogWarning(ex, "Deploy API unavailable for {Path}", upstreamPath);
             if (!context.Response.HasStarted)
             {
                 context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
                 context.Response.Headers.RetryAfter = "30";
+                if (isUpdate)
+                {
+                    // The connection may have broken AFTER the Deploy API began the update: the same "unknown outcome" as a timeout, not a refusal.
+                    await context.Response.WriteAsJsonAsync(new
+                    {
+                        title = "The Deploy API could not be reached",
+                        status = 503,
+                        detail = "The update may or may not have been applied. Check the deployment's status before sending it again.",
+                        outcome = "unknown",
+                    }, options: null, contentType: "application/problem+json", CancellationToken.None);
+                }
             }
+        }
+        finally
+        {
+            if (isUpdate) await RecordUpdateAuditAsync(context, upstreamPath, upstreamStatus, noAnswer, userId);
+        }
+    }
+
+    /// <summary>Only <c>/api/deploy/deployments/{id}</c>: exactly one non-empty segment after the collection (not <c>/logs</c>, not the collection itself).</summary>
+    public static bool IsDeploymentItemPath(PathString path)
+    {
+        var value = path.Value;
+        if (value is null || !value.StartsWith(DeploymentCreationPath + "/", StringComparison.OrdinalIgnoreCase)) return false;
+        var rest = value[(DeploymentCreationPath.Length + 1)..].TrimEnd('/');
+        return rest.Length > 0 && !rest.Contains('/');
+    }
+
+    /// <summary>The longest the Gateway waits for the Deploy API: a log tail streams, an update gets <see cref="GatewayOptions.DeployUpdateTimeout"/>, a create gets <see cref="GatewayOptions.DeployCreateTimeout"/>, everything else is quick.</summary>
+    public static TimeSpan TimeoutFor(bool streaming, bool update, GatewayOptions options, bool create = false) =>
+        streaming ? StreamingTimeout : update ? options.DeployUpdateTimeout : create ? options.DeployCreateTimeout : DefaultTimeout;
+
+    /// <summary>
+    /// Audits the outcome of an update (PUT) from what the Gateway saw. 200 → updated. 409, 422 and every 5xx → failed (the detail has the status). No answer (timeout, unreachable,
+    /// caller gone) → unconfirmed: the update may still be running, and "failed" would be a claim the Gateway cannot make. Requests refused on their face (400, 401, 403, 404, 413)
+    /// are not audited: nothing was begun. Never throws, and uses its own short deadline: the request may already be over.
+    /// </summary>
+    private async Task RecordUpdateAuditAsync(HttpContext context, string path, HttpStatusCode? status, string? noAnswer, string userId)
+    {
+        string? type;
+        string detail;
+        if (status is null)
+        {
+            type = Awid.ControlPlane.Services.AuditTypes.DeployUpdateUnconfirmed;
+            detail = $"{path} {noAnswer ?? "no_answer"}";
+        }
+        else
+        {
+            var code = (int)status.Value;
+            type = code is >= 200 and < 300 ? Awid.ControlPlane.Services.AuditTypes.DeployUpdated
+                : code is 409 or 422 or >= 500 ? Awid.ControlPlane.Services.AuditTypes.DeployUpdateFailed
+                : null;
+            detail = $"{path} status={code}";
+        }
+        if (type is null) return;
+
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var audit = context.RequestServices.GetRequiredService<Awid.ControlPlane.Services.AuditLog>();
+            var db = context.RequestServices.GetRequiredService<Awid.ControlPlane.Data.AwidDbContext>();
+            Guid.TryParse(userId, out var userGuid);
+            audit.Record(type, userGuid == Guid.Empty ? null : userGuid, context.Connection.RemoteIpAddress?.ToString(), detail);
+            await db.SaveChangesAsync(deadline.Token);
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Failed to record deploy audit event {Type} for user {UserId}", type, userId);
         }
     }
 

@@ -57,6 +57,10 @@ public static class GatewayApplication
                 // ...and an https URL to present it to (plain http only for a loopback host, which never leaves the machine).
                 string.IsNullOrEmpty(o.GatewayDeployServiceTokenSha256) || IsDeployApiUrl(o.DeployApiUrl),
                 "Gateway:DeployApiUrl must be an absolute https:// URL when Gateway:GatewayDeployServiceTokenSha256 is set.")
+            .Validate(o => o.DeployUpdateTimeout >= TimeSpan.FromSeconds(1) && o.DeployUpdateTimeout <= TimeSpan.FromMinutes(10),
+                "Gateway:DeployUpdateTimeout must be between 1 second and 10 minutes.")
+            .Validate(o => o.DeployCreateTimeout >= TimeSpan.FromSeconds(1) && o.DeployCreateTimeout <= TimeSpan.FromMinutes(10),
+                "Gateway:DeployCreateTimeout must be between 1 second and 10 minutes.")
             .Validate(o =>
             {
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

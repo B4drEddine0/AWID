@@ -29,6 +29,18 @@ public static class AuditTypes
     public const string DeployDeleted = "deploy.deleted";
     /// <summary>A delete was recorded but the teardown is not confirmed yet (HTTP 202): not "deleted".</summary>
     public const string DeployDeletePending = "deploy.delete_pending";
+    /// <summary>The Deploy API answered 200 to an update (PUT): the new configuration runs (it may still be starting).</summary>
+    public const string DeployUpdated = "deploy.updated";
+    /// <summary>
+    /// An update (PUT) did not take effect: the Deploy API refused it after the caller was authenticated (409: already updating, being created or deleted; 422: the image is not
+    /// acceptable) or it failed (5xx: the previous version was restored, or is being). The detail has the HTTP status. Requests rejected on their face (400, 401, 403, 404, 413, 429) are not audited.
+    /// </summary>
+    public const string DeployUpdateFailed = "deploy.update_failed";
+    /// <summary>
+    /// The Gateway did not see the Deploy API's answer to an update (PUT): it timed out, the Deploy API was unreachable, or the caller went away. The update may still be running or have
+    /// finished; it is NOT "failed". The detail has the reason. The deployment's own status says how it ended.
+    /// </summary>
+    public const string DeployUpdateUnconfirmed = "deploy.update_unconfirmed";
 
     // Registry credentials (docs/registry-operations.md). The detail is the credential id; a password, token name secret or Azure response is never recorded.
     public const string RegistryCredentialIssued = "registry.credential_issued";

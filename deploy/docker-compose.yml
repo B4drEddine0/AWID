@@ -39,6 +39,10 @@ services:
 
   gateway:
     build: { context: .., target: runtime }
+    # The tag `build` produces and `up` runs. The default is what Compose would name it anyway (project "mytunnel", service "gateway"), so a stack that never sets
+    # GATEWAY_IMAGE behaves as before. Set it to a unique tag per release (e.g. mytunnel-gateway:<version>) to keep the previous image under its own tag: rolling back is then
+    # setting it back and `up -d --no-deps gateway`, with no rebuild (docs/deployment.md, "Replacing the Gateway image").
+    image: ${GATEWAY_IMAGE:-mytunnel-gateway:latest}
     restart: unless-stopped
     environment:
       ConnectionStrings__Awid: Host=postgres;Database=mytunnel;Username=mytunnel;Password=${POSTGRES_PASSWORD};GSS Encryption Mode=Disable
@@ -54,6 +58,10 @@ services:
       Gateway__GatewayDeployServiceTokenSha256: ${GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256:-}
       Gateway__GatewayDeployServiceSecret: ${GATEWAY_DEPLOY_SERVICE_SECRET:-}
       Gateway__DeployApiUrl: ${DEPLOY_API_URL:-}
+      # How long the Gateway waits for the Deploy API to answer a create and an update. Both must stay below Cloudflare's 125-second origin limit (the Gateway is proxied):
+      # 90 seconds is the code's own default. Between 00:00:01 and 00:10:00; anything else makes the Gateway refuse to start.
+      Gateway__DeployCreateTimeout: ${DEPLOY_CREATE_TIMEOUT:-00:01:30}
+      Gateway__DeployUpdateTimeout: ${DEPLOY_UPDATE_TIMEOUT:-00:01:30}
       # Deploy API -> Core (/api/internal/*): only the digest lives here; the raw token stays on the Deploy VM.
       Gateway__DeployServiceTokenSha256: ${DEPLOY_SERVICE_TOKEN_SHA256:-}
       # AWID Deploy free preview: true gives every account with a verified email the free-preview limits (2 deployments, 256 MB, 0.5 CPU, 512 MB disk) as the last

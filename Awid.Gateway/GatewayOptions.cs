@@ -130,6 +130,24 @@ public sealed class GatewayOptions
     public string? DeployApiUrl { get; set; }
 
     /// <summary>
+    /// How long the proxy waits for the Deploy API to answer an in-place UPDATE (<c>PUT /api/deploy/deployments/{id}</c>); every other deploy request keeps the 30-second limit (a create has <see cref="DeployCreateTimeout"/>).
+    /// An update pulls an image and restarts the container, which takes longer. When it runs out the caller gets a 504 that says the OUTCOME IS UNKNOWN (never "failed"): the
+    /// Deploy API finishes or rolls back the update whatever the Gateway does, so the caller must look at the deployment's status. The Gateway never repeats the request.
+    /// Between 1 second and 10 minutes (the Deploy API's own bound for one Runtime Manager call is 5 minutes). Configure as <c>Gateway:DeployUpdateTimeout</c>, e.g. <c>00:01:30</c>
+    /// (<c>DEPLOY_UPDATE_TIMEOUT</c> in <c>deploy/.env</c>). The default is 90 seconds: behind Cloudflare's proxy the origin may take 125 seconds at most (documented default), after which the
+    /// caller gets Cloudflare's HTML 524 instead of this answer, so keep the value comfortably below that (100 seconds at most) whenever the Gateway is proxied.
+    /// </summary>
+    public TimeSpan DeployUpdateTimeout { get; set; } = TimeSpan.FromSeconds(90);
+
+    /// <summary>
+    /// How long the proxy waits for the Deploy API to answer a CREATE (<c>POST /api/deploy/deployments</c>). A create pulls the image on first use and then starts the container, so a
+    /// large image does not fit the 30 seconds every other request gets. When it runs out the Gateway stops waiting; the Deploy API then sees the caller go away and removes what it started
+    /// (the deployment does not survive a create whose caller was told it failed). Same bounds and the same Cloudflare ceiling as <see cref="DeployUpdateTimeout"/>. Configure as
+    /// <c>Gateway:DeployCreateTimeout</c> (<c>DEPLOY_CREATE_TIMEOUT</c> in <c>deploy/.env</c>).
+    /// </summary>
+    public TimeSpan DeployCreateTimeout { get; set; } = TimeSpan.FromSeconds(90);
+
+    /// <summary>
     /// The AWID Deploy free preview (<c>Gateway:DeployFreePreview</c>). OFF by default: nothing changes until the operator turns it on at release.
     /// </summary>
     public DeployFreePreviewOptions DeployFreePreview { get; set; } = new();
