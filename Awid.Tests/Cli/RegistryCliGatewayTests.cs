@@ -66,6 +66,8 @@ public sealed class RegistryCliGatewayTests
             var deployApi = builder.Build();
             deployApi.Map("/api/deploy/{**rest}", async (HttpContext context) =>
             {
+                // Shaped like the real Deploy API: a push first looks for a deployment of its name (none yet), and only then creates one.
+                if (context.Request.Method == "GET") return Results.Json(Array.Empty<object>());
                 using var reader = new StreamReader(context.Request.Body);
                 var body = await reader.ReadToEndAsync();
                 lock (bodies) bodies.Add(body);

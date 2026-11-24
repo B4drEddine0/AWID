@@ -90,7 +90,7 @@ public sealed class FakeDocker(Timeline timeline) : IDockerRunner
 
 public sealed record GatewayRequest(string Method, string Path, string? Authorization, bool HasCsrf, string Body);
 
-public sealed record GatewayReply(int Status, string? Body = null, IReadOnlyDictionary<string, string>? Headers = null, TimeSpan? Delay = null);
+public sealed record GatewayReply(int Status, string? Body = null, IReadOnlyDictionary<string, string>? Headers = null, TimeSpan? Delay = null, bool Abort = false);
 
 /// <summary>A scripted Gateway: the registry endpoints and the deployment endpoint the push talks to.</summary>
 public sealed class FakeGateway(Timeline timeline) : IAsyncDisposable
@@ -111,6 +111,12 @@ public sealed class FakeGateway(Timeline timeline) : IAsyncDisposable
     public Func<GatewayRequest, GatewayReply>? Issue { get; set; }
 
     public Func<GatewayRequest, GatewayReply>? Revoke { get; set; }
+
+    /// <summary>
+    /// What <c>/api/deploy/deployments*</c> answers; null (or a null result) falls back to the default: an empty list for GET on the collection, 201 for a POST, 404 for anything else.
+    /// A reply with <see cref="GatewayReply.Abort"/> drops the connection without an answer.
+    /// </summary>
+    public Func<GatewayRequest, GatewayReply?>? Deploy { get; set; }
 
     public string Namespace { get; } = Guid.NewGuid().ToString("D");
 
@@ -178,11 +184,26 @@ public sealed class FakeGateway(Timeline timeline) : IAsyncDisposable
         if (request.Method == "GET" && path == "/api/registry") reply = Status?.Invoke() ?? new GatewayReply(404);
         else if (request.Method == "POST" && path == "/api/registry/credentials") reply = Issue?.Invoke(request) ?? Created();
         else if (request.Method == "DELETE" && path.StartsWith("/api/registry/credentials/", StringComparison.Ordinal)) reply = Revoke?.Invoke(request) ?? new GatewayReply(204);
-        else if (request.Method == "POST" && path == "/api/deploy/deployments")
-            reply = new GatewayReply(201, JsonSerializer.Serialize(new { deploymentId = "dep-1", name = "app", publicUrl = "https://app.example.test", status = "starting" }));
+        else if (path.StartsWith("/api/deploy/deployments", StringComparison.Ordinal))
+            reply = Deploy?.Invoke(request) ?? DefaultDeploy(request);
         else reply = new GatewayReply(404);
 
         if (reply.Delay is { } delay) await Task.Delay(delay, context.RequestAborted).ContinueWith(_ => { });
+        if (reply.Abort)
+        {
+            // With a body: the headers and the first part of the answer are sent, then the connection is cut (a response that ends prematurely).
+            if (reply.Body is not null)
+            {
+                context.Response.StatusCode = reply.Status;
+                await context.Response.WriteAsync(reply.Body);
+                await context.Response.Body.FlushAsync();
+                await Task.Delay(50);
+            }
+
+            context.Abort();
+            return;
+        }
+
         context.Response.StatusCode = reply.Status;
         foreach (var (name, value) in reply.Headers ?? new Dictionary<string, string>()) context.Response.Headers[name] = value;
         if (reply.Body is not null)
@@ -191,6 +212,13 @@ public sealed class FakeGateway(Timeline timeline) : IAsyncDisposable
             await context.Response.WriteAsync(reply.Body);
         }
     }
+
+    private static GatewayReply DefaultDeploy(GatewayRequest request) => (request.Method, request.Path) switch
+    {
+        ("GET", "/api/deploy/deployments") => new GatewayReply(200, "[]"),
+        ("POST", "/api/deploy/deployments") => new GatewayReply(201, JsonSerializer.Serialize(new { deploymentId = "dep-1", name = "app", publicUrl = "https://app.example.test", status = "starting" })),
+        _ => new GatewayReply(404),
+    };
 
     public async ValueTask DisposeAsync()
     {

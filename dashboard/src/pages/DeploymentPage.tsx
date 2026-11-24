@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Deployment } from "../api";
-import { Card, ConfirmButton, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
-import { describeDeployError, describeLoadError, pollInterval, statusInfo } from "../deploy";
+import { useAuth } from "../auth";
+import { UpdateSection } from "../components/UpdateDeployment";
+import { Breakable, Card, ConfirmButton, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
+import { describeDeployError, describeLoadError, pollInterval, resolveUnconfirmedUpdate, resourcesText, statusInfo } from "../deploy";
 import { formatDate, formatRelative } from "../format";
 
 const tailChoices = [100, 500, 1000, 5000];
@@ -79,12 +81,20 @@ function Logs({ id }: { id: string }) {
   );
 }
 
+/** An update whose answer was lost: what the record looked like when it was sent, and when. The page then reads the record until it can say what became of it. */
+interface UnconfirmedUpdate { before: Deployment; sentAt: number; gaveUp: boolean }
+
 export function DeploymentPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
   const { data, error, loading, reload } = useAsync(() => loadDeployment(id), [id]);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<UnconfirmedUpdate | null>(null);
+  // What became of an update, once known (applied, did not take effect): shown until the next one.
+  const [updateResult, setUpdateResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const notUpdatingSince = useRef<number | null>(null);
   // A delete was asked for from this page (answered 202 or 404): "deleted" may be said once the platform's record agrees.
   const [deleteRequested, setDeleteRequested] = useState(false);
   // The delete was answered 202: recorded, NOT confirmed. Pending whatever status the record shows (a deployment whose start failed keeps "failed").
@@ -97,7 +107,34 @@ export function DeploymentPage() {
   }, []);
 
   const deployment = data?.deployment ?? null;
-  usePolling(reload, pollInterval(deployment?.status));
+  // While the outcome of an update is not known the record is read as often as for a deployment that is changing.
+  usePolling(reload, pollInterval(unconfirmed ? "updating" : deployment?.status));
+
+  // Each time the record is read: decide what became of an update whose answer was lost. Its updatedAt moves only when an update succeeds (see resolveUnconfirmedUpdate).
+  useEffect(() => {
+    if (!deployment || !unconfirmed) {
+      notUpdatingSince.current = null;
+      return;
+    }
+    const now = Date.now();
+    if (deployment.status.toLowerCase() === "updating") notUpdatingSince.current = null;
+    else notUpdatingSince.current ??= now;
+    const resolution = resolveUnconfirmedUpdate(deployment, unconfirmed.before, {
+      notUpdatingForMs: notUpdatingSince.current === null ? 0 : now - notUpdatingSince.current,
+      elapsedMs: now - unconfirmed.sentAt,
+    });
+    if (resolution === "applied") {
+      setUnconfirmed(null);
+      setUpdateResult({ ok: true, text: "The update was applied: the new version is starting." });
+    } else if (resolution === "not-applied") {
+      setUnconfirmed(null);
+      setUpdateResult({ ok: false, text: `The update did not take effect: the previous version is still the one deployed.${deployment.lastError ? ` ${deployment.lastError}` : ""} You can update again.` });
+    } else if (resolution === "unconfirmed" && !unconfirmed.gaveUp) {
+      setUnconfirmed({ ...unconfirmed, gaveUp: true });
+    }
+    // Only a fresh reading of the deployment decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
 
   async function remove(name: string) {
     setActionError(null);
@@ -155,6 +192,14 @@ export function DeploymentPage() {
   const deleted = deleteRequested && deployment.status === "stopped";
   // Pending: the record says "deleting", or the delete was answered 202 (which holds even when the record keeps another status, such as "failed").
   const deleting = (deployment.status === "deleting" || deletePending) && !deleted;
+  const updating = deployment.status.toLowerCase() === "updating";
+  // Why a new update cannot be started now: another is running (here or from the CLI), the last one's outcome is not known yet, or the deployment is going away.
+  const updateBlocked = deleting || deleted ? "This deployment is being deleted."
+    : unconfirmed ? "The previous update has not been confirmed yet."
+    : updating ? "Another update is in progress."
+    : null;
+  const resources = resourcesText(deployment);
+  const envNames = deployment.envVarNames ?? [];
 
   return (
     <>
@@ -163,6 +208,24 @@ export function DeploymentPage() {
       {refreshWarning}
       {notice && <SuccessBanner>{notice}</SuccessBanner>}
       {actionError && <ErrorBanner message={actionError} />}
+      {updateResult && (updateResult.ok ? <SuccessBanner>{updateResult.text}</SuccessBanner> : <ErrorBanner message={updateResult.text} />)}
+      {unconfirmed && !unconfirmed.gaveUp && (
+        <WarningBanner>
+          <strong>The update was sent, but the platform did not confirm it.</strong> It may still be running, or it may already have finished. This page is checking the deployment
+          and will say what happened. <strong>Do not send the update again</strong> until it does.
+        </WarningBanner>
+      )}
+      {unconfirmed?.gaveUp && (
+        <WarningBanner>
+          <strong>The outcome of the update is still not confirmed.</strong> The deployment has not finished updating, or could not be read. The update was not repeated and may still be running or may
+          have finished; this page keeps checking. Do not send it again until the status is no longer Updating.
+        </WarningBanner>
+      )}
+      {updating && !unconfirmed && (
+        <WarningBanner>
+          <strong>An update is in progress.</strong> The new version is being applied; if it cannot start, the previous version is restored automatically. This page keeps checking.
+        </WarningBanner>
+      )}
       {deleted && <SuccessBanner>The deployment was deleted. The platform has confirmed that it is gone.</SuccessBanner>}
       {deleting && (
         <WarningBanner>
@@ -184,12 +247,53 @@ export function DeploymentPage() {
           </dd>
           <dt>Created</dt>
           <dd>{formatDate(deployment.createdAt)} ({formatRelative(deployment.createdAt)})</dd>
+          {deployment.updatedAt && (<><dt>Last updated</dt><dd>{formatDate(deployment.updatedAt)} ({formatRelative(deployment.updatedAt)})</dd></>)}
           {typeof deployment.restartCount === "number" && (<><dt>Restarts</dt><dd>{deployment.restartCount}</dd></>)}
           {deployment.lastError && (<><dt>Last error</dt><dd>{deployment.lastError}</dd></>)}
         </dl>
       </Card>
 
+      {(deployment.imageRef || resources) && (
+        <Card title={updating ? "Configuration being applied" : "Configuration"}>
+          <dl className="details">
+            {deployment.imageRef && (<><dt>Image</dt><dd><Breakable text={deployment.imageRef} /></dd></>)}
+            {resources && (<><dt>Resources</dt><dd>{resources}</dd></>)}
+            {typeof deployment.port === "number" && (<><dt>Port</dt><dd>{deployment.port}</dd></>)}
+            {deployment.healthCheckPath && (<><dt>Health check</dt><dd><code>{deployment.healthCheckPath}</code></dd></>)}
+            {deployment.envVarNames && (
+              <>
+                <dt>Environment</dt>
+                <dd>
+                  {envNames.length === 0
+                    ? "No environment variables."
+                    : <>{envNames.map((n, i) => <span key={n}>{i > 0 && ", "}<code>{n}</code></span>)} <span className="small muted">(values are never shown)</span></>}
+                </dd>
+              </>
+            )}
+          </dl>
+        </Card>
+      )}
+
       {!deleted && <Logs id={deployment.deploymentId} />}
+
+      {!deleted && (
+        <UpdateSection
+          deployment={deployment}
+          userId={user?.id ?? ""}
+          emailVerified={Boolean(user?.emailVerifiedAt)}
+          blockedReason={updateBlocked}
+          onApplied={(updated) => {
+            setUnconfirmed(null);
+            setUpdateResult({ ok: true, text: `The update was applied: "${updated.name}" is starting the new version.` });
+            void reload();
+          }}
+          onUncertainOutcome={() => {
+            setUpdateResult(null);
+            setUnconfirmed({ before: deployment, sentAt: Date.now(), gaveUp: false });
+            void reload();
+          }}
+        />
+      )}
 
       {!deleted && (
         <Card title="Delete this deployment">
@@ -199,7 +303,7 @@ export function DeploymentPage() {
           <div className="row">
             {deleting
               ? <button type="button" className="button button-small" onClick={() => void remove(deployment.name)}>Retry deletion</button>
-              : <ConfirmButton label="Delete deployment" confirmLabel="Delete deployment" message={`"${deployment.name}" is stopped and removed now.`} onConfirm={() => remove(deployment.name)} />}
+              : <ConfirmButton label="Delete deployment" confirmLabel="Delete deployment" message={updating ? `"${deployment.name}" is stopped and removed now. The update in progress is cancelled.` : `"${deployment.name}" is stopped and removed now.`} onConfirm={() => remove(deployment.name)} />}
           </div>
         </Card>
       )}

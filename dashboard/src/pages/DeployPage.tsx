@@ -5,7 +5,7 @@ import { useAuth } from "../auth";
 import { DeploymentForm } from "../components/DeploymentForm";
 import { RegistryCard } from "../components/RegistryCard";
 import { Card, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
-import { cpuCoresText, describeLoadError, pollInterval, statusInfo } from "../deploy";
+import { cpuCoresText, describeLoadError, pollInterval, resourcesText, statusInfo } from "../deploy";
 import { formatDate } from "../format";
 import { activeCredentialOf, credentialPollMs } from "../registry";
 
@@ -49,6 +49,8 @@ export function DeploymentTable({ deployments }: { deployments: Deployment[] }) 
             <th scope="col">Name</th>
             <th scope="col">Status</th>
             <th scope="col">Address</th>
+            <th scope="col">Resources</th>
+            <th scope="col">Last updated</th>
             <th scope="col">Created</th>
           </tr>
         </thead>
@@ -60,6 +62,8 @@ export function DeploymentTable({ deployments }: { deployments: Deployment[] }) 
               <td data-label="Address">
                 <DeploymentAddress url={d.publicUrl} />
               </td>
+              <td data-label="Resources">{resourcesText(d) ?? <span className="muted">—</span>}</td>
+              <td data-label="Last updated">{d.updatedAt ? <time dateTime={d.updatedAt} title={formatDate(d.updatedAt)}>{formatDate(d.updatedAt)}</time> : <span className="muted">Never</span>}</td>
               <td data-label="Created">{formatDate(d.createdAt)}</td>
             </tr>
           ))}
@@ -118,7 +122,7 @@ export function DeployPage() {
             <Card title={noAccess ? `Your deployments (${deployments.length})` : `Your deployments (${deployments.length} of ${limits.maxDeployments})`}>
               {!noAccess && (
                 <p className="section-note">
-                  Each deployment may use up to {limits.maxMemoryMb} MB of memory, {cpuCoresText(limits.maxCpuCores)} and {limits.maxDiskMb} MB of disk. This list refreshes while the page is open.
+                  Each deployment may use up to {limits.maxMemoryMb} MB of memory, {cpuCoresText(limits.maxCpuCores)} and {limits.maxDiskMb} MB of disk; the table shows what each one is set to use. This list refreshes while the page is open.
                 </p>
               )}
               {deployments.length === 0

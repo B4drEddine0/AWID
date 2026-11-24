@@ -2,7 +2,7 @@
 // The server (the Deploy API and the Runtime Manager) is always the authority: these checks only catch mistakes before a request is sent,
 // and they mirror the server's rules (Awid.Runtime.ImageReference, TenantNaming and RequestValidator) as they are today.
 
-import { ApiError, type CreateDeployment } from "./api";
+import { ApiError, type CreateDeployment, type Deployment } from "./api";
 
 // ---- Status ------------------------------------------------------------------------------------------------------------------------
 
@@ -17,6 +17,7 @@ export interface StatusInfo {
 }
 
 const statuses: Record<string, StatusInfo> = {
+  updating: { label: "Updating", tone: "warning", inProgress: true, description: "A new version is being applied. If it cannot start, the previous version is restored automatically. Wait for this to finish before changing anything else." },
   starting: { label: "Starting", tone: "warning", inProgress: true, description: "The container is starting. It becomes Running once its health check passes." },
   running: { label: "Running", tone: "online", inProgress: false, description: "The container is running and answering its health check." },
   stopping: { label: "Stopping", tone: "warning", inProgress: true, description: "The container is being stopped." },
@@ -37,6 +38,12 @@ export function statusInfo(status: string): StatusInfo {
 /** "1 CPU core", "0.5 CPU cores", "2 CPU cores": singular only for exactly one. */
 export function cpuCoresText(cores: number): string {
   return `${cores} CPU ${cores === 1 ? "core" : "cores"}`;
+}
+
+/** What a deployment is configured to use, in one line ("256 MB memory · 0.25 CPU cores · 512 MB disk"); null when the server did not say. */
+export function resourcesText(d: Pick<Deployment, "memoryMb" | "cpuCores" | "diskMb">): string | null {
+  if (typeof d.memoryMb !== "number" || typeof d.cpuCores !== "number" || typeof d.diskMb !== "number") return null;
+  return `${d.memoryMb} MB memory · ${cpuCoresText(d.cpuCores)} · ${d.diskMb} MB disk`;
 }
 
 /** How often to refresh a deployment: quickly while it is changing, slowly otherwise. */
@@ -209,10 +216,62 @@ export function validateDeploymentForm(values: DeploymentFormValues, ownerId: st
   };
 }
 
+// ---- The update form ------------------------------------------------------------------------------------------------------------------
+
+/**
+ * The update form's starting values: what the deployment is configured with now. Null when the server did not send the configuration (an older server): the form is
+ * then not offered, because an update replaces the WHOLE configuration and defaults would silently reset it. The environment variables start empty: their values
+ * are secrets the platform never sends back.
+ */
+export function formFromDeployment(d: Deployment): DeploymentFormValues | null {
+  if (!d.imageRef || typeof d.port !== "number" || typeof d.memoryMb !== "number" || typeof d.cpuCores !== "number" || typeof d.diskMb !== "number" || !d.healthCheckPath) return null;
+  return {
+    name: d.name, imageRef: d.imageRef, port: String(d.port), memoryMb: String(d.memoryMb), cpuCores: String(d.cpuCores), diskMb: String(d.diskMb),
+    healthCheckPath: d.healthCheckPath, env: "",
+  };
+}
+
+/**
+ * Checks the update form like the create form, plus the one thing an update adds: it REPLACES the environment variables, and their values cannot be shown. So when the
+ * deployment has any, the form must either list the ones to keep (with their values) or say, explicitly, that they are all to be removed: an empty box is never read as
+ * "keep them" (the platform would remove them) and never silently as "remove them".
+ */
+export function validateUpdateForm(values: DeploymentFormValues, ownerId: string, limits: DeploymentLimits, current: { envNames: readonly string[]; removeEnv: boolean }): { errors: DeploymentFormErrors; body?: CreateDeployment } {
+  const result = validateDeploymentForm(values, ownerId, limits);
+  const errors = { ...result.errors };
+  const entered = parseEnv(values.env);
+  if (!errors.env && current.envNames.length > 0) {
+    const count = Object.keys(entered.vars).length;
+    if (current.removeEnv && count > 0) errors.env = "You chose to remove all environment variables, but some are entered. Enter them, or clear the box.";
+    else if (!current.removeEnv && count === 0) {
+      errors.env = `This deployment has ${current.envNames.length} environment variable${current.envNames.length === 1 ? "" : "s"} (${current.envNames.join(", ")}). An update replaces them, and their values cannot be shown: enter every variable you want to keep, or choose to remove them all.`;
+    }
+  }
+  return Object.keys(errors).length > 0 ? { errors } : { errors, body: result.body };
+}
+
+/** An update whose answer was lost is checked against the deployment's own record; these are the waits (the same as the CLI's). */
+export const updateSettleMs = 10_000;
+export const updateConfirmForMs = 5 * 60_000;
+
+export type UpdateResolution = "waiting" | "applied" | "not-applied" | "unconfirmed";
+
+/**
+ * What became of an update whose answer was lost, from the deployment's record. `before` is the record when the update was sent. The record's `updatedAt` moves only when
+ * an update SUCCEEDS, so: moved = applied. Not "updating" and not moved for a while = it did not take effect (the previous version runs). Still "updating" - or nothing
+ * decisive - after five minutes = not confirmed: neither success nor failure is claimed.
+ */
+export function resolveUnconfirmedUpdate(now: Pick<Deployment, "status" | "updatedAt">, before: Pick<Deployment, "updatedAt">, waited: { notUpdatingForMs: number; elapsedMs: number }): UpdateResolution {
+  const time = (t: string | null | undefined) => (t ? Date.parse(t) : Number.NaN);
+  if (!Number.isNaN(time(now.updatedAt)) && time(now.updatedAt) !== time(before.updatedAt)) return "applied";
+  if (now.status.toLowerCase() !== "updating" && waited.notUpdatingForMs >= updateSettleMs) return "not-applied";
+  return waited.elapsedMs >= updateConfirmForMs ? "unconfirmed" : "waiting";
+}
+
 // ---- Errors ---------------------------------------------------------------------------------------------------------------------------
 
 /** What the user asked for when a request failed. */
-export type DeployOperation = "create" | "delete";
+export type DeployOperation = "create" | "delete" | "update";
 
 export interface DeployErrorInfo {
   message: string;
@@ -240,7 +299,9 @@ function failureText(error: ApiError): string {
 function unknownOutcome(cause: string, operation: DeployOperation): DeployErrorInfo {
   const what = operation === "create"
     ? "The deployment may or may not have been created. Check the list of deployments before trying again."
-    : "The deployment may or may not have been deleted. Check its current status before trying again.";
+    : operation === "update"
+      ? "The update may or may not have been applied, and may still be running. Do not send it again: this page checks the deployment and says what happened."
+      : "The deployment may or may not have been deleted. Check its current status before trying again.";
   return { message: `${cause} ${what}`, problems: [], ambiguous: true };
 }
 
@@ -251,17 +312,25 @@ function unknownOutcome(cause: string, operation: DeployOperation): DeployErrorI
 export function describeDeployError(error: unknown, operation: DeployOperation): DeployErrorInfo {
   // Not an answer from the server at all: the connection dropped, or the response could not be read.
   if (!(error instanceof ApiError)) return unknownOutcome("The connection to AWID was lost before an answer arrived.", operation);
-  if (error.code === "EMAIL_NOT_VERIFIED") return { message: "Verify your email address to create or delete deployments. The banner at the top of the page can resend the email.", problems: [], ambiguous: false };
+  if (error.code === "EMAIL_NOT_VERIFIED") return { message: `Verify your email address to ${operation === "update" ? "update" : "create or delete"} deployments. The banner at the top of the page can resend the email.`, problems: [], ambiguous: false };
   if (error.status === 401) return { message: "Your session has expired. Sign in again.", problems: [], ambiguous: false };
   if (error.status === 403) return { message: "Deploy is not enabled for your account.", problems: [], ambiguous: false };
   if (error.status === 400) {
     const problems = Object.values(error.fieldErrors).flat();
-    return { message: "The deployment was not created. Correct the following and try again.", problems: problems.length > 0 ? problems : [error.message], ambiguous: false };
+    return { message: operation === "update" ? "The update was not applied. Correct the following and try again." : "The deployment was not created. Correct the following and try again.", problems: problems.length > 0 ? problems : [error.message], ambiguous: false };
+  }
+  // An update the gateway forwarded but never heard back from (it outlived the gateway's wait), or one the Deploy API could not finish or undo yet: it may be running,
+  // may have been applied, or may have been rolled back. (A problem WITH a body that says "unknown" is the gateway's own: it is not bodyless.)
+  if (operation === "update" && (error.outcome === "unknown" || error.message === "Update did not finish")) {
+    return unknownOutcome(error.detail ?? "The Deploy service did not confirm the update.", operation);
   }
   // The gateway answers these without a body when the Deploy API did not answer in time (504) or could not be reached or understood (503, 502). A request
   // that reached the Deploy API may still have been carried out, so the outcome is unknown. (A problem WITH a body, such as "Runtime unavailable", is a real answer.)
-  if (error.bodyless && error.status === 504) return unknownOutcome("The Deploy service did not answer in time.", operation);
-  if (error.bodyless && (error.status === 502 || error.status === 503)) return unknownOutcome("The Deploy service could not be reached or did not answer properly.", operation);
+  // A CDN in front of the gateway says the same in its own words: Cloudflare answers 524 (HTML) when the origin did not answer within its 125 seconds, and 520-523 and
+  // 525-527 when it could not get a proper answer from it. None of them says whether the request took effect.
+  // The Deploy API never answers 520-527, so those are the CDN's whatever the body is (an HTML page, a short "error code: 524" text - which api.ts turns into a title -, or JSON).
+  if (error.status === 524 || (error.bodyless && error.status === 504)) return unknownOutcome("The Deploy service did not answer in time.", operation);
+  if ((error.status >= 520 && error.status <= 527) || (error.bodyless && (error.status === 502 || error.status === 503))) return unknownOutcome("The Deploy service could not be reached or did not answer properly.", operation);
   return { message: failureText(error), problems: [], ambiguous: false };
 }
 

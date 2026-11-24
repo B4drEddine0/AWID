@@ -68,7 +68,8 @@ public sealed class AwidToml
     /// <summary>Returns a starter template with the given name and image, with all defaults commented in.</summary>
     public static string Template(string name, string image) => $"""
         # awid.toml — AWID Deploy project configuration
-        # Run 'awid deploy push' to build, push, and deploy.
+        # Run 'awid deploy push' to build, push, and deploy. The first push creates the deployment named
+        # below; later pushes update that same deployment (same id and URL). The name cannot be changed.
         # Run 'awid deploy --help' for all subcommands.
 
         name   = "{name}"

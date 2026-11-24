@@ -26,6 +26,14 @@ export interface DeployStatus { betaAccess: boolean; maxDeployments: number; max
 export interface Deployment {
   deploymentId: string; name: string; publicUrl: string; status: string; createdAt: string;
   restartCount?: number | null; lastError?: string | null;
+  /** When the last in-place update COMPLETED (null: never updated). It moves only when an update succeeds, so it is how an update whose answer was lost is confirmed. */
+  updatedAt?: string | null;
+  /**
+   * What the deployment is configured to run, read-only (absent from a server that predates it). The values of the environment variables are never sent: only their names.
+   * While an update is in progress this is the configuration being applied.
+   */
+  imageRef?: string | null; port?: number | null; memoryMb?: number | null; cpuCores?: number | null; diskMb?: number | null;
+  healthCheckPath?: string | null; envVarNames?: string[] | null;
 }
 export interface CreateDeployment {
   name: string; imageRef: string; port: number; memoryMb: number; cpuCores: number; diskMb: number;
@@ -46,8 +54,9 @@ export class ApiError extends Error {
   /**
    * `detail` is the problem's longer explanation (the Deploy API sends one with most refusals). `bodyless` means the response carried nothing usable (empty, HTML or
    * unparseable), which is what a proxy or gateway answers when it could not reach, or did not hear from, the service behind it.
+   * `outcome` is "unknown" when the gateway says it sent a request on but never saw the answer (an update that outlived its timeout): the request may have taken effect.
    */
-  constructor(public readonly status: number, message: string, public readonly fieldErrors: Record<string, string[]> = {}, public readonly code?: string, public readonly detail?: string, public readonly bodyless = false) {
+  constructor(public readonly status: number, message: string, public readonly fieldErrors: Record<string, string[]> = {}, public readonly code?: string, public readonly detail?: string, public readonly bodyless = false, public readonly outcome?: string) {
     super(message);
   }
 }
@@ -102,12 +111,12 @@ async function requestText(path: string): Promise<string> {
 }
 
 export function toError(status: number, data: unknown): ApiError {
-  const problem = (data ?? {}) as { title?: string; detail?: string; errors?: Record<string, string[]>; code?: string; extensions?: { code?: string } };
+  const problem = (data ?? {}) as { title?: string; detail?: string; errors?: Record<string, string[]>; code?: string; outcome?: string; extensions?: { code?: string } };
   const fieldErrors = problem.errors ?? {};
   const first = Object.values(fieldErrors)[0]?.[0];
   const fallback = status === 401 ? "Please sign in." : status === 429 ? "Too many requests. Try again shortly." : `Request failed (${status}).`;
   // The gateway's own refusals nest the code under "extensions"; problems from ASP.NET Core put it at the top level.
-  return new ApiError(status, first ?? problem.title ?? fallback, fieldErrors, problem.code ?? problem.extensions?.code, problem.detail, data === undefined || data === null);
+  return new ApiError(status, first ?? problem.title ?? fallback, fieldErrors, problem.code ?? problem.extensions?.code, problem.detail, data === undefined || data === null, typeof problem.outcome === "string" ? problem.outcome : undefined);
 }
 
 export const api = {
@@ -148,6 +157,12 @@ export const api = {
   deployments: () => request<Deployment[]>("GET", "/deploy/deployments"),
   deployment: (id: string) => request<Deployment>("GET", `/deploy/deployments/${encodeURIComponent(id)}`),
   createDeployment: (body: CreateDeployment) => request<Deployment>("POST", "/deploy/deployments", body),
+  /**
+   * Updates a deployment IN PLACE (the same id, name and address): its container is replaced with one built from this configuration, which replaces the whole previous
+   * one, environment variables included. A failed update restores the previous version. It can take longer than the gateway waits: see `describeDeployError`
+   * ("update") for the answers that leave the outcome unknown.
+   */
+  updateDeployment: (id: string, body: CreateDeployment) => request<Deployment>("PUT", `/deploy/deployments/${encodeURIComponent(id)}`, body),
   /** "deleted" only for HTTP 204 (confirmed). HTTP 202 is "pending": recorded, not yet confirmed, never reported as deleted. */
   deleteDeployment: async (id: string): Promise<DeleteOutcome> => {
     const response = await apiFetch("DELETE", `/deploy/deployments/${encodeURIComponent(id)}`);

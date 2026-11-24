@@ -57,6 +57,11 @@ input:hover, select:hover, textarea:hover { border-color: var(--text-muted); }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; border-color: var(--focus); }
 input::placeholder { color: var(--text-muted); opacity: 1; }
 input[aria-invalid="true"] { border-color: var(--danger); }
+/* A checkbox is not a text box: the global input rule would stretch it across the row. */
+input[type="checkbox"] { width: 1.1rem; height: 1.1rem; min-height: 0; padding: 0; flex: none; accent-color: var(--accent); }
+/* A value that is shown but cannot be changed (the name of an existing deployment). */
+input[readonly] { background: var(--surface-2); color: var(--text-secondary); cursor: default; }
+textarea:disabled { background: var(--surface-2); color: var(--text-muted); cursor: not-allowed; }
 .field { display: flex; flex-direction: column; gap: var(--space-1); flex: 1; min-width: 180px; }
 .field-label { font-weight: 600; font-size: var(--text-sm); }
 .field-hint { color: var(--text-muted); font-size: var(--text-sm); }
@@ -158,9 +163,11 @@ tr.inactive td { color: var(--text-muted); }
 .empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); text-align: center; padding: var(--space-8) var(--space-4); }
 .empty-title { font-weight: 700; }
 .empty .muted { max-width: 52ch; }
-.details { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-6); margin: 0; }
+/* minmax(0, 1fr): a plain 1fr cannot shrink below its content, so an unbreakable value (an image digest) would push the whole card past a phone's edge. */
+.details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-6); margin: 0; }
+@media (max-width: 600px) { .details { column-gap: var(--space-4); } }
 .details dt { color: var(--text-secondary); }
-.details dd { margin: 0; overflow-wrap: anywhere; }
+.details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .steps { margin: 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); }
 .user-code { font-family: var(--font-mono); font-size: var(--text-2xl); letter-spacing: 0.12em; font-weight: 700; }
 
