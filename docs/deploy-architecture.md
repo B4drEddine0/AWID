@@ -403,7 +403,10 @@ sequenceDiagram
 | Deploy API returns 5xx or is unreachable | Return 503 with `Retry-After` header |
 | Deploy API returns 401 (service token mismatch) | Return 502 (misconfiguration, log error) |
 | SSE / log streaming | Gateway holds the connection open, streaming Deploy API's response chunks. Connection timeout: 30 minutes. If the browser disconnects, the Gateway cancels the upstream request. |
-| Request cancellation | Gateway propagates `CancellationToken` to the Deploy API request. If the Deploy API does not respond within 30 seconds (for non-streaming requests), the Gateway returns 504. |
+| Request cancellation | Gateway propagates `CancellationToken` to the Deploy API request. If the Deploy API does not respond within 30 seconds (for non-streaming requests other than a create or an update), the Gateway returns 504. A **create** waits up to `Gateway:DeployCreateTimeout` (default 90 seconds), because its first start pulls the image; the Deploy API cancels the pull when the Gateway stops waiting (the Runtime Manager's start honours the request's cancellation) and removes what it started through the durable cleanup, so a create that outlasts the limit leaves **no** deployment behind (pinned by `A_caller_that_goes_away_in_the_middle_of_the_start_still_gets_a_durable_cleanup`). The CLI, told only "no answer", says the deployment may or may not exist and was not created again; a second `awid deploy push` looks it up by name. If real images need longer than the limit to pull, the fix is a longer limit (below Cloudflare's 125 seconds) or a pre-pulled image, not continuing a create whose caller was told it failed. |
+| In-place update (`PUT /api/deploy/deployments/{id}`) | Same session/token, CSRF and email-verified gates as every mutation. Its own per-user rate limit (5 per minute, a budget separate from creates; refusals are 429 with `Retry-After: 60`, forwarded to nobody, audited as nothing). Its own timeout, `Gateway:DeployUpdateTimeout` (default 90 seconds, 1 second to 10 minutes; `DEPLOY_UPDATE_TIMEOUT` in `deploy/.env`, passed through `deploy/docker-compose.yml`), because it pulls an image and restarts the container. A create has the same kind of limit, `Gateway:DeployCreateTimeout` (default 90 seconds, `DEPLOY_CREATE_TIMEOUT`), because its first start pulls the image; every other request keeps 30 seconds. When it runs out the Gateway answers 504 `application/problem+json` with `"outcome": "unknown"` and `Retry-After: 15` (also 503 with `"outcome": "unknown"` when the Deploy API cannot be reached): the update was sent, is **never repeated by the Gateway**, and is finished or rolled back by the Deploy API whatever the caller does, so the caller must read the deployment's status (`updating` while it runs) instead of assuming failure. |
+| Public edge in front of the Gateway | **Checked 2026-11-24:** `awid.dev` and `api.awid.dev` resolve to Cloudflare addresses (104.21.x, 172.67.x, DNS evidence), i.e. the Gateway is behind Cloudflare's proxy. Cloudflare's current documentation (connection-limits page, modified 2026-11-13; error 524 page) gives a **Proxy Read Timeout of 125 seconds**, changeable only on Enterprise zones, after which it answers **524**; it also notes a possible ~1 second difference in practice. The docs do not say whether the timer runs to the first response byte or to the whole response. The Gateway's two limits (`Gateway:DeployUpdateTimeout` and `Gateway:DeployCreateTimeout`) therefore default to **90 seconds**, which leaves about 35 seconds for the time a request spends before the Gateway starts its own timer (TLS, the Caddy hop, the rate limiter). (The first version of this feature defaulted the update limit to 120 seconds, a margin of about 5 seconds; that was lowered before release.) Any value above about 120 s lets Cloudflare answer first, and the settings accept up to 10 minutes, so keep them at 100 seconds at most while Cloudflare proxies the Gateway. When Cloudflare answers first, the caller gets Cloudflare's page (HTML, `error code: 524` text, or JSON) instead of the Gateway's `"outcome": "unknown"` answer; the CLI and the dashboard treat **any 520-527, and any 5xx that is not a problem document, as "outcome unknown"** for exactly this reason, because the Deploy API never answers those statuses. The Deploy VM's Caddy (`deploy.awid.tech`, `*.awid.tech`) is not proxied (its names resolve to the VM itself) and its Caddyfile sets no timeout, so Caddy's defaults (no upstream response timeout) apply on that hop. |
+| Update audit events | `deploy.updated` (Deploy API answered 2xx), `deploy.update_failed` (409, 422 or 5xx: it did not take effect; the detail has the status), `deploy.update_unconfirmed` (the Gateway saw no answer: `timeout`, `upstream_unreachable` or `client_disconnected`; the update may still be running, so it is never recorded as failed). Requests refused on their face (400, 401, 403, 404, 413, 429) are not audited. |
 
 **Why not direct CORS?** Direct browser-to-Deploy-API calls would require: (a) CORS headers on the Deploy API, (b) a separate authentication mechanism (access tokens instead of cookies, since cookies are same-origin), (c) the browser to hold an access token in JavaScript memory or localStorage. The Gateway proxy avoids all of this — the browser uses the same cookie auth it already has, and no service credentials are exposed client-side.
 
@@ -417,8 +420,8 @@ The existing CLI (`awid` binary, `Awid.Cli` project) gains a `deploy` command gr
 
 ```
 awid deploy init                     Initialize deployment config
-awid deploy push [--env prod]        Build, push, and deploy
-awid deploy status [<name>]          Show deployment status
+awid deploy push [--env prod]        Build, push, and deploy (first push creates, later pushes update in place)
+awid deploy status [<id>]            Show deployment status (no id: the deployment named in awid.toml)
 awid deploy logs <name> [--follow]   Stream application logs
 awid deploy list                     List all deployments
 awid deploy stop <name>              Stop a running deployment
@@ -602,6 +605,46 @@ CPU:       0.3% (limit: 0.5 vCPU)
 Restarts:  0
 Health:    GET /health (passing)
 ```
+
+### Create or update, and status without an id (as implemented)
+
+The sections above are the original design. This is what `awid deploy push` and `awid deploy status` do today (`Awid.Cli/Deploy/DeployCommand.cs`).
+
+**One name, one deployment.** The `name` in `awid.toml` identifies the deployment. Before the build the CLI lists the user's deployments and looks for that name (an exact match); it looks again right
+before the deploy step, because the build and push take time:
+
+| Found | `awid deploy push` | `awid deploy status` (no id) |
+|-------|--------------------|------------------------------|
+| none | creates the deployment (`POST`) | "No deployment named ..." (exit 1) |
+| exactly one | **updates that deployment in place** (`PUT /api/deploy/deployments/{id}`): same id, name and URL; the container is replaced (a brief interruption); if the new version cannot start, the previous one is restored and the push fails with the reason | shows it |
+| several | stops before the build; creates and updates **nothing**; lists the ids | lists the ids, shows none |
+| the lookup itself failed (auth, network, 5xx) | stops; creates nothing ("I could not look" is not "there is none") | reports the error |
+
+The name must be 3-63 characters of `a-z`, `0-9`, `-` (checked before anything happens), and it cannot be changed: the Deploy API answers 400 to an update that names another one. The answer to an
+update must be for the same id, name and URL, or the CLI does not report success. A deployment that is already `updating` is not pushed to. An explicit id (`awid deploy status <id>`) works as before,
+without `awid.toml`. The new settings (`port`, `memory`, `cpu`, `disk`, `health_check_path`, `[env]`) come from `awid.toml` and replace the old ones.
+
+**Status.** `Status:` is followed by what it means: `running`, `starting` (not healthy yet), `updating` (an update is in progress; do not push again), `failed` (see `Last error`; after a failed update the
+previous version is restored or being restored), `crashlooping`, `stopped`, `deleting`. `Updated:` shows when the last *successful* update completed (`updatedAt` in the API: it moves only when an update
+succeeds, not when one begins, fails or is rolled back).
+
+**An update whose outcome the CLI did not see.** The CLI waits up to 110 seconds for the update (a little more than the Gateway's own 90-second limit, `Gateway:DeployUpdateTimeout`, and below Cloudflare's 125 seconds). If there is no usable
+answer - the connection fails or is dropped, the CLI times out, the Gateway answers 504 or `"outcome": "unknown"`, or the Deploy API says "Update did not finish" - the update may be running, finished or
+rolled back, and **it is never sent again**. The CLI reads the deployment's status every 3 seconds for up to 5 minutes:
+
+| What the status shows | Result |
+|-----------------------|--------|
+| `updating` | keeps waiting ("the platform is still applying the update") |
+| not `updating` and `updatedAt` has moved since before the push | "Update confirmed: the new version was applied." (exit 0) |
+| not `updating` for 10 seconds and `updatedAt` has not moved | "The update did NOT take effect: the previous version is still the one deployed" with the platform's last error (exit 1); a new push is safe |
+| still `updating` after 5 minutes, or the status cannot be read | "Could not confirm the outcome ... do NOT push again until the status no longer says `updating`" (exit 1): not reported as success, and not as failure either |
+| the deployment is gone (404) | reported (it was deleted meanwhile) |
+| the token stops working | the error, plus "the outcome is NOT confirmed" |
+
+Ctrl+C during the update or the wait stops the CLI only: the update itself carries on (the Deploy API finishes or rolls it back whatever the caller does), and the message says so.
+
+Clear answers are not polled: a 409 (already updating, still being created, deleted), 422 (image refused), 429, a 5xx that says the previous version was restored, an email-not-verified or an authentication
+error is reported once, with the platform's reason.
 
 ---
 
@@ -1241,9 +1284,8 @@ on the VM and are the operator's to choose. Still outstanding as separate work: 
 confirmed it) is shown as *pending* with how to check (`awid deploy status <id>`), and any other success status is an error, never "deleted". The Gateway proxy preserves the
 202 and its body, and audits it as `deploy.delete_pending`, not `deploy.deleted` (which is recorded for the 204 only). Help text, `awid deploy init` and the error messages follow
 the server's image policy (`<registry>.azurecr.io/<your-user-id>/<name>@sha256:<digest>`); `init` writes an upper-case placeholder that the server would reject, and `push`
-refuses it. The CLI does not duplicate the registry or namespace rules: it only requires a digest, and shows the server's reasons when a request is refused. **Open:** the CLI
-authenticates with a bearer token, which the Gateway's deploy proxy does not accept (it recognises only the cookie session), so `awid deploy` against a real Gateway is answered
-401 today; that is an authentication decision, not changed here.
+refuses it. The CLI does not duplicate the registry or namespace rules: it only requires a digest, and shows the server's reasons when a request is refused. (Since Stage 1.4 the
+Gateway's deploy proxy accepts the CLI's bearer token; the earlier note that a real CLI was answered 401 no longer applies.)
 
 **Capacity, again.** A restart now takes a *reservation* (not an admission) before it removes its old container: between the removal and the creation of the new container Docker
 shows neither, and a concurrent admission would have counted that deployment as using nothing. Reservations are counted once per deployment, together with its container.
@@ -1798,6 +1840,28 @@ Account         → /dashboard/account      (existing, unchanged)
 | List | Name, URL, status (Running/Stopped/CrashLooping), runtime, memory usage, last deployed |
 | Detail | Logs (streaming), environment variables (names only), resource usage, health check status, restart/stop/delete actions |
 | Create | Link to CLI instructions (`awid deploy push`) — no browser-based deployment in MVP |
+
+### Deploy in the dashboard (as implemented)
+
+The proposed table above is the original design. What exists (`dashboard/src/`): Deploy is one entry in the existing sidebar (`/dashboard/deploy`, `/dashboard/deploy/:id`), behind the same session, cookie and CSRF
+header as the Tunnel pages; there is no separate login or API client.
+
+| Page | What it does |
+|------|--------------|
+| Overview (`/dashboard`) | A **Deployments** card beside the tunnels: counts (all, running, updating, needing attention), the first five deployments, a link to the Deploy page. It loads on its own: if Deploy cannot be read, the tunnel overview is unchanged. |
+| Deploy (`/dashboard/deploy`) | The list - name, status, address, **resources** (the memory, CPU and disk each deployment is set to use), **last updated**, created - plus the create form and the registry card. Refreshes quickly while anything is starting, updating or being deleted. |
+| Deployment (`/dashboard/deploy/:id`) | Status with an explanation, address, created and **last updated**, the **configuration** (image, resources, port, health check, the *names* of the environment variables - never their values), logs, **update**, delete. |
+
+**Update.** "Update or redeploy" opens a form that starts from what the deployment runs now (the Deploy API returns it, read-only, with the response fields `imageRef`, `port`, `memoryMb`, `cpuCores`, `diskMb`,
+`healthCheckPath` and `envVarNames`). The name is shown but cannot change. An update replaces the **whole** configuration and the platform cannot show environment values, so when the deployment has variables the
+form will not send an empty box: the user enters every variable to keep, or ticks "Remove all". It sends `PUT /api/deploy/deployments/{id}` and is blocked while another update runs, while the outcome of the previous
+one is unknown, and while the deployment is being deleted. The image is pushed with the CLI, not from the page.
+
+**Unknown outcomes.** If the answer to an update is lost (a connection error, the gateway's 504 with `"outcome": "unknown"`, a bodyless 502/503/504, or the Deploy API's "Update did not finish"), the page says the outcome is
+not confirmed, does not send it again, reads the deployment more often, and decides from its record, exactly as the CLI does: `updatedAt` moved = applied; not `updating` and unchanged for 10 seconds = did not take effect
+(with the platform's last error); still `updating` after 5 minutes = still not confirmed (neither success nor failure is claimed).
+
+**Resources.** The columns and cards show what each deployment is *configured* to use. Live consumption (current memory or CPU) is not available from any Deploy API endpoint and is not shown.
 
 ### Billing model
 

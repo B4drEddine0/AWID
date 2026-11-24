@@ -181,9 +181,17 @@ systemctl enable --now awid-deploy-api
 
 ## 7. Upgrade and rollback
 
+**Before a release can be packaged** (a package is only releasable from a clean commit):
+
+1. The changes are **committed**, and `deploy-vm/package/VERSION` is raised to a version the VM does not hold yet (`ls /opt/awid/releases` on the VM; `stage` refuses the same version with different content). Build from that commit.
+2. Build with `deploy-vm/package/build-in-docker.sh` (or CI), then **check `manifest.json`**: `gitWorkingTreeDirty` must be `"false"` and `gitCommit` the commit you mean to release. A package built from a dirty tree is for rehearsal only.
+3. Run `verify-package.sh <tarball>` **on Linux** (it checks file modes; the execute bit does not survive an NTFS checkout, so run it on the tarball inside a Linux container or on the VM, never on a Windows-extracted copy).
+4. Record the tarball's SHA-256 and give it to the operator out of band; the operator compares it before `stage`. A second build of the same commit must give the same SHA-256 (it did for the unreleased tree on 2026-11-24: byte-identical, 689 files).
+5. The database backup is installed and **verified** (docs/deploy-operations.md section 4).
+
 ```bash
 install/install-package.sh stage . && install/install-package.sh check --release <new>    # new release staged, old one untouched and still active
-systemctl start awid-db-backup.service                                                 # if the release carries a database migration (docs/deploy-operations.md section 3)
+systemctl start awid-db-backup.service                                                 # if the release carries a database migration (docs/deploy-operations.md section 3); verify it before continuing
 install/install-package.sh activate <new>                                              # atomic switch; previous release recorded
 systemctl restart awid-runtime && systemctl is-active awid-runtime                      # Runtime Manager first: it recovers from Docker labels and adopts running tenants
 systemctl restart awid-deploy-api && systemctl is-active awid-deploy-api              # the Deploy API applies its migrations at start

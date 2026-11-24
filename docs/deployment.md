@@ -252,6 +252,19 @@ Rollback: check out the previous tag, rebuild, and run `$C up -d gateway`. If th
 
 Upgrading a deployment made under the MyTunnel name needs no extra step. The Compose project, volumes, database and role keep the name `mytunnel`, and the old configuration names are still read. See [`migrating-from-mytunnel.md`](migrating-from-mytunnel.md).
 
+### Replacing the Gateway image (the Gateway, the dashboard and the CLI download are in one image)
+
+The Gateway runs the image Compose builds from this checkout. **Do not run a Gateway from an image tag that is not recorded here or from a file outside the checkout** (a `docker compose -f` override in a temporary directory leaves no record of what is running and cannot be reproduced). Use the `GATEWAY_IMAGE` setting instead: it names the image Compose builds and runs, and its default (`mytunnel-gateway:latest`) is what Compose would have chosen anyway.
+
+1. **Inspect first** (read-only; no `docker compose config` without a `grep` behind it, its output contains the database connection string): `git -C <checkout> status --short`, `git -C <checkout> log -1 --format=%H`, `docker inspect <gateway container> --format '{{.Config.Image}} {{.Image}}'`, and `docker image ls 'mytunnel-gateway*'`. Write down the **running** image's tag and ID: that is the rollback target. The checkout must be clean and on the commit you are releasing; a local edit to `deploy/docker-compose.yml` is not acceptable: copy it aside, compare it with the repository file (the Deploy variables such a hand edit added are in the repository file now), `git checkout -- deploy/docker-compose.yml`, and put any remaining value in `deploy/.env`.
+2. **Keep the running image under its own tag**, so that rollback needs no rebuild: `docker tag <running image ID> mytunnel-gateway:rollback-<date>`.
+3. **Build the new image under a unique tag** from the checked-out commit: set `GATEWAY_IMAGE=mytunnel-gateway:<version-or-short-commit>` in `deploy/.env`, then `$C build gateway`. A new Gateway that carries no control-plane migration needs no `migrate` run (check `git diff <previous-commit>..HEAD --stat -- Awid.ControlPlane/Data/Migrations`).
+4. **Recreate only the Gateway**: `$C up -d --no-deps gateway`. Never name `postgres`, and never `up` or `run` without `--no-deps`. Connected tunnel clients reconnect by themselves (a few seconds of dropped tunnels).
+5. **Verify** with section 7's checks (`/health`, `/ready`, the dashboard) and `docker inspect` of the gateway container: the image tag is the new one. `docker compose logs gateway` must show no options-validation error naming `Gateway:` (the Gateway refuses to start on a bad setting, for example a timeout outside 1 second to 10 minutes).
+6. **Roll back** by setting `GATEWAY_IMAGE` back to the rollback tag and `$C up -d --no-deps gateway`. A Gateway release with no migration can always be rolled back this way.
+
+Settings a Deploy-capable release adds, all optional with safe defaults: `DEPLOY_CREATE_TIMEOUT` and `DEPLOY_UPDATE_TIMEOUT` (default `00:01:30` each; keep them under 100 seconds while Cloudflare proxies the Gateway, whose origin limit is 125 seconds), `GATEWAY_IMAGE`.
+
 ## 7. Verify the deployment
 
 ```bash
