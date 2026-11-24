@@ -1,0 +1,75 @@
+# AWID Deploy VM stack: Caddy (TLS, wildcard cert for *.awid.tech) + PostgreSQL.
+# The Runtime Manager (awid-runtime.service) and the Deploy API (awid-deploy-api.service) run as host systemd services, not in this compose stack.
+#
+# Addresses on awid-infra are FIXED, because the host firewall names them (deploy-vm/ufw/before.rules.deploy-api.awid): 172.30.0.1 is the bridge gateway (the host; the Deploy API
+# listens on 172.30.0.1:9090 and only Caddy may reach it), 172.30.0.2 is Caddy, 172.30.0.3 is PostgreSQL. The gateway is Docker's default for this subnet (the first host
+# address) and is deliberately NOT written below: the network definition at the bottom of this file must stay exactly what the existing infrastructure network was created
+# from (subnet only), because docker compose recreates a network whose definition changed - and that stops everything attached to it. Awid.Tests.Deploy.DeployApiNetworkTests pins this.
+# Nothing else is meant to join awid-infra; if something ever must, give it a fixed address too (Docker would otherwise hand out 172.30.0.2 and up).
+#
+# Usage (on the Deploy VM, from this directory):
+#   cp .env.example .env   # then fill in real values
+#   docker compose --env-file .env build
+#   docker compose --env-file .env up -d
+#
+# Prerequisites (docs/deploy-vm-setup.md): /etc/docker/daemon.json installed from deploy-vm/docker-daemon.json,
+# /etc/tmpfiles.d/awid-deploy.conf installed (creates /run/caddy), and the DOCKER-USER rules installed.
+name: awid-deploy
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: awid_deploy
+      POSTGRES_USER: awid_deploy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U awid_deploy -d awid_deploy"]
+      interval: 10s
+      retries: 5
+    networks:
+      infra-net:
+        ipv4_address: 172.30.0.3
+    # Published on the host's LOOPBACK only (never 0.0.0.0): the Deploy API runs on the host and connects to 127.0.0.1:5432. No other address of the host, and no
+    # other machine, can reach it; a tenant's 127.0.0.1 is its own loopback.
+    ports: ["127.0.0.1:5432:5432"]
+
+  caddy:
+    build: { context: ., dockerfile: caddy.Dockerfile }
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DEPLOY_DOMAIN: ${DEPLOY_DOMAIN:?set DEPLOY_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:?set CLOUDFLARE_API_TOKEN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      # Caddy admin socket. ONE authoritative location: /run/caddy/admin.sock on the host AND in the container.
+      # The host directory is created by systemd-tmpfiles as root:awid-runtime 2750 (deploy-vm/awid-deploy.tmpfiles.conf)
+      # so only the Runtime Manager can reach the socket. It is mounted into NO other container.
+      - /run/caddy:/run/caddy
+    networks:
+      infra-net:
+        ipv4_address: 172.30.0.2
+
+networks:
+  infra-net:
+    driver: bridge
+    driver_opts:
+      # Fixed kernel bridge name: the DOCKER-USER rules (deploy-vm/firewall/docker-user.v4.rules) match it with
+      # -i/-o awid-infra. Docker would otherwise name the bridge "br-<random id>".
+      com.docker.network.bridge.name: awid-infra
+    ipam:
+      # Outside the daemon's tenant pool (172.31.0.0/16 in docker-daemon.json) and the default docker0 range
+      # (172.17.0.0/16). Awid.Tests.Deploy.DeployVmConfigTests fails the build if these ever overlap.
+      config: [{ subnet: 172.30.0.0/24 }]
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

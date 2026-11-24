@@ -26,6 +26,8 @@
     <ProjectReference Include="..\Awid.Cli\Awid.Cli.csproj" />
     <ProjectReference Include="..\Awid.ControlPlane\Awid.ControlPlane.csproj" />
     <ProjectReference Include="..\Awid.Release\Awid.Release.csproj" />
+    <ProjectReference Include="..\Awid.Runtime\Awid.Runtime.csproj" />
+    <ProjectReference Include="..\Awid.Deploy\Awid.Deploy.csproj" />
   </ItemGroup>
 
 </Project>

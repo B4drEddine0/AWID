@@ -24,6 +24,7 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
         Usage:
           awid http <port> [options]      Start a tunnel to http://localhost:<port>.
                                           Without login: a temporary random URL (if the gateway allows it).
+          awid deploy <subcommand>        Manage container deployments (see 'awid deploy --help')
           awid login                      Sign in through your browser and store a token
           awid login --token <token>      Store an existing access token (--paste to type it hidden)
           awid logout                     Remove the stored access token
@@ -67,7 +68,7 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
         }
 
         // Commands that read or write settings first pick up a MyTunnel configuration (see CliSettings).
-        if (args[0] is "http" or "login" or "logout" or "status" or "config" && settings.MigrateLegacySettings() is { } migrated)
+        if (args[0] is "http" or "login" or "logout" or "status" or "config" or "deploy" && settings.MigrateLegacySettings() is { } migrated)
         {
             error.WriteLine(migrated);
         }
@@ -75,6 +76,7 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
         return args[0] switch
         {
             "http" => await HttpAsync(parsed, cancellationToken),
+            "deploy" => await new Deploy.DeployCommand(output, error, settings).RunAsync(parsed, cancellationToken),
             "login" => await LoginAsync(parsed, cancellationToken),
             "logout" => Logout(),
             "status" => await StatusAsync(parsed, cancellationToken),
@@ -412,10 +414,26 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
 /// <summary>Minimal parser: positionals plus <c>--name value</c> and <c>--flag</c> options.</summary>
 public sealed class CommandLine
 {
-    private static readonly HashSet<string> Flags = ["https", "paste", "no-browser", "anonymous"];
-    private readonly Dictionary<string, string?> _options = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> Flags = ["https", "paste", "no-browser", "anonymous", "help"];
+    // Multimap: options may appear more than once (e.g. --env KEY=VALUE --env KEY2=VALUE2)
+    private readonly Dictionary<string, List<string?>> _options = new(StringComparer.Ordinal);
 
     public List<string> Positionals { get; } = [];
+
+    /// <summary>
+    /// Creates a CommandLine that forwards the given positionals while inheriting all options
+    /// from the parent (used to pass subcommand args down without re-parsing).
+    /// </summary>
+    public CommandLine(IEnumerable<string> positionals, IReadOnlyDictionary<string, List<string?>> parentOptions)
+    {
+        Positionals.AddRange(positionals);
+        foreach (var kv in parentOptions)
+            _options[kv.Key] = new List<string?>(kv.Value);
+    }
+
+    private CommandLine() { }
+
+    public IReadOnlyDictionary<string, List<string?>> Options => _options;
 
     public static CommandLine Parse(string[] args)
     {
@@ -447,13 +465,24 @@ public sealed class CommandLine
                 value = args[++i];
             }
 
-            result._options[name] = value;
+            if (!result._options.TryGetValue(name, out var list))
+                result._options[name] = list = new List<string?>();
+            list.Add(value);
         }
 
         return result;
     }
 
-    public string? Get(string name) => _options.GetValueOrDefault(name);
+    /// <summary>Returns the first value for the named option, or null if absent.</summary>
+    public string? Get(string name) =>
+        _options.TryGetValue(name, out var list) && list.Count > 0 ? list[0] : null;
+
+    /// <summary>Returns all values for the named option (supports repeatable options like --env).</summary>
+    public IReadOnlyList<string> GetAll(string name)
+    {
+        if (!_options.TryGetValue(name, out var list)) return [];
+        return list.Where(v => v is not null).Select(v => v!).ToList();
+    }
 
     public bool Has(string name) => _options.ContainsKey(name);
 

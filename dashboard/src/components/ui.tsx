@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "./Icon";
 import { readTheme, saveTheme, type ThemeChoice } from "../theme";
+import { statusInfo } from "../deploy";
 
 /** Loads data with explicit loading/error states and a reload function. */
 export function useAsync<T>(load: () => Promise<T>, deps: unknown[] = []) {
@@ -81,6 +82,30 @@ export function SuccessBanner({ children }: { children: ReactNode }) {
   );
 }
 
+export function WarningBanner({ children }: { children: ReactNode }) {
+  return (
+    <div className="banner banner-warning" role="status">
+      <span className="banner-body"><Icon name="info" /><span>{children}</span></span>
+    </div>
+  );
+}
+
+/**
+ * A background refresh failed while the page already shows data. Unlike ErrorBanner it does not replace anything: the page, and whatever the user has typed
+ * into it, stays where it is, and the warning says the data may be out of date.
+ */
+export function RefreshWarning({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="banner banner-warning" role="status">
+      <span className="banner-body">
+        <Icon name="info" />
+        <span><strong>Could not refresh.</strong> {message} What you see may be out of date; this page keeps trying.</span>
+      </span>
+      <button type="button" className="button button-small" onClick={onRetry}>Try again</button>
+    </div>
+  );
+}
+
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="empty">
@@ -96,6 +121,42 @@ export function StatusBadge({ online }: { online: boolean }) {
       <span className="badge-dot" aria-hidden="true" /> {online ? "Online" : "Offline"}
     </span>
   );
+}
+
+/** The state of a deployment, as a labelled badge (the colour is never the only signal: the word is always there). */
+export function DeploymentStatus({ status }: { status: string }) {
+  const info = statusInfo(status);
+  return (
+    <span className={`badge badge-${info.tone}`}>
+      <span className="badge-dot" aria-hidden="true" /> {info.label}
+    </span>
+  );
+}
+
+/**
+ * A deployment's public address: the link and its copy button. On a narrow screen a long address wraps at its dots and hyphens (not in the middle of a word),
+ * and the copy button stays beside the end of the address instead of dropping onto a line of its own.
+ */
+export function DeploymentAddress({ url }: { url: string }) {
+  // Break opportunities after dots and hyphens, and after a slash unless another follows (so "https://" is never split).
+  const parts = url.split(/(?<=[.-])|(?<=\/)(?!\/)/);
+  return (
+    <span className="address">
+      <a href={url} target="_blank" rel="noopener noreferrer">
+        {parts.map((part, i) => <span key={i}>{i > 0 && <wbr />}{part}</span>)}
+      </a>
+      <CopyButton value={url} label="Copy URL" className="button button-ghost button-small" iconOnly />
+    </span>
+  );
+}
+
+/**
+ * A long machine value (a host, a user id, an image path) that wraps where a person would break it - after dots, hyphens and single slashes - instead of in the middle of a word.
+ * The text is unchanged (copying, searching and screen readers see one string); only break opportunities are added, as in {@link DeploymentAddress}.
+ */
+export function Breakable({ text }: { text: string }) {
+  const parts = text.split(/(?<=[.-])|(?<=\/)(?!\/)/);
+  return <code className="breakable">{parts.map((part, i) => <span key={i}>{i > 0 && <wbr />}{part}</span>)}</code>;
 }
 
 /** Copies a value and announces the result; says so when the clipboard is unavailable. */

@@ -1,0 +1,62 @@
+[Unit]
+Description=AWID Runtime Manager
+Documentation=https://github.com/B4drEddine0/AWID
+# Must start after Docker is ready AND after the container firewall is loaded. Requires= makes a failed or missing M0 firewall
+# unit block this service from starting (fail closed).
+After=docker.service awid-docker-firewall.service awid-firewall-verify.service
+Requires=docker.service awid-docker-firewall.service
+# The firewall VERIFIER is only WANTED and ordered before: the Runtime Manager's own in-process check of the verifier's status is the authoritative
+# gate (it refuses to start, and refuses every container start and every exposure, unless the status is current, good and bound to the hashes
+# configured below). With Requires= a verifier that failed once at boot would leave this unit "dependency failed" and never retried; with Wants= the
+# Runtime Manager starts, its start-up check fails while the verdict is bad, it exits non-zero, and Restart=on-failure retries it with back-off until the
+# verifier (run again by its timer every 30 s) reports good.
+Wants=awid-firewall-verify.service awid-firewall-verify.timer
+
+[Service]
+Type=notify
+# Runs as awid-runtime user. The docker group grants Docker socket access (effectively privileged).
+User=awid-runtime
+Group=awid-runtime
+# Supplementary groups: docker (Docker socket), awid-deploy (Runtime Manager Unix socket shared ownership).
+SupplementaryGroups=docker awid-deploy
+
+# Binary installed to /usr/local/bin by the deployment runbook.
+ExecStart=/usr/local/bin/awid-runtime
+
+# The Runtime Manager signals READY only after its start-up checks have passed (firewall, disk quota, reconciliation), which are allowed to take up to
+# Runtime:StartupTimeout (120 s by default). systemd's default start timeout is 90 s and would kill the process inside a legitimate check, so this
+# MUST stay larger than the budget (a test pins that). A check that exceeds the budget makes the process exit 1 by itself.
+TimeoutStartSec=180s
+
+# Restart on failure with exponential back-off (10s base, up to 5 min). RestartMaxDelaySec= only takes effect
+# together with RestartSteps= (systemd 254+; Ubuntu 24.04 ships 255).
+Restart=on-failure
+RestartSec=10s
+RestartSteps=5
+RestartMaxDelaySec=300s
+
+# Prevent accidental root escalation.
+NoNewPrivileges=true
+
+# Key directory is owned by awid-deploy-api only (mode 0700). Runtime Manager cannot read it.
+# It receives plaintext env vars from the Deploy API via the Unix socket.
+
+# Registry login for image pulls. The OPERATOR creates /etc/awid/acr-credential on the VM (root:root, 0600; line 1 the user name, line 2 the secret) -
+# the secret is never in the repository, in runtime.env or in a log. systemd reads it as root and shows it to this service only, as
+# $CREDENTIALS_DIRECTORY/acr-credential (Runtime:RegistryCredentialName). A missing source file stops the unit from starting (fail closed); if the
+# registry allows anonymous pull and no credential is wanted, remove this line.
+LoadCredential=acr-credential:/etc/awid/acr-credential
+
+# Log to journald.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=awid-runtime
+
+# Environment. REQUIRED: /etc/awid/runtime.env (see deploy-vm/runtime.env.example) pins the SHA-256 of the installed rule files
+# (Runtime__FirewallExpectedV4Sha256 / V6Sha256) and sets the registry, the quota test image and the capacity. systemd reads it as root before the
+# service drops privileges. Without it the unit does not start (no leading "-": a missing file is an error, not a silent default), and without the
+# hashes and the registry the Runtime Manager refuses to start anyway.
+EnvironmentFile=/etc/awid/runtime.env
+
+[Install]
+WantedBy=multi-user.target

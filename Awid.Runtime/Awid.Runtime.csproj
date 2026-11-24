@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <!-- Docker.DotNet for Docker Engine API client -->
+    <PackageReference Include="Docker.DotNet" Version="3.125.15" />
+    <!-- Systemd integration for Type=notify -->
+    <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.0" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <OutputType>Exe</OutputType>
+    <!-- Runtime Manager only runs on Linux (Deploy VM). -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">linux-x64</RuntimeIdentifier>
+    <!-- Self-contained for easy deployment without installing .NET on the VM. -->
+    <SelfContained>false</SelfContained>
+    <AssemblyName>awid-runtime</AssemblyName>
+  </PropertyGroup>
+
+</Project>

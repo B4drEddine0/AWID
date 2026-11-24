@@ -1,0 +1,40 @@
+# AWID Tunnel VM - DOCKER-USER ruleset (IPv4), in iptables-restore format.   *** PROPOSED - NOT INSTALLED ANYWHERE ***
+#
+# Purpose: once the Gateway gets a user-assigned managed identity (registry issuer), ONLY the Gateway container may reach
+# Azure IMDS (169.254.169.254). Caddy, PostgreSQL and every other container are blocked. See deploy/imds-isolation/README.md.
+#
+# Applied with:  iptables-restore --noflush docker-user.v4.rules   (same mechanism as deploy-vm/firewall/docker-user.v4.rules:
+# ":DOCKER-USER - [0:0]" creates the chain if Docker has not yet, "-F DOCKER-USER" empties it, one COMMIT, so the chain is
+# replaced atomically and a second run gives exactly the same chain. Nothing outside DOCKER-USER is touched.)
+#
+# THE GATEWAY ADDRESS IS A CONTRACT with deploy/docker-compose.yml: gateway.networks.edge.ipv4_address and the edge subnet
+# (172.30.0.0/24). Awid.Tests.Deploy.TunnelImdsIsolationConfigTests fails if the two drift apart. If the Gateway ever
+# moves, this file moves with it - and until it does the Gateway loses IMDS (fail closed), never Caddy gains it.
+#
+# RULE ORDER IS SIGNIFICANT (first match wins):
+#  1. Gateway -> IMDS, TCP 80 only. RETURN (not ACCEPT): Docker's own chains still run afterwards, so Docker's isolation
+#     and NAT rules apply as for any other traffic. Placed FIRST, before any ESTABLISHED,RELATED accept, so a flow of another
+#     container that was established while no rule existed does not survive on a conntrack accept (proven in
+#     deploy/imds-isolation/tests/run-tests.sh, test "established flow").
+#  2. Everyone else -> IMDS, and the rest of the IPv4 link-local range.
+#  3. Wire Server (168.63.129.16): DNS only. Docker's embedded resolver forwards upstream queries from the container's own
+#     namespace, so DNS crosses this chain; the two port-53 RETURNs MUST precede the catch-all DROP for the address.
+#  4. Everything else continues to Docker's chains.
+# Source-address filtering is only as strong as the containers' inability to forge a source address: Caddy therefore also
+# drops NET_RAW (deploy/imds-isolation/README.md, "NET_RAW").
+*filter
+:DOCKER-USER - [0:0]
+-F DOCKER-USER
+
+-A DOCKER-USER -s 172.30.0.10/32 -d 169.254.169.254/32 -p tcp --dport 80 -j RETURN
+
+-A DOCKER-USER -d 169.254.169.254/32 -j DROP
+-A DOCKER-USER -d 169.254.0.0/16 -j DROP
+
+-A DOCKER-USER -d 168.63.129.16/32 -p udp --dport 53 -j RETURN
+-A DOCKER-USER -d 168.63.129.16/32 -p tcp --dport 53 -j RETURN
+-A DOCKER-USER -d 168.63.129.16/32 -j DROP
+
+-A DOCKER-USER -j RETURN
+
+COMMIT

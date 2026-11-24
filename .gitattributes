@@ -1,2 +1,19 @@
 # Shell scripts run on Linux (CI, the staging VM, inside containers): always LF, also when committed from Windows.
 *.sh text eol=lf
+
+# Deploy VM host files are read by Linux tools (iptables-restore, systemd, systemd-tmpfiles): always LF.
+deploy-vm/firewall/*.rules text eol=lf
+deploy-vm/*.service text eol=lf
+deploy-vm/*.conf text eol=lf
+deploy-vm/*.timer text eol=lf
+deploy-vm/ufw/* text eol=lf
+deploy-vm/*.example text eol=lf
+deploy-vm/tests/* text eol=lf
+deploy-vm/package/VERSION text eol=lf
+deploy-vm/package/SDK_IMAGE text eol=lf
+
+# Tunnel VM IMDS isolation (proposed): read by iptables-restore, systemd and bash on Linux.
+deploy/imds-isolation/firewall/*.rules text eol=lf
+deploy/imds-isolation/*.service text eol=lf
+deploy/imds-isolation/*.conf text eol=lf
+deploy/imds-isolation/tests/Dockerfile.vm text eol=lf

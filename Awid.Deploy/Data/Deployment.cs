@@ -1,0 +1,80 @@
+namespace Awid.Deploy.Data;
+
+/// <summary>
+/// Persisted record of a user deployment. This is the authoritative source of truth for
+/// deployment metadata and lifecycle state across Deploy API restarts.
+/// </summary>
+public sealed class Deployment
+{
+    /// <summary>Globally unique deployment ID, e.g. <c>a1b2c3d4e5f6…</c> (32-char hex). Used as the Docker container name suffix.</summary>
+    public required string DeploymentId { get; set; }
+
+    public required Guid UserId { get; set; }
+
+    /// <summary>Short user-visible name. Used as the Caddy subdomain.</summary>
+    public required string Name { get; set; }
+
+    public required string ImageRef { get; set; }
+
+    public required string PublicUrl { get; set; }
+
+    /// <summary>Lifecycle status: starting | running | failed | crashlooping | stopping | deleting | stopped (deleting: a delete was requested and the Runtime Manager has not confirmed it yet)</summary>
+    public required string Status { get; set; }
+
+    public required DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>
+    /// Set when the FIRST start of this deployment is over (the create handler saw the Runtime Manager finish it, or the reconciliation saw the deployment past its start);
+    /// null while it is still being created. An update is refused while it is null: the Runtime Manager would be asked to replace something that is not there yet.
+    /// Rows that existed before this column was added were given their <see cref="CreatedAt"/>.
+    /// </summary>
+    public DateTimeOffset? CreationCompletedAt { get; set; }
+
+    /// <summary>
+    /// Set when the deployment is no longer WANTED: the user deleted it, its start failed, or the reconciler found nothing behind it. Null while active.
+    /// This records intent only; the container, route and network are gone only when <see cref="DeleteConfirmedAt"/> is set.
+    /// </summary>
+    public DateTimeOffset? StoppedAt { get; set; }
+
+    /// <summary>
+    /// Set when the Runtime Manager has CONFIRMED the teardown (HTTP 204, or 404 because there was nothing left). A row with <see cref="StoppedAt"/> set and this
+    /// null is "deleting": the delete is retried until the Runtime Manager answers, across restarts of the Deploy API and of the Runtime Manager.
+    /// </summary>
+    public DateTimeOffset? DeleteConfirmedAt { get; set; }
+
+    public string? LastError { get; set; }
+
+    public int RestartCount { get; set; }
+
+    // ---- Stored start parameters (needed for reconciliation restarts) ---------------------
+    public int Port { get; set; } = 8080;
+    public int MemoryMb { get; set; } = 256;
+    public double CpuCores { get; set; } = 0.25;
+    public int DiskMb { get; set; } = 512;
+    public string HealthCheckPath { get; set; } = "/health";
+
+    /// <summary>Environment variables as a JSON object string. Stored as text; never returned to callers.</summary>
+    public string EnvVarsJson { get; set; } = "{}";
+
+    /// <summary>Last time usage was reported to the Core API. Used to avoid duplicate reporting.</summary>
+    public DateTimeOffset? LastUsageReportedAt { get; set; }
+
+    // ---- Update state (see DeploymentRepository.TryBeginUpdateAsync) -------------------------
+    // An update replaces the configuration of a wanted deployment IN PLACE: its ID, name, public URL and creation time never change, and it never
+    // stops counting against the user's limit (StoppedAt is not touched by any update transition). The state machine is
+    //   idle --begin--> updating --complete--> idle      (the new configuration stays)
+    //                           \--rollback--> idle      (the previous configuration is restored)
+    // "updating" is the marker UpdateStartedAt, NOT only Status, because reconciliation copies the runtime's status over Status.
+
+    /// <summary>Counts the updates that were begun; the value a begun update was given is the token its complete or rollback must present (a stale handler cannot finish a newer update).</summary>
+    public int Revision { get; set; }
+
+    /// <summary>When the last update COMPLETED. Null until then (CreatedAt is the first start).</summary>
+    public DateTimeOffset? UpdatedAt { get; set; }
+
+    /// <summary>Set while an update is in progress, null otherwise. While it is set the row already holds the NEW configuration and <see cref="PreviousConfigJson"/> holds the one to roll back to.</summary>
+    public DateTimeOffset? UpdateStartedAt { get; set; }
+
+    /// <summary>The configuration to restore if the update fails (a <see cref="DeploymentConfig"/> as JSON, environment included, so as sensitive as <see cref="EnvVarsJson"/>: stored, never returned to callers). Null when no update is in progress.</summary>
+    public string? PreviousConfigJson { get; set; }
+}

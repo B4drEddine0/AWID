@@ -54,6 +54,8 @@ public sealed class RetentionService(AwidDbContext db, Microsoft.Extensions.Opti
         deleted += await db.UserSessions.Where(s => s.ExpiresAt < now.AddDays(-30)).ExecuteDeleteAsync(cancellationToken);
         deleted += await db.PasswordResetTokens.Where(t => t.ExpiresAt < now.AddDays(-1)).ExecuteDeleteAsync(cancellationToken);
         deleted += await db.EmailVerificationTokens.Where(t => t.ExpiresAt < now.AddDays(-7)).ExecuteDeleteAsync(cancellationToken);
+        // Closed registry credentials are kept 30 days for support (who held which namespace access, and when), then dropped.
+        deleted += await db.RegistryCredentials.Where(c => c.State == "closed" && c.ClosedAt < now.AddDays(-30)).ExecuteDeleteAsync(cancellationToken);
         return deleted;
     }
 }

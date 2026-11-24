@@ -1,0 +1,397 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Awid.Deploy;
+using Awid.Deploy.Data;
+using Awid.Runtime;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace Awid.Tests.Deploy;
+
+/// <summary>A clock a test moves by hand.</summary>
+internal sealed class FakeClock(DateTimeOffset? start = null) : TimeProvider
+{
+    private DateTimeOffset _now = start ?? new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero);
+    public override DateTimeOffset GetUtcNow() => _now;
+    public void Advance(TimeSpan by) => _now += by;
+}
+
+/// <summary>The Deploy database in memory, with the same semantics as <see cref="DeploymentRepository"/> (idempotent writes, StoppedAt set once).</summary>
+internal sealed class FakeDeploymentRepository : IDeploymentRepository
+{
+    private readonly object _sync = new();
+    private readonly List<Deployment> _all = [];
+
+    /// <summary>Called before every write; a test throws from it to simulate the database failing.</summary>
+    public Action<string>? OnWrite { get; set; }
+
+    public void Seed(Deployment d) { lock (_sync) _all.Add(d); }
+
+    public IReadOnlyList<Deployment> All { get { lock (_sync) return [.. _all]; } }
+
+    public Deployment? Find(string id) { lock (_sync) return _all.FirstOrDefault(d => d.DeploymentId == id); }
+
+    public Task<Deployment?> GetAsync(string deploymentId, CancellationToken ct) { lock (_sync) return Task.FromResult(_all.FirstOrDefault(d => d.DeploymentId == deploymentId)); }
+
+    public Task<List<Deployment>> GetForUserAsync(Guid userId, CancellationToken ct) { lock (_sync) return Task.FromResult(_all.Where(d => d.UserId == userId && d.StoppedAt == null).ToList()); }
+
+    public Task<List<Deployment>> GetAllActiveAsync(CancellationToken ct) { lock (_sync) return Task.FromResult(_all.Where(d => d.StoppedAt == null).ToList()); }
+
+    public Task<List<Deployment>> GetPendingDeletionsAsync(int limit, CancellationToken ct)
+    {
+        lock (_sync) return Task.FromResult(_all.Where(d => d.StoppedAt != null && d.DeleteConfirmedAt == null).OrderBy(d => d.StoppedAt).Take(limit).ToList());
+    }
+
+    public Task<List<Deployment>> GetByIdsAsync(IReadOnlyCollection<string> deploymentIds, CancellationToken ct)
+    {
+        lock (_sync) return Task.FromResult(_all.Where(d => deploymentIds.Contains(d.DeploymentId)).ToList());
+    }
+
+    public Task<bool> TryCreateAsync(Deployment deployment, int maxDeployments, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("create");
+            if (_all.Count(d => d.UserId == deployment.UserId && d.StoppedAt == null) >= maxDeployments) return Task.FromResult(false);
+            _all.Add(deployment);
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task UpdateStatusAsync(string deploymentId, string status, string? lastError, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("status");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.StoppedAt == null && x.UpdateStartedAt == null);
+            if (d is not null) { d.Status = status; d.LastError = lastError; }
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig next, DateTimeOffset at, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("begin-update");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId);
+            if (d is null || d.UserId != userId) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.NotFound));
+            if (d.StoppedAt is not null) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.NotActive));
+            if (d.CreationCompletedAt is null) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.StillCreating));
+            if (d.UpdateStartedAt is not null) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.AlreadyUpdating));
+
+            var previous = DeploymentConfig.From(d);
+            d.PreviousConfigJson = previous.ToJson();
+            (d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson) =
+                (next.ImageRef, next.Port, next.MemoryMb, next.CpuCores, next.DiskMb, next.HealthCheckPath, next.EnvVarsJson);
+            d.Status = DeploymentRepository.StatusUpdating;
+            d.LastError = null;
+            d.Revision++;
+            d.UpdateStartedAt = at;
+            return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.Started, d.Revision, previous));
+        }
+    }
+
+    public Task<bool> CompleteUpdateAsync(string deploymentId, int revision, DateTimeOffset at, string status, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("complete-update");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.Revision == revision && x.UpdateStartedAt != null && x.StoppedAt == null);
+            if (d is null) return Task.FromResult(false);
+            d.Status = status; d.LastError = null; d.UpdatedAt = at; d.UpdateStartedAt = null; d.PreviousConfigJson = null;
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> RollbackUpdateAsync(string deploymentId, int revision, string status, string? lastError, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("rollback-update");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.Revision == revision && x.UpdateStartedAt != null && x.StoppedAt == null);
+            if (d is null) return Task.FromResult(false);
+            var previous = DeploymentConfig.TryParse(d.PreviousConfigJson) ?? throw new InvalidOperationException("the saved configuration is unreadable");
+            (d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson) =
+                (previous.ImageRef, previous.Port, previous.MemoryMb, previous.CpuCores, previous.DiskMb, previous.HealthCheckPath, previous.EnvVarsJson);
+            d.Status = status; d.LastError = lastError; d.UpdateStartedAt = null; d.PreviousConfigJson = null;
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<List<Deployment>> GetInterruptedUpdatesAsync(DateTimeOffset startedBefore, int limit, CancellationToken ct)
+    {
+        lock (_sync)
+            return Task.FromResult(_all.Where(d => d.StoppedAt == null && d.UpdateStartedAt != null && d.UpdateStartedAt < startedBefore).OrderBy(d => d.UpdateStartedAt).Take(limit).ToList());
+    }
+
+    public Task UpdateAppliedLimitsAsync(string deploymentId, int memoryMb, double cpuCores, int diskMb, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId);
+            if (d is not null) { d.MemoryMb = memoryMb; d.CpuCores = cpuCores; d.DiskMb = diskMb; }
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task RequestDeletionAsync(string deploymentId, DateTimeOffset at, string status, string? lastError, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("request-deletion");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.StoppedAt == null);
+            if (d is not null) { d.StoppedAt = at; d.Status = status; d.LastError = lastError ?? d.LastError; }
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task MarkDeleteConfirmedAsync(string deploymentId, DateTimeOffset at, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("confirm-deletion");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.StoppedAt != null && x.DeleteConfirmedAt == null);
+            if (d is not null) { d.DeleteConfirmedAt = at; if (d.Status != DeploymentRepository.StatusFailed) d.Status = DeploymentRepository.StatusStopped; }
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task MarkCreationCompletedAsync(string deploymentId, DateTimeOffset at, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("creation-completed");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.CreationCompletedAt == null);
+            if (d is not null) d.CreationCompletedAt = at;
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task UpdateLastUsageReportedAtAsync(string deploymentId, DateTimeOffset reportedAt, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId);
+            if (d is not null) d.LastUsageReportedAt = reportedAt;
+            return Task.CompletedTask;
+        }
+    }
+}
+
+/// <summary>A scriptable Runtime Manager as the Deploy API sees it.</summary>
+internal sealed class FakeRuntimeClient : IRuntimeClient
+{
+    private readonly object _sync = new();
+    private readonly Dictionary<string, ContainerStatusResponse?> _statuses = new(StringComparer.Ordinal);
+
+    public bool Available { get; set; } = true;
+    public List<string> StopCalls { get; } = [];
+    public List<StartRequest> StartCalls { get; } = [];
+
+    /// <summary>Exceptions thrown by the next stop calls, one each, before stops succeed again.</summary>
+    public Queue<Exception> StopFailures { get; } = new();
+
+    /// <summary>Replaces the start behaviour (default: succeed, applying exactly what was requested).</summary>
+    public Func<StartRequest, CancellationToken, Task<StartResponse>>? StartBehavior { get; set; }
+
+    /// <summary>Replaces the stop behaviour (default: succeed). Runs after <see cref="StopFailures"/>.</summary>
+    public Func<string, CancellationToken, Task>? StopBehavior { get; set; }
+
+    public void SetStatus(string deploymentId, ContainerStatusResponse? status) { lock (_sync) _statuses[deploymentId] = status; }
+
+    /// <summary>What the Runtime Manager says it holds (deployment IDs); null makes the list call fail.</summary>
+    public List<string>? Held { get; set; } = [];
+
+    public Task<IReadOnlyList<string>> ListDeploymentIdsAsync(CancellationToken ct) =>
+        Held is null ? Task.FromException<IReadOnlyList<string>>(new RuntimeException("Runtime Manager list request failed")) : Task.FromResult<IReadOnlyList<string>>([.. Held]);
+
+    public Task<bool> IsAvailableAsync(CancellationToken ct) => Task.FromResult(Available);
+
+    public List<StartRequest> ReplaceCalls { get; } = [];
+
+    /// <summary>Replaces the replace behaviour (default: succeed, applying exactly what was requested).</summary>
+    public Func<StartRequest, CancellationToken, Task<StartResponse>>? ReplaceBehavior { get; set; }
+
+    public Task<StartResponse> ReplaceAsync(StartRequest request, CancellationToken ct)
+    {
+        lock (_sync) ReplaceCalls.Add(request);
+        if (ReplaceBehavior is not null) return ReplaceBehavior(request, ct);
+        return Task.FromResult(new StartResponse
+        {
+            DeploymentId = request.DeploymentId,
+            ContainerId = "r-" + request.DeploymentId[..Math.Min(8, request.DeploymentId.Length)],
+            PublicUrl = $"https://{request.DeploymentName}.awid.tech",
+            AppliedMemoryMb = request.MemoryMb, AppliedCpuCores = request.CpuCores, AppliedDiskMb = request.DiskMb, AppliedPidsLimit = request.PidsLimit,
+        });
+    }
+
+    public Task<ContainerStatusResponse?> GetStatusAsync(string deploymentId, CancellationToken ct)
+    {
+        lock (_sync) { _statuses.TryGetValue(deploymentId, out var s); return Task.FromResult(s); }
+    }
+
+    public Task<StartResponse> StartAsync(StartRequest request, CancellationToken ct)
+    {
+        lock (_sync) StartCalls.Add(request);
+        if (StartBehavior is not null) return StartBehavior(request, ct);
+        return Task.FromResult(new StartResponse
+        {
+            DeploymentId = request.DeploymentId,
+            ContainerId = "c-" + request.DeploymentId[..Math.Min(8, request.DeploymentId.Length)],
+            PublicUrl = $"https://{request.DeploymentName}.awid.tech",
+            AppliedMemoryMb = request.MemoryMb, AppliedCpuCores = request.CpuCores, AppliedDiskMb = request.DiskMb, AppliedPidsLimit = request.PidsLimit,
+        });
+    }
+
+    public Task StopAsync(string deploymentId, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            StopCalls.Add(deploymentId);
+            if (StopFailures.Count > 0) return Task.FromException(StopFailures.Dequeue());
+        }
+        return StopBehavior is null ? Task.CompletedTask : StopBehavior(deploymentId, ct);
+    }
+
+    /// <summary>The (deployment, tail) of every log request, and what the Runtime Manager answers (null = no such container).</summary>
+    public List<(string DeploymentId, int Tail)> LogCalls { get; } = [];
+    public string? Logs { get; set; }
+
+    public Task<string?> GetLogsAsync(string deploymentId, int tail, CancellationToken ct)
+    {
+        lock (_sync) LogCalls.Add((deploymentId, tail));
+        return Task.FromResult(Logs);
+    }
+}
+
+/// <summary>The Deploy API's endpoints on a real loopback Kestrel listener, wired to the in-memory fakes. No database, no Runtime Manager.</summary>
+internal sealed class DeployApp : IAsyncDisposable
+{
+    public const string Token = "deploy-test-token";
+    public const string AcrHost = "registry.example.com";
+    public static readonly Guid UserId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+    public WebApplication App { get; }
+    public HttpClient Client { get; }
+    public FakeDeploymentRepository Repo { get; } = new();
+    public FakeRuntimeClient Runtime { get; } = new();
+    public FakeClock Clock { get; } = new();
+    public DeployOptions Options { get; }
+
+    private DeployApp(Action<DeployOptions>? configure, int maxDeployments, bool realCoreApi)
+    {
+        Options = new DeployOptions
+        {
+            GatewayDeployServiceTokenSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Token))).ToLowerInvariant(),
+            CoreUrl = "http://core.invalid", DeployCoreServiceSecret = "s", AcrHostname = AcrHost,
+        };
+        configure?.Invoke(Options);
+
+        var builder = WebApplication.CreateBuilder(["--environment", "Testing"]);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(Options));
+        builder.Services.AddSingleton<IDeploymentRepository>(Repo);
+        builder.Services.AddSingleton<IRuntimeClient>(Runtime);
+        builder.Services.AddSingleton<TimeProvider>(Clock);
+        builder.Services.AddScoped<DeletionConfirmer>();
+        builder.Services.AddDeploymentUpdates();
+        builder.Services.AddScoped<GatewayTokenAuthFilter>();
+        builder.Services.AddScoped<CoreApiClient>();
+        if (realCoreApi)
+            builder.Services.AddCoreApiHttpClient();   // the production registration; talks to Options.CoreUrl
+        else
+            builder.Services.AddHttpClient("core-api").ConfigurePrimaryHttpMessageHandler(() => new EntitlementsHandler(maxDeployments));
+
+        App = builder.Build();
+        App.MapDeployApi();
+        App.StartAsync().GetAwaiter().GetResult();
+
+        var address = App.Services.GetRequiredService<IServer>().Features.GetRequiredFeature<IServerAddressesFeature>().Addresses.First();
+        Client = new HttpClient { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(30) };
+        Client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", Token);
+    }
+
+    /// <param name="realCoreApi">True: the Core API client really calls <see cref="DeployOptions.CoreUrl"/> (a real Gateway) instead of answering from a canned entitlements response.</param>
+    public static DeployApp Start(Action<DeployOptions>? configure = null, int maxDeployments = 2, bool realCoreApi = false) => new(configure, maxDeployments, realCoreApi);
+
+    /// <summary>The scheme and authority this Deploy API listens on (loopback, OS-assigned port).</summary>
+    public string Address => Client.BaseAddress!.GetLeftPart(UriPartial.Authority);
+
+    public HttpRequestMessage Request(HttpMethod method, string path, object? body = null, Guid? user = null)
+    {
+        var request = new HttpRequestMessage(method, path);
+        request.Headers.Add("X-Awid-User-Id", (user ?? UserId).ToString());
+        request.Headers.Add("X-Awid-Email", "user@example.invalid");
+        request.Headers.Add("X-Awid-Email-Verified", "true");
+        if (body is not null) request.Content = System.Net.Http.Json.JsonContent.Create(body);
+        return request;
+    }
+
+    public static object ValidBody(string name = "my-app", Guid? user = null, string? image = null) => new
+    {
+        name,
+        imageRef = image ?? $"{AcrHost}/{(user ?? UserId).ToString("D")}/app@sha256:{new string('a', 64)}",
+        port = 8080, memoryMb = 256, cpuCores = 0.25, diskMb = 512, healthCheckPath = "/health",
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        Client.Dispose();
+        await App.DisposeAsync();
+    }
+
+    private sealed class EntitlementsHandler(int maxDeployments) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"{{\"deploy\":{{\"maxDeployments\":{maxDeployments},\"maxMemoryMb\":1024,\"maxCpuCores\":2,\"maxDiskMb\":4096}}}}", Encoding.UTF8, "application/json"),
+            });
+    }
+}
+
+internal static class DeployTestData
+{
+    public static Deployment Row(string id, string status = DeploymentRepository.StatusRunning, Guid? user = null, DateTimeOffset? createdAt = null) => new()
+    {
+        DeploymentId = id,
+        UserId = user ?? DeployApp.UserId,
+        Name = "test-app",
+        ImageRef = $"{DeployApp.AcrHost}/{(user ?? DeployApp.UserId):D}/app@sha256:{new string('a', 64)}",
+        PublicUrl = "https://test-app.awid.tech",
+        Status = status,
+        CreatedAt = createdAt ?? new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero),
+        CreationCompletedAt = createdAt ?? new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero),   // an existing deployment whose first start is over
+    };
+
+    public static ContainerStatusResponse RuntimeStatus(string id, DeploymentStatus status) => new()
+    {
+        DeploymentId = id, DeploymentName = "test-app", Status = status, ContainerId = "abc123", PublicUrl = null,
+        StartedAt = DateTimeOffset.UtcNow, RestartCount = 0, LastError = null,
+    };
+
+    public static (IServiceScopeFactory Scopes, IServiceProvider Provider) Scopes(FakeDeploymentRepository repo, FakeRuntimeClient runtime, TimeProvider clock, DeployOptions? options = null)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IDeploymentRepository>(repo);
+        services.AddSingleton<IRuntimeClient>(runtime);
+        services.AddSingleton(clock);
+        services.AddSingleton(Microsoft.Extensions.Options.Options.Create(options ?? new DeployOptions()));
+        services.AddScoped<DeletionConfirmer>();
+        services.AddDeploymentUpdates();
+        services.AddSingleton<ILogger<DeletionConfirmer>>(NullLogger<DeletionConfirmer>.Instance);
+        services.AddSingleton<ILogger<DeploymentUpdater>>(NullLogger<DeploymentUpdater>.Instance);
+        var provider = services.BuildServiceProvider();
+        return (provider.GetRequiredService<IServiceScopeFactory>(), provider);
+    }
+}

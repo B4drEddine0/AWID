@@ -93,6 +93,10 @@ Gateway settings use environment variables (`Gateway__Name`). See the README tab
 | `Gateway__AllowAnonymousTunnels` | must stay unset (startup fails outside Development). This is the old development flag, not the anonymous tunnels below. |
 | `Gateway__AnonymousTunnels__Enabled` | from `ANONYMOUS_TUNNELS_ENABLED` in `deploy/.env`, default `false` (see below) |
 | `Gateway__OperatorTokenSha256` | from `OPERATOR_TOKEN_SHA256` in `deploy/.env`, default empty (see below) |
+| `Gateway__GatewayDeployServiceTokenSha256`, `Gateway__GatewayDeployServiceSecret`, `Gateway__DeployApiUrl` | from `GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256`, `GATEWAY_DEPLOY_SERVICE_SECRET`, `DEPLOY_API_URL` in `deploy/.env`, default empty: Gateway → Deploy API integration off (see "AWID Deploy integration") |
+| `Gateway__DeployServiceTokenSha256` | from `DEPLOY_SERVICE_TOKEN_SHA256` in `deploy/.env`, default empty: `/api/internal/*` answers 404 (see "AWID Deploy integration") |
+| `Gateway__DeployFreePreview__Enabled` | from `DEPLOY_FREE_PREVIEW_ENABLED` in `deploy/.env`, default `false` (see "AWID Deploy free preview") |
+| `Gateway__Registry__Enabled`, `__SubscriptionId`, `__ResourceGroup`, `__RegistryName`, `__LoginServer`, `__ManagedIdentityClientId`, `__CredentialLifetime`, `__IssuancesPerUserPerHour`, `__MaxLiveCredentials`, `__RemoveUnknownResources` | from the `REGISTRY_*` variables in `deploy/.env`; **`Gateway__Registry__Enabled` defaults to `false`**, the others to empty (or the approved numbers). None is a secret (see "AWID Deploy registry credentials" and `docs/registry-operations.md`) |
 | `ControlPlane__DashboardUrl` | from `DASHBOARD_URL` in `deploy/.env`; base URL for password-reset and email-verification links. Defaults to `https://awid.dev` in Compose; **startup fails in non-Development without it.** |
 
 Data Protection keys (which sign session cookies) are stored in PostgreSQL. Sessions therefore survive restarts.
@@ -173,6 +177,59 @@ curl -X DELETE -H "Authorization: Bearer $token" "https://$PUBLIC_DOMAIN/api/ope
 * Without `OPERATOR_TOKEN_SHA256` the endpoint answers 404.
 * For an account's tunnels, revoking the account's tokens is the durable step.
 
+### AWID Deploy integration (optional)
+
+AWID Deploy (docs/deploy-architecture.md) uses **two independent service tokens**, one per direction. Generate each with `openssl rand -hex 32`, never reuse one for the other, and never print or paste a raw token: move only SHA-256 digests between machines.
+
+| Direction | Raw token lives | SHA-256 digest lives |
+|---|---|---|
+| Gateway → Deploy API (`/api/deploy/*`) | **here**: `GATEWAY_DEPLOY_SERVICE_SECRET` in `deploy/.env` (mode 0600) | here as `GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256`, and on the Deploy VM as `Deploy__GatewayDeployServiceTokenSha256` in `/etc/awid/deploy-api.env` (the same value) |
+| Deploy API → Core (`/api/internal/*`) | on the Deploy VM only (credential `deploy-core-service-secret`) | here as `DEPLOY_SERVICE_TOKEN_SHA256` |
+
+`DEPLOY_API_URL` is the Deploy API's absolute `https://` URL (for example `https://deploy.<deploy domain>`). For Gateway → Deploy, the digest `GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256` is what enables the integration. When it is set, the gateway requires `GATEWAY_DEPLOY_SERVICE_SECRET` (whose SHA-256 must be exactly that digest) and an https `DEPLOY_API_URL`, and **refuses to start** without them or when the secret does not match the digest. When the digest is empty the integration stays off and the other two are ignored. The Deploy → Core digest is independent and has no further requirement. All four empty = Deploy integration off.
+
+Generating without showing a value (a root or deploy-user shell on the gateway host, history off, `umask 077`): append the raw token straight to the file, then print only its digest. The block is safe to run twice: it never adds a second secret (to rotate, delete the `GATEWAY_DEPLOY_SERVICE_SECRET=` line first), it removes an empty placeholder line, and it copes with a file that has no trailing newline.
+
+```bash
+set +o history; umask 077
+f=deploy/.env
+if grep -q '^GATEWAY_DEPLOY_SERVICE_SECRET=.' "$f"; then
+  echo "GATEWAY_DEPLOY_SERVICE_SECRET is already set in $f: not generating another"
+else
+  sed -i '/^GATEWAY_DEPLOY_SERVICE_SECRET=$/d' "$f"          # an empty placeholder
+  [ -z "$(tail -c1 "$f")" ] || printf '\n' >> "$f"           # the file did not end in a newline
+  { printf 'GATEWAY_DEPLOY_SERVICE_SECRET='; openssl rand -hex 32; } >> "$f"
+fi
+grep '^GATEWAY_DEPLOY_SERVICE_SECRET=' "$f" | cut -d= -f2- | tr -d '\n' | sha256sum | cut -d' ' -f1   # -> GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256 here and Deploy__GatewayDeployServiceTokenSha256 on the Deploy VM
+```
+
+Then `$C up -d gateway`. Through the gateway, `/api/deploy/*` answers 404 when the integration is off, 401 when the digest on the Deploy VM does not match the token, 503 when the Deploy API is unreachable, 502 when it answers with a redirect (the gateway never follows redirects: check `DEPLOY_API_URL`).
+
+### AWID Deploy free preview
+
+Who may deploy is decided by the Gateway, in one place, for both the dashboard (`GET /api/me/deploy`) and the Deploy API (`GET /api/internal/users/{id}/entitlements`). The first source that applies wins:
+
+1. an **active beta entitlement** (the operator allowlist, `POST /api/operator/beta-entitlements`);
+2. an **active subscription** (`starter` or `pro`);
+3. the **free preview**, only when `DEPLOY_FREE_PREVIEW_ENABLED=true` in `deploy/.env`;
+4. otherwise nothing.
+
+The free preview gives **2 deployments, 256 MB memory, 0.5 CPU cores and 512 MB disk** to an account that has a **verified email address**, is **not disabled** and has **no beta entitlement row for Deploy at all**. A revoked beta entitlement is a refusal and also blocks the preview; revoking is therefore still how the operator cuts an account off. Existing beta users and subscribers keep exactly what they had.
+
+It is **off by default** (unset or `false`): nothing changes until it is turned on, with `DEPLOY_FREE_PREVIEW_ENABLED=true` and `$C up -d gateway`. The setting needs no database change and applies to everyone at the next Gateway start; setting it back to `false` removes the preview again (deployments already running are not stopped by it). Both endpoints report where the access comes from as `access` (`beta`, `subscription`, `preview` or `none`); `GET /api/me/deploy` keeps `betaAccess`, which is true only for `beta`.
+
+The Runtime Manager's own capacity limits still apply to every deployment: when the host is full, a new deployment is refused with 503 whatever the entitlement says.
+
+### AWID Deploy registry credentials (optional)
+
+`awid deploy push` can obtain a **short-lived, namespace-confined Azure Container Registry credential** from the Gateway instead of relying on the user's own `docker login`. It is **off by default** (`REGISTRY_ENABLED` unset or `false`): `/api/registry/*` and `/api/operator/registry/*` answer 404, the janitor does nothing, and the CLI keeps pushing with the user's own login. The Gateway holds **no registry secret**: it authenticates to Azure with a user-assigned managed identity attached to this VM, and `REGISTRY_*` values are coordinates (subscription, resource group, registry, login server, the identity's client id), not credentials.
+
+**Do not enable it before** the Azure prerequisites in [`registry-operations.md`](registry-operations.md) are done: the identity and its role, the IMDS firewall rule and `cap_drop: [NET_RAW]` for Caddy (`deploy/imds-isolation/`), and the database migration below. The Gateway refuses to start when it is enabled with a malformed or missing value and names the setting; it does not contact Azure at start.
+
+Order of a release that adds it: run `$C run --rm migrate` (it adds the `registry_credentials` and `registry_settings` tables), deploy the new Gateway with the registry still off, check that `/api/registry` answers 404, set the `REGISTRY_*` values and `REGISTRY_ENABLED=true`, and `$C up -d gateway`. Pause, revoke-all, the janitor, recovery and how to switch it off safely are in the runbook.
+
+What users see: `awid deploy push` requests a credential right before the push, pushes from a temporary Docker configuration that only the push sees, and revokes the credential when the digest is known; `awid deploy registry status` and `awid deploy registry revoke` show or remove it. The dashboard's Deploy page has a read-only "Push your image" card (registry, namespace, image path, the credential's state); it can neither issue, show nor revoke a credential.
+
 ## 5. Build, migrate, start
 
 ```bash
@@ -189,11 +246,34 @@ $C logs -f gateway caddy
 1. Back up the database first (section 8).
 2. Run `git pull`, then `$C --profile tools build`. Without `--profile tools` the migrations image is not rebuilt, and the next step would apply the previous release's migrations.
 3. Run `$C run --rm migrate`. Migrations are additive. Review each new migration for destructive operations before running it in production.
-4. Run `$C up -d gateway`. Connected CLIs reconnect automatically with backoff and keep their subdomains.
+4. Run `$C up -d --no-deps gateway`. This is the Gateway-only replacement: it recreates the Gateway and nothing else, so Caddy (and with it every HTTPS name and its certificates) and PostgreSQL are left alone. Connected CLIs reconnect automatically with backoff and keep their subdomains. A bare `$C up -d`, or any command that also names `caddy`, recreates Caddy whenever its definition changed (see "Replacing the Gateway image" below).
 
-Rollback: check out the previous tag, rebuild, and run `$C up -d gateway`. If the release included a migration that the old version cannot run against, restore the pre-upgrade backup.
+Rollback: check out the previous tag, rebuild, and run `$C up -d --no-deps gateway` (or, with `GATEWAY_IMAGE`, put the previous image tag back, below). The migrations are additive, so the previous version is expected to run against the migrated schema. That is **inferred from the code** (the previous Gateway has no mapping for the new tables) and has **not been rehearsed**. Do **not** restore the pre-upgrade backup over the live database as a routine rollback: that discards everything written since the backup (accounts, tokens, usage, registry credential rows). A restore is disaster recovery, and goes into a new, empty database (section 8).
 
 Upgrading a deployment made under the MyTunnel name needs no extra step. The Compose project, volumes, database and role keep the name `mytunnel`, and the old configuration names are still read. See [`migrating-from-mytunnel.md`](migrating-from-mytunnel.md).
+
+### Replacing the Gateway image (the Gateway, the dashboard and the CLI download are in one image)
+
+The Gateway runs the image Compose builds from this checkout. **Do not run a Gateway from an image tag that is not recorded here or from a file outside the checkout** (a `docker compose -f` override in a temporary directory leaves no record of what is running and cannot be reproduced). Use the `GATEWAY_IMAGE` setting instead: it names the image Compose builds and runs, and its default (`mytunnel-gateway:latest`) is what Compose would have chosen anyway.
+
+1. **Inspect first** (read-only; no `docker compose config` without a `grep` behind it, its output contains the database connection string): `git -C <checkout> status --short`, `git -C <checkout> log -1 --format=%H`, `docker inspect <gateway container> --format '{{.Config.Image}} {{.Image}}'`, and `docker image ls 'mytunnel-gateway*'`. Write down the **running** image's tag and ID: that is the rollback target. The checkout must be clean and on the commit you are releasing; a local edit to `deploy/docker-compose.yml` is not acceptable: copy it aside, compare it with the repository file (the Deploy variables such a hand edit added are in the repository file now), `git checkout -- deploy/docker-compose.yml`, and put any remaining value in `deploy/.env`.
+2. **Keep the running image under its own tag**, so that rollback needs no rebuild: `docker tag <running image ID> mytunnel-gateway:rollback-<date>`.
+   **Back up the tunnel database** (database and role `mytunnel`, Compose service `postgres`) before any release that carries a control-plane migration. It is a different database from the Deploy API's on the Deploy VM, and the repository has no backup script or timer for it, so make the backup by hand and check it (section 8 shows the restore check):
+   ```bash
+   umask 077; mkdir -p -m 700 ~/backups/tunnel; B=~/backups/tunnel/mytunnel-$(date -u +%Y%m%dT%H%M%SZ).dump
+   $C exec -T postgres pg_dump -U mytunnel -Fc mytunnel > "$B" && sha256sum "$B" > "$B.sha256"
+   $C exec -T postgres pg_restore --list < "$B" > /dev/null && echo "dump readable"   # a truncated or corrupt dump fails here
+   ```
+   Then restore it into a scratch database and compare row counts, as section 8 describes. The dump holds password hashes, access-token and reset-token hashes, sessions, usage and audit records, the ASP.NET data-protection keys and the registry credential rows: keep it mode `0600`, never copy it anywhere unencrypted, and drop the scratch database afterwards.
+3. **Build the new images under a unique tag** from the checked-out commit: set `GATEWAY_IMAGE=mytunnel-gateway:<version-or-short-commit>` in `deploy/.env`, then `$C build gateway`. Also build the migration image when the release carries a control-plane migration (check `git diff <previous-commit>..HEAD --stat -- Awid.ControlPlane/Data/Migrations`; the release that adds the registry credential tables, `AddRegistryCredentials`, does): `$C --profile tools build migrate`. A Gateway release without a new control-plane migration needs neither the `migrate` image build nor the `migrate` run.
+   **Run the migration BEFORE the new Gateway starts**, while the old Gateway keeps running (the new tables are additive, and the old Gateway, which has no mapping for them, is expected to ignore them: **code-inferred, not rehearsed**): `$C run --rm --no-deps migrate`. It applies every pending migration in order, so a database that predates this release may also receive `AddDeploySupport` and `AddSubscriptions`. The Gateway does not migrate on start (`Database__MigrateOnStartup` is `false`). From reading the code, a new Gateway on an unmigrated database should still start, and its hourly retention purge should fail on the missing `registry_credentials` table and log `Retention purge failed` until the migration is applied. This is **code-inferred and has not been tested at runtime**: do not rely on it, migrate first. Check the result in the migration history: `$C exec -T postgres psql -U mytunnel -d mytunnel -Atc 'SELECT migration_id FROM "__EFMigrationsHistory" ORDER BY 1'` must include `20261122173200_AddRegistryCredentials`.
+4. **Recreate only the Gateway**: `$C up -d --no-deps gateway` is the Gateway-only replacement command. Never name `postgres` or `caddy`, and do not use a bare `$C up -d`. Without `--no-deps`, Compose also reconciles the services the Gateway depends on (PostgreSQL), and recreates one whose definition changed. Connected tunnel clients reconnect by themselves (a few seconds of dropped tunnels).
+5. **Verify** with section 7's checks (`/health`, `/ready`, the dashboard) and `docker inspect` of the gateway container: the image tag is the new one. `docker compose logs gateway` must show no options-validation error naming `Gateway:` (the Gateway refuses to start on a bad setting, for example a timeout outside 1 second to 10 minutes).
+6. **Roll back** by setting `GATEWAY_IMAGE` back to the rollback tag and `$C up -d --no-deps gateway`. A Gateway release with no migration can always be rolled back this way. After `AddRegistryCredentials` the same rollback is expected to work, because the migration only adds two tables that the previous Gateway never reads (**code-inferred, not rehearsed**: rehearse it on a scratch database first). If the registry was enabled, switch it off safely first (`registry-operations.md`): the previous Gateway does not clean up Azure credentials. Do not restore the backup over the live database to "undo" a release (section 8).
+
+Caddy is not part of a Gateway release. This release's compose file adds `cap_drop: [NET_RAW]` to Caddy, which changes Caddy's definition. After the checkout is updated to this release, the first Compose command that targets Caddy (a bare `$C up -d`, or any command naming `caddy`) therefore replaces the running Caddy container. That is an outage of every HTTPS name while the container restarts (its length has not been measured); the certificates are kept in the `caddy_data` volume. `$C up -d --no-deps gateway` does not touch Caddy. Replace Caddy deliberately, in its own step, and not as a side effect of replacing the Gateway.
+
+Settings a Deploy-capable release adds, all optional with safe defaults: `DEPLOY_CREATE_TIMEOUT` and `DEPLOY_UPDATE_TIMEOUT` (default `00:01:30` each; keep them under 100 seconds while Cloudflare proxies the Gateway, whose origin limit is 125 seconds), `GATEWAY_IMAGE`.
 
 ## 7. Verify the deployment
 
@@ -217,10 +297,20 @@ Only after these steps succeed can the tunnel be called publicly usable.
 
 ```bash
 $C exec -T postgres pg_dump -U mytunnel -Fc mytunnel > backup-$(date +%F).dump    # daily via cron; keep 14+
-$C exec -T postgres pg_restore -U mytunnel -d mytunnel --clean < backup.dump     # restore
 ```
 
-Copy backups off the host. Test a restore at least once.
+Copy backups off the host (encrypted: a dump holds password hashes, token hashes, sessions and the data-protection keys). **Check that a backup restores**, always into a scratch database and never over the live one:
+
+```bash
+$C exec -T postgres createdb -U mytunnel mytunnel_restore_check
+$C exec -T postgres pg_restore -U mytunnel -d mytunnel_restore_check --no-owner < backup.dump
+# compare a row count (for example users) in mytunnel and mytunnel_restore_check; they match when the Gateway has been quiet since the dump
+$C exec -T postgres dropdb -U mytunnel mytunnel_restore_check
+```
+
+A restore is **disaster recovery, not a rollback**. Restoring over the live database (`pg_restore --clean`) throws away everything written since the backup, and a failure half-way leaves a database that is neither old nor new. Use it only when the live database is lost or corrupt: stop the Gateway first (`$C stop gateway`), restore into a newly created, empty database (no `--clean`), check it, and keep the damaged database until the new one is verified. **The last step, making the Gateway use the restored database, is deliberately not specified here.** The compose file names the database `mytunnel` in several places (the Gateway and `migrate` connection strings and the PostgreSQL health check), so the switch is not a one-line change, and no procedure for it has been written or rehearsed. Work one out and rehearse it on a scratch copy before you ever need it; until then this paragraph is a warning, not a runbook. To undo a release, roll back the image or the checkout (section 6).
+
+The database also holds the registry credential rows (names of Azure resources and their state, never a password). If you restore a backup, credentials issued after it have no rows and show up as `critical` "no registry credential row" log lines until they expire (30 minutes); see `registry-operations.md` section 7.
 
 ## 9. Logs and monitoring
 

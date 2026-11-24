@@ -1,0 +1,306 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Awid.Cli.Deploy;
+
+/// <summary>
+/// HTTP client for the Deploy API, accessed via the AWID Gateway at <c>/api/deploy/*</c>.
+/// Requires an authenticated session (Bearer token) and X-Awid-Csrf header on mutations.
+/// </summary>
+/// <summary>What a delete request achieved: confirmed gone (204), or recorded and pending (202).</summary>
+public enum DeleteOutcome { Deleted, Pending }
+
+public sealed class DeployApiClient(HttpClient http)
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    public async Task<List<DeploymentDto>> ListAsync(CancellationToken ct)
+    {
+        using var response = await http.GetAsync("/api/deploy/deployments", ct);
+        await EnsureSuccessAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<List<DeploymentDto>>(JsonOptions, ct))!;
+    }
+
+    public async Task<DeploymentDto> CreateAsync(CreateDeploymentDto body, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/deploy/deployments");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        request.Content = JsonContent.Create(body, options: JsonOptions);
+
+        using var response = await http.SendAsync(request, ct);
+        await EnsureSuccessAsync(response, ct);
+
+        return (await response.Content.ReadFromJsonAsync<DeploymentDto>(JsonOptions, ct))!;
+    }
+
+    /// <summary>
+    /// Updates an existing deployment in place (same ID, name and URL). Returns the deployment when the platform answered 200. A definite refusal (validation, not yours, being
+    /// created or deleted, another update running, rate limited, the new version could not start and the previous one was restored) is a <see cref="DeployException"/> whose message says
+    /// what to do. When there is NO usable answer - the connection failed, the request timed out, the Gateway timed out (504) or could not reach the Deploy API, or the platform said
+    /// the update did not finish - it throws <see cref="UpdateOutcomeUnknownException"/>: the update may be running, may have finished or may have been rolled back, and the caller
+    /// must find out (see <see cref="DeployCommand"/>) and must NOT send the same update again in the meantime. A cancelled <paramref name="ct"/> (Ctrl+C) is an OperationCanceledException.
+    /// </summary>
+    public async Task<DeploymentDto> UpdateAsync(string deploymentId, CreateDeploymentDto body, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/deploy/deployments/{deploymentId}");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        request.Content = JsonContent.Create(body, options: JsonOptions);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await http.SendAsync(request, ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new UpdateOutcomeUnknownException($"The connection to the platform failed ({ex.Message}).");
+        }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new UpdateOutcomeUnknownException("The platform did not answer in time.");
+        }
+
+        using (response)
+        {
+            var text = await response.Content.ReadAsStringAsync(ct);
+
+            if (response.IsSuccessStatusCode)
+            {
+                try
+                {
+                    return JsonSerializer.Deserialize<DeploymentDto>(text, JsonOptions) ?? throw new JsonException("empty");
+                }
+                catch (JsonException)
+                {
+                    throw new UpdateOutcomeUnknownException("The platform answered, but the answer could not be read.");
+                }
+            }
+
+            if (UnknownOutcome(response.StatusCode, text) is { } reason)
+                throw new UpdateOutcomeUnknownException(reason);
+
+            await EnsureSuccessAsync(response, ct);
+            throw new DeployException($"Server returned {(int)response.StatusCode}: {text}");   // not reached: a non-success status always throws above
+        }
+    }
+
+    /// <summary>
+    /// Why a failed answer to an update says nothing certain about the update (null when it is a definite answer). The Gateway's own timeout (504) and unreachable-Deploy-API
+    /// (503) answers carry <c>"outcome": "unknown"</c>; the Deploy API says "Update did not finish" when it could not even undo the update yet; a 5xx without any problem document
+    /// did not come from the Deploy API at all (a proxy or a misconfiguration).
+    /// </summary>
+    private static string? UnknownOutcome(HttpStatusCode status, string body)
+    {
+        if (status == HttpStatusCode.GatewayTimeout) return "The platform timed out while applying the update.";
+        var isProblemDocument = false;
+        try
+        {
+            var problem = JsonSerializer.Deserialize<ProblemDto>(body, JsonOptions);
+            isProblemDocument = problem is not null;
+            if (string.Equals(problem?.Outcome, "unknown", StringComparison.Ordinal)) return problem?.Detail ?? "The platform could not confirm the update.";
+            if (string.Equals(problem?.Title, UpdateDidNotFinishTitle, StringComparison.Ordinal)) return problem?.Detail ?? "The update did not finish.";
+        }
+        catch (JsonException) { /* not a problem document */ }
+
+        // A 5xx that is NOT a problem document did not come from the Deploy API: a proxy or CDN answered (an empty body, or an HTML error page such as Cloudflare's 524 when the update outlived
+        // its 125-second wait, or 502/503/522/523 when it could not reach the origin). The Deploy API may have begun the update, so nothing is known.
+        // 520-527 are Cloudflare's own origin errors (the Deploy API never answers them): whatever the body says, they are not an answer about the update.
+        return (int)status is >= 520 and <= 527 || ((int)status >= 500 && !isProblemDocument) ? $"The platform answered {(int)status} without saying what happened." : null;
+    }
+
+    /// <summary>The title of the Deploy API's answer when an update could not be finished or undone yet (<c>DeployEndpoints</c>): the deployment is still marked as updating.</summary>
+    internal const string UpdateDidNotFinishTitle = "Update did not finish";
+
+    /// <summary>
+    /// The deployment of this name among <paramref name="deployments"/>: exactly one, none, or several. A name is unique among a user's active deployments, so several means something is
+    /// wrong, and the caller must stop rather than pick one (or create another).
+    /// </summary>
+    public static (DeploymentDto? Single, IReadOnlyList<DeploymentDto> All) FindByName(IEnumerable<DeploymentDto> deployments, string name)
+    {
+        var matches = deployments.Where(d => string.Equals(d.Name, name, StringComparison.Ordinal)).ToList();
+        return (matches.Count == 1 ? matches[0] : null, matches);
+    }
+
+    public async Task<DeploymentDto?> GetAsync(string deploymentId, CancellationToken ct)
+    {
+        using var response = await http.GetAsync($"/api/deploy/deployments/{deploymentId}", ct);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+
+        await EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<DeploymentDto>(JsonOptions, ct);
+    }
+
+    /// <summary>
+    /// Deletes a deployment. <see cref="DeleteOutcome.Deleted"/> only for HTTP 204: the Runtime Manager confirmed the teardown.
+    /// HTTP 202 is <see cref="DeleteOutcome.Pending"/>: the delete is recorded and will be completed, but it is NOT done yet.
+    /// Any other success status is unexpected and never reported as "deleted".
+    /// </summary>
+    public async Task<DeleteOutcome> DeleteAsync(string deploymentId, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/deploy/deployments/{deploymentId}");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+
+        using var response = await http.SendAsync(request, ct);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new DeployException($"Deployment '{deploymentId}' not found.");
+
+        await EnsureSuccessAsync(response, ct);
+
+        return response.StatusCode switch
+        {
+            HttpStatusCode.NoContent => DeleteOutcome.Deleted,
+            HttpStatusCode.Accepted => DeleteOutcome.Pending,
+            _ => throw new DeployException($"Unexpected response {(int)response.StatusCode} to the delete request; run 'awid deploy status {deploymentId}' to see whether it is gone."),
+        };
+    }
+
+    /// <summary>
+    /// Streams log lines from a deployment. Each yielded string is one line (without trailing newline).
+    /// The server streams the response as plain text; the method reads until the connection closes or
+    /// <paramref name="ct"/> is cancelled.
+    /// </summary>
+    public async IAsyncEnumerable<string> StreamLogsAsync(
+        string deploymentId,
+        int tail,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"/api/deploy/deployments/{deploymentId}/logs?tail={tail}");
+
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new DeployException($"Deployment '{deploymentId}' not found.");
+
+        await EnsureSuccessAsync(response, ct);
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var reader = new System.IO.StreamReader(stream);
+
+        while (!ct.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(ct);
+            if (line is null) yield break;
+            yield return line;
+        }
+    }
+
+    private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+
+        // A token the server does not accept says nothing useful by itself; tell the user what to do.
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new DeployException("Not authenticated: the token is missing, invalid, expired or revoked. Run 'awid login' to sign in again.");
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            throw new DeployException("Too many requests. Wait a minute and try again.");
+
+        var body = await response.Content.ReadAsStringAsync(ct);
+
+        // Try to extract a problem details message
+        try
+        {
+            var problem = JsonSerializer.Deserialize<ProblemDto>(body, JsonOptions);
+
+            // Surface actionable guidance for known error codes.
+            if (problem?.Extensions?.Code == "EMAIL_NOT_VERIFIED")
+                throw new DeployException(
+                    "Your email address is not verified. Check your inbox for a verification email, " +
+                    "or run 'awid resend-verification' to get a new one.");
+
+            // A validation problem (HTTP 400) lists what is wrong in "errors"; say it, the title alone does not help.
+            if (problem?.Errors is { Count: > 0 } errors)
+                throw new DeployException($"({(int)response.StatusCode}) {problem.Title ?? "Invalid request"}: " + string.Join(" ", errors.Values.SelectMany(v => v)));
+
+            if (problem?.Detail is { Length: > 0 })
+                throw new DeployException($"({(int)response.StatusCode}) {problem.Detail}");
+            if (problem?.Title is { Length: > 0 })
+                throw new DeployException($"({(int)response.StatusCode}) {problem.Title}");
+        }
+        catch (JsonException) { /* fall through to generic error */ }
+        catch (DeployException) { throw; }
+
+        throw new DeployException($"Server returned {(int)response.StatusCode}: {body}");
+    }
+
+    private sealed record ProblemExtensions([property: JsonPropertyName("code")] string? Code);
+
+    private sealed record ProblemDto(
+        string? Title,
+        string? Detail,
+        [property: JsonPropertyName("extensions")] ProblemExtensions? Extensions,
+        [property: JsonPropertyName("errors")] Dictionary<string, string[]>? Errors = null,
+        [property: JsonPropertyName("outcome")] string? Outcome = null);
+}
+
+public sealed class DeployException(string message) : Exception(message);
+
+/// <summary>The platform gave no usable answer to an update: it may be running, may have been applied or may have been rolled back. See <see cref="DeployApiClient.UpdateAsync"/>.</summary>
+public sealed class UpdateOutcomeUnknownException(string reason) : Exception(reason);
+
+// ---- DTO types -----------------------------------------------------------------------
+
+public sealed record CreateDeploymentDto
+{
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    [JsonPropertyName("imageRef")]
+    public required string ImageRef { get; init; }
+
+    [JsonPropertyName("port")]
+    public int Port { get; init; } = 8080;
+
+    [JsonPropertyName("memoryMb")]
+    public int MemoryMb { get; init; } = 256;
+
+    [JsonPropertyName("cpuCores")]
+    public double CpuCores { get; init; } = 0.25;
+
+    [JsonPropertyName("diskMb")]
+    public int DiskMb { get; init; } = 512;
+
+    [JsonPropertyName("healthCheckPath")]
+    public string HealthCheckPath { get; init; } = "/health";
+
+    [JsonPropertyName("envVars")]
+    public Dictionary<string, string> EnvVars { get; init; } = new();
+}
+
+public sealed record DeploymentDto
+{
+    [JsonPropertyName("deploymentId")]
+    public required string DeploymentId { get; init; }
+
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
+
+    [JsonPropertyName("publicUrl")]
+    public required string PublicUrl { get; init; }
+
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    [JsonPropertyName("createdAt")]
+    public DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>When the last in-place update completed (null: never updated). It moves only when an update succeeds, which is how an update whose answer was lost is confirmed.</summary>
+    [JsonPropertyName("updatedAt")]
+    public DateTimeOffset? UpdatedAt { get; init; }
+
+    [JsonPropertyName("restartCount")]
+    public int? RestartCount { get; init; }
+
+    [JsonPropertyName("lastError")]
+    public string? LastError { get; init; }
+}

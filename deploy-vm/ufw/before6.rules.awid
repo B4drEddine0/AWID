@@ -1,0 +1,13 @@
+# AWID host-input protection - IPv6 snippet for /etc/ufw/before6.rules.  NOT INSTALLED BY ANYTHING IN THIS REPOSITORY.
+#
+# Same policy as before.rules.awid, for the IPv6 input chain. Tenant networks have IPv6 disabled (Docker EnableIPv6=false, and
+# optionally disable_ipv6 inside the container), so no IPv6 packet is expected on a tenant bridge; this keeps the host-input
+# policy complete if that ever changes. It also drops IPv6 neighbour discovery and multicast listener traffic from a tenant
+# bridge to the host: with IPv6 disabled in the tenants that is correct; enabling IPv6 on a tenant network needs an explicit
+# ICMPv6 (133-137, hop limit 255) exception and a fresh review.
+#
+# WHERE: the *filter section of /etc/ufw/before6.rules, immediately AFTER "# End required lines" and BEFORE "# allow all on loopback".
+# >>> AWID host-input >>>
+-A ufw6-before-input -i deploy+ -m conntrack --ctstate RELATED,ESTABLISHED --ctdir REPLY -j ACCEPT
+-A ufw6-before-input -i deploy+ -j DROP
+# <<< AWID host-input <<<

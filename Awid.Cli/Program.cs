@@ -13,5 +13,9 @@ Console.CancelKeyPress += (_, e) =>
     }
 };
 
+// A terminal closed (SIGHUP) or a service stop (SIGTERM) is a shutdown too: commands that hold a temporary credential must get to clean it up.
+using var hangup = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGHUP, context => { context.Cancel = true; shutdown.Cancel(); });
+using var terminate = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, context => { context.Cancel = true; shutdown.Cancel(); });
+
 var app = new CliApp(Console.Out, Console.Error, new CliSettings());
 return await app.RunAsync(args, shutdown.Token);

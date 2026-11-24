@@ -43,6 +43,18 @@ public sealed record TunnelDto(string TunnelId, string Subdomain, string PublicU
 public sealed record UsageDto(DateOnly Day, string Subdomain, long Requests, long Errors, long BytesIn, long BytesOut);
 public sealed record AuditDto(string Type, DateTimeOffset CreatedAt, string? IpAddress, string? Detail);
 
+/// <summary>
+/// Returned by <c>GET /api/me/deploy</c>: the user's Deploy entitlements. <c>Access</c> is where they come from: "beta", "subscription", "preview" or "none"
+/// (the limits are then all zero). <c>BetaAccess</c> is kept for existing clients and is true only for "beta"; new clients should read the limits and <c>Access</c>.
+/// </summary>
+public sealed record DeployStatusDto(
+    bool BetaAccess,
+    int MaxDeployments,
+    int MaxMemoryMb,
+    double MaxCpuCores,
+    int MaxDiskMb,
+    string Access = "none");
+
 public static class ApiEndpoints
 {
     public const string CsrfHeader = "X-Awid-Csrf";
@@ -87,6 +99,9 @@ public static class ApiEndpoints
         dashboard.MapGet("/device/{userCode}", GetDeviceAsync);
         dashboard.MapPost("/device/{userCode}/approve", (string userCode, HttpContext c, DeviceAuthorizationService s) => DecideDeviceAsync(userCode, true, c, s));
         dashboard.MapPost("/device/{userCode}/deny", (string userCode, HttpContext c, DeviceAuthorizationService s) => DecideDeviceAsync(userCode, false, c, s));
+
+        // Deploy entitlements: used by the dashboard to show/hide the Deploy section.
+        dashboard.MapGet("/me/deploy", GetDeployStatusAsync);
 
         // CLI endpoints: no cookies involved, so no CSRF header; authenticated by device code or bearer token.
         var cli = api.MapGroup("/cli");
@@ -214,6 +229,26 @@ public static class ApiEndpoints
     {
         var user = await db.Users.FindAsync([context.User.GetUserId()], ct);
         return user is null ? Results.Unauthorized() : Results.Ok(ToDto(user));
+    }
+
+    /// <summary>
+    /// Returns the user's Deploy entitlements for the dashboard, decided by <see cref="DeployEntitlementResolver"/> (the same decision the Deploy API enforces
+    /// through <c>/api/internal/users/{id}/entitlements</c>). <c>Access: "none"</c> with zero limits means the user has no Deploy access.
+    /// </summary>
+    private static async Task<IResult> GetDeployStatusAsync(HttpContext context, DeployEntitlementResolver resolver, CancellationToken ct)
+    {
+        // A signed-in user always exists; a missing row is treated like "no entitlement".
+        var entitlement = await resolver.ResolveAsync(context.User.GetUserId(), ct)
+            ?? new DeployEntitlementResult(DeployAccessSource.None, null);
+
+        var limits = entitlement.Limits;
+        return Results.Ok(new DeployStatusDto(
+            BetaAccess: entitlement.Source == DeployAccessSource.Beta,
+            MaxDeployments: limits?.MaxDeployments ?? 0,
+            MaxMemoryMb: limits?.MaxMemoryMb ?? 0,
+            MaxCpuCores: limits?.MaxCpuCores ?? 0,
+            MaxDiskMb: limits?.MaxDiskMb ?? 0,
+            Access: entitlement.Access));
     }
 
     private static async Task<IResult> ChangePasswordAsync(ChangePasswordRequest body, HttpContext context, AccountService accounts, CancellationToken ct)

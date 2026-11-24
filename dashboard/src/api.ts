@@ -18,36 +18,105 @@ export interface AuditEvent { type: string; createdAt: string; ipAddress: string
 export interface DeviceRequest { userCode: string; clientName: string | null; createdAt: string; expiresAt: string }
 export interface PublicConfig { turnstileEnabled: boolean; turnstileSiteKey: string }
 
+/** Where a user's Deploy access comes from ("none": no access, and the limits are all zero). */
+export type DeployAccess = "beta" | "subscription" | "preview" | "none";
+/** `GET /api/me/deploy`: what the account may deploy. The same decision the Deploy API enforces. */
+export interface DeployStatus { betaAccess: boolean; maxDeployments: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number; access: DeployAccess }
+/** A deployment as the Deploy API reports it (through the gateway at /api/deploy). The status is the lower-case runtime state. */
+export interface Deployment {
+  deploymentId: string; name: string; publicUrl: string; status: string; createdAt: string;
+  restartCount?: number | null; lastError?: string | null;
+  /** When the last in-place update COMPLETED (null: never updated). It moves only when an update succeeds, so it is how an update whose answer was lost is confirmed. */
+  updatedAt?: string | null;
+  /**
+   * What the deployment is configured to run, read-only (absent from a server that predates it). The values of the environment variables are never sent: only their names.
+   * While an update is in progress this is the configuration being applied.
+   */
+  imageRef?: string | null; port?: number | null; memoryMb?: number | null; cpuCores?: number | null; diskMb?: number | null;
+  healthCheckPath?: string | null; envVarNames?: string[] | null;
+}
+export interface CreateDeployment {
+  name: string; imageRef: string; port: number; memoryMb: number; cpuCores: number; diskMb: number;
+  healthCheckPath: string; envVars: Record<string, string>;
+}
+/** A push credential the platform has issued for this account (never the password: the API does not send it to the dashboard, and nothing here could show it). */
+export interface RegistryActiveCredential { credentialId: string; state: string; createdAt: string; expiresAt: string | null }
+/** `GET /api/registry`: this account's place in the platform's container registry and the state of its push credential. Read-only here: the CLI issues and revokes. */
+export interface RegistryStatus {
+  registry: string; namespace: string; credentialLifetimeMinutes: number; access: DeployAccess; paused: boolean;
+  activeCredential: RegistryActiveCredential | null;
+  issuance: { limitPerHour: number; usedLastHour: number };
+}
+/** "deleted": the platform confirmed the teardown (HTTP 204). "pending": recorded but NOT confirmed yet (HTTP 202). */
+export type DeleteOutcome = "deleted" | "pending";
+
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly fieldErrors: Record<string, string[]> = {}, public readonly code?: string) {
+  /**
+   * `detail` is the problem's longer explanation (the Deploy API sends one with most refusals). `bodyless` means the response carried nothing usable (empty, HTML or
+   * unparseable), which is what a proxy or gateway answers when it could not reach, or did not hear from, the service behind it.
+   * `outcome` is "unknown" when the gateway says it sent a request on but never saw the answer (an update that outlived its timeout): the request may have taken effect.
+   */
+  constructor(public readonly status: number, message: string, public readonly fieldErrors: Record<string, string[]> = {}, public readonly code?: string, public readonly detail?: string, public readonly bodyless = false, public readonly outcome?: string) {
     super(message);
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api${path}`, {
+function apiFetch(method: string, path: string, body?: unknown, accept?: string): Promise<Response> {
+  return fetch(`/api${path}`, {
     method,
     credentials: "same-origin",
     headers: {
       "X-Awid-Csrf": "1",
+      ...(accept ? { Accept: accept } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The error for a failed response. The body is usually JSON problem details; the gateway's rate limiter answers in plain
+ * text, which is shown as it is (when short) instead of failing to parse.
+ */
+function errorFrom(status: number, text: string): ApiError {
+  const data = text ? parseJson(text) : undefined;
+  if (data !== undefined) return toError(status, data);
+  const plain = text.trim();
+  return toError(status, plain && plain.length <= 200 && !plain.startsWith("<") ? { title: plain } : undefined);
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await apiFetch(method, path, body);
 
   if (response.status === 204) return undefined as T;
   const text = await response.text();
-  const data = text ? JSON.parse(text) : undefined;
-  if (!response.ok) throw toError(response.status, data);
-  return data as T;
+  if (!response.ok) throw errorFrom(response.status, text);
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** A plain-text response (deployment logs). */
+async function requestText(path: string): Promise<string> {
+  const response = await apiFetch("GET", path, undefined, "text/plain");
+  const text = await response.text();
+  if (!response.ok) throw errorFrom(response.status, text);
+  return text;
 }
 
 export function toError(status: number, data: unknown): ApiError {
-  const problem = (data ?? {}) as { title?: string; errors?: Record<string, string[]>; code?: string };
+  const problem = (data ?? {}) as { title?: string; detail?: string; errors?: Record<string, string[]>; code?: string; outcome?: string; extensions?: { code?: string } };
   const fieldErrors = problem.errors ?? {};
   const first = Object.values(fieldErrors)[0]?.[0];
   const fallback = status === 401 ? "Please sign in." : status === 429 ? "Too many requests. Try again shortly." : `Request failed (${status}).`;
-  return new ApiError(status, first ?? problem.title ?? fallback, fieldErrors, problem.code);
+  // The gateway's own refusals nest the code under "extensions"; problems from ASP.NET Core put it at the top level.
+  return new ApiError(status, first ?? problem.title ?? fallback, fieldErrors, problem.code ?? problem.extensions?.code, problem.detail, data === undefined || data === null, typeof problem.outcome === "string" ? problem.outcome : undefined);
 }
 
 export const api = {
@@ -83,6 +152,41 @@ export const api = {
     request<void>("POST", "/auth/password-reset/request", { email }),
   confirmPasswordReset: (token: string, newPassword: string) =>
     request<void>("POST", "/auth/password-reset/confirm", { token, newPassword }),
+  // AWID Deploy: /api/me/deploy is answered by the gateway; the rest is the Deploy API behind the gateway's /api/deploy proxy (same session cookie, same CSRF header).
+  deployStatus: () => request<DeployStatus>("GET", "/me/deploy"),
+  deployments: () => request<Deployment[]>("GET", "/deploy/deployments"),
+  deployment: (id: string) => request<Deployment>("GET", `/deploy/deployments/${encodeURIComponent(id)}`),
+  createDeployment: (body: CreateDeployment) => request<Deployment>("POST", "/deploy/deployments", body),
+  /**
+   * Updates a deployment IN PLACE (the same id, name and address): its container is replaced with one built from this configuration, which replaces the whole previous
+   * one, environment variables included. A failed update restores the previous version. It can take longer than the gateway waits: see `describeDeployError`
+   * ("update") for the answers that leave the outcome unknown.
+   */
+  updateDeployment: (id: string, body: CreateDeployment) => request<Deployment>("PUT", `/deploy/deployments/${encodeURIComponent(id)}`, body),
+  /** "deleted" only for HTTP 204 (confirmed). HTTP 202 is "pending": recorded, not yet confirmed, never reported as deleted. */
+  deleteDeployment: async (id: string): Promise<DeleteOutcome> => {
+    const response = await apiFetch("DELETE", `/deploy/deployments/${encodeURIComponent(id)}`);
+    if (response.status === 204) return "deleted";
+    const text = await response.text();
+    if (response.status === 202) return "pending";
+    if (!response.ok) throw errorFrom(response.status, text);
+    throw new ApiError(response.status, `Unexpected response (${response.status}) to the delete request.`);
+  },
+  deploymentLogs: (id: string, tail: number) => requestText(`/deploy/deployments/${encodeURIComponent(id)}/logs?tail=${tail}`),
+
+  /**
+   * The account's registry status, or null when the platform does not issue registry credentials (HTTP 404: the feature is off). This is the ONLY registry call the
+   * dashboard has, and it only reads: issuing and revoking a push credential belong to the CLI, so there is deliberately no method for either here.
+   */
+  registry: async (): Promise<RegistryStatus | null> => {
+    try {
+      return await request<RegistryStatus>("GET", "/registry");
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
+  },
+
   requestEmailVerification: () => request<void>("POST", "/account/email/verify/request"),
   confirmEmailVerification: (token: string) =>
     request<void>("POST", "/account/email/verify/confirm", { token }),

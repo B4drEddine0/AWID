@@ -125,6 +125,47 @@ namespace Awid.ControlPlane.Data.Migrations
                     b.ToTable("audit_events", (string)null);
                 });
 
+            modelBuilder.Entity("Awid.ControlPlane.Data.BetaEntitlement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("GrantedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("granted_at");
+
+                    b.Property<string>("GrantedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("granted_by");
+
+                    b.Property<string>("Product")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("product");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_beta_entitlements");
+
+                    b.HasIndex("UserId", "Product")
+                        .IsUnique()
+                        .HasDatabaseName("ix_beta_entitlements_user_id_product")
+                        .HasFilter("revoked_at IS NULL");
+
+                    b.ToTable("beta_entitlements", (string)null);
+                });
+
             modelBuilder.Entity("Awid.ControlPlane.Data.DeviceAuthorization", b =>
                 {
                     b.Property<Guid>("Id")
@@ -321,6 +362,162 @@ namespace Awid.ControlPlane.Data.Migrations
                     b.ToTable("projects", (string)null);
                 });
 
+            modelBuilder.Entity("Awid.ControlPlane.Data.RegistryCredential", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("CleanupAttempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("cleanup_attempts");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("closed_at");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<DateTimeOffset?>("IssuedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("issued_at");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("last_error");
+
+                    b.Property<DateTimeOffset?>("LeaseUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("lease_until");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<string>("PasswordName")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("password_name");
+
+                    b.Property<string>("RepositoryPrefix")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("repository_prefix");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("requested_at");
+
+                    b.Property<string>("RevokeReason")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("revoke_reason");
+
+                    b.Property<DateTimeOffset?>("RevokeRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoke_requested_at");
+
+                    b.Property<DateTimeOffset?>("ScopeMapDeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("scope_map_deleted_at");
+
+                    b.Property<string>("ScopeMapName")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("scope_map_name");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("state");
+
+                    b.Property<DateTimeOffset?>("TokenDeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("token_deleted_at");
+
+                    b.Property<string>("TokenName")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("token_name");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_registry_credentials");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("ix_registry_credentials_active_expires")
+                        .HasFilter("state = 'active'");
+
+                    b.HasIndex("NextAttemptAt")
+                        .HasDatabaseName("ix_registry_credentials_revoking_next_attempt")
+                        .HasFilter("state = 'revoking'");
+
+                    b.HasIndex("ScopeMapName")
+                        .IsUnique()
+                        .HasDatabaseName("ix_registry_credentials_scope_map_name");
+
+                    b.HasIndex("TokenName")
+                        .IsUnique()
+                        .HasDatabaseName("ix_registry_credentials_token_name");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_registry_credentials_user_open")
+                        .HasFilter("state IN ('pending', 'active')");
+
+                    b.HasIndex("UserId", "RequestedAt")
+                        .HasDatabaseName("ix_registry_credentials_user_id_requested_at");
+
+                    b.ToTable("registry_credentials", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_registry_credentials_state", "state IN ('pending', 'active', 'revoking', 'closed')");
+                        });
+                });
+
+            modelBuilder.Entity("Awid.ControlPlane.Data.RegistrySettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("IssuancePaused")
+                        .HasColumnType("boolean")
+                        .HasColumnName("issuance_paused");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("note");
+
+                    b.Property<DateTimeOffset?>("PausedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("paused_at");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_registry_settings");
+
+                    b.ToTable("registry_settings", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_registry_settings_singleton", "id = 1");
+                        });
+                });
+
             modelBuilder.Entity("Awid.ControlPlane.Data.ReservedSubdomain", b =>
                 {
                     b.Property<Guid>("Id")
@@ -362,6 +559,55 @@ namespace Awid.ControlPlane.Data.Migrations
                     b.ToTable("reserved_subdomains", (string)null);
                 });
 
+            modelBuilder.Entity("Awid.ControlPlane.Data.Subscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("CanceledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("canceled_at");
+
+                    b.Property<DateTimeOffset>("EndsAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("ends_at");
+
+                    b.Property<string>("ExternalRef")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("external_ref");
+
+                    b.Property<string>("Plan")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("plan");
+
+                    b.Property<string>("Product")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("product");
+
+                    b.Property<DateTimeOffset>("StartsAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("starts_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_subscriptions");
+
+                    b.HasIndex("UserId", "Product", "EndsAt")
+                        .HasDatabaseName("ix_subscriptions_user_id_product_ends_at");
+
+                    b.ToTable("subscriptions", (string)null);
+                });
+
             modelBuilder.Entity("Awid.ControlPlane.Data.UsageDaily", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -384,6 +630,14 @@ namespace Awid.ControlPlane.Data.Migrations
                     b.Property<long>("BytesOut")
                         .HasColumnType("bigint")
                         .HasColumnName("bytes_out");
+
+                    b.Property<long?>("ComputeMinutes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("compute_minutes");
+
+                    b.Property<long?>("DeployBandwidthBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("deploy_bandwidth_bytes");
 
                     b.Property<long>("Errors")
                         .HasColumnType("bigint")
@@ -538,6 +792,18 @@ namespace Awid.ControlPlane.Data.Migrations
                         .HasConstraintName("fk_audit_events_users_user_id");
                 });
 
+            modelBuilder.Entity("Awid.ControlPlane.Data.BetaEntitlement", b =>
+                {
+                    b.HasOne("Awid.ControlPlane.Data.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_beta_entitlements_users_user_id");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Awid.ControlPlane.Data.DeviceAuthorization", b =>
                 {
                     b.HasOne("Awid.ControlPlane.Data.User", "ApprovedByUser")
@@ -585,6 +851,18 @@ namespace Awid.ControlPlane.Data.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("Awid.ControlPlane.Data.RegistryCredential", b =>
+                {
+                    b.HasOne("Awid.ControlPlane.Data.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_registry_credentials_users_user_id");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Awid.ControlPlane.Data.ReservedSubdomain", b =>
                 {
                     b.HasOne("Awid.ControlPlane.Data.Project", "Project")
@@ -602,6 +880,18 @@ namespace Awid.ControlPlane.Data.Migrations
                         .HasConstraintName("fk_reserved_subdomains_users_user_id");
 
                     b.Navigation("Project");
+                });
+
+            modelBuilder.Entity("Awid.ControlPlane.Data.Subscription", b =>
+                {
+                    b.HasOne("Awid.ControlPlane.Data.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_subscriptions_users_user_id");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Awid.ControlPlane.Data.UsageDaily", b =>

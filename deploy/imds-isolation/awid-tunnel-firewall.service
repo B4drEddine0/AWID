@@ -1,0 +1,17 @@
+[Unit]
+Description=AWID Tunnel VM container firewall (DOCKER-USER rules, applied after Docker)
+Documentation=file:///etc/awid-tunnel/firewall/docker-user.v4.rules
+# PROPOSED - NOT INSTALLED. Same design as deploy-vm/awid-docker-firewall.service.
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# --noflush: every other chain (Docker's) stays as it is; only DOCKER-USER is replaced, in one transaction. Idempotent.
+ExecStart=/usr/sbin/iptables-restore --noflush /etc/awid-tunnel/firewall/docker-user.v4.rules
+ExecStart=/usr/sbin/ip6tables-restore --noflush /etc/awid-tunnel/firewall/docker-user.v6.rules
+
+[Install]
+WantedBy=docker.service multi-user.target

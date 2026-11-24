@@ -1,0 +1,35 @@
+[Unit]
+Description=AWID firewall verifier (read-only check; writes the status the Runtime Manager reads)
+Documentation=https://github.com/B4drEddine0/AWID
+# Runs after the DOCKER-USER rules are (re)loaded and after ufw has built its chains, and before the Runtime Manager.
+# The Runtime Manager Requires= this unit, so a failed verification blocks its start (fail closed), and it re-reads the status
+# file on every start request, so a later failed run (see the timer) blocks new deployments too.
+After=docker.service awid-docker-firewall.service ufw.service
+Wants=awid-docker-firewall.service
+Before=awid-runtime.service
+# A failed run (every 30 s by the timer, while the firewall is not verified) raises a CRITICAL journal entry
+# (awid-firewall-verify-failed.service); the script itself logs each failed check at err and the summary at crit.
+OnFailure=awid-firewall-verify-failed.service
+
+[Service]
+Type=oneshot
+# Root, not the Runtime Manager: iptables-save needs CAP_NET_ADMIN, which the Runtime Manager must never hold. The script
+# changes no firewall state; it writes only /run/awid-firewall/status.json (atomic rename).
+User=root
+ExecStart=/usr/local/sbin/awid-firewall-verify.sh
+# /run/awid-firewall is created root:root 0755 and kept between runs; the status file inside is 0644 so the Runtime Manager can read it.
+RuntimeDirectory=awid-firewall
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectControlGroups=true
+# Never hang the boot or leave an old verdict standing: if it runs long, it is killed and the script's exit trap writes a failed record.
+TimeoutStartSec=60
+SyslogIdentifier=awid-firewall-verify
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

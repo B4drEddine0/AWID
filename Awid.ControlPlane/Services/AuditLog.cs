@@ -22,6 +22,32 @@ public static class AuditTypes
     public const string PasswordResetCompleted = "user.password_reset_completed";
     public const string EmailVerificationSent = "user.email_verification_sent";
     public const string EmailVerified = "user.email_verified";
+
+    // Deploy events (M8)
+    public const string DeployCreated = "deploy.created";
+    /// <summary>The Deploy API confirmed that the deployment was torn down (HTTP 204).</summary>
+    public const string DeployDeleted = "deploy.deleted";
+    /// <summary>A delete was recorded but the teardown is not confirmed yet (HTTP 202): not "deleted".</summary>
+    public const string DeployDeletePending = "deploy.delete_pending";
+    /// <summary>The Deploy API answered 200 to an update (PUT): the new configuration runs (it may still be starting).</summary>
+    public const string DeployUpdated = "deploy.updated";
+    /// <summary>
+    /// An update (PUT) did not take effect: the Deploy API refused it after the caller was authenticated (409: already updating, being created or deleted; 422: the image is not
+    /// acceptable) or it failed (5xx: the previous version was restored, or is being). The detail has the HTTP status. Requests rejected on their face (400, 401, 403, 404, 413, 429) are not audited.
+    /// </summary>
+    public const string DeployUpdateFailed = "deploy.update_failed";
+    /// <summary>
+    /// The Gateway did not see the Deploy API's answer to an update (PUT): it timed out, the Deploy API was unreachable, or the caller went away. The update may still be running or have
+    /// finished; it is NOT "failed". The detail has the reason. The deployment's own status says how it ended.
+    /// </summary>
+    public const string DeployUpdateUnconfirmed = "deploy.update_unconfirmed";
+
+    // Registry credentials (docs/registry-operations.md). The detail is the credential id; a password, token name secret or Azure response is never recorded.
+    public const string RegistryCredentialIssued = "registry.credential_issued";
+    public const string RegistryCredentialRevoked = "registry.credential_revoked";
+    public const string RegistryPaused = "registry.paused";
+    public const string RegistryResumed = "registry.resumed";
+    public const string RegistryRevokeAll = "registry.revoke_all";
 }
 
 /// <summary>Adds audit rows to the current unit of work so they commit atomically with the action they describe.</summary>

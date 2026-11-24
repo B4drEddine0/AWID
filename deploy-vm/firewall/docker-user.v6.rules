@@ -1,0 +1,41 @@
+# AWID Deploy VM - DOCKER-USER ruleset (IPv6), in iptables-restore format.
+#
+# Applied with:  ip6tables-restore --noflush docker-user.v6.rules
+# See docker-user.v4.rules for why this is atomic and idempotent (one transaction, only DOCKER-USER is flushed and
+# reloaded, every other chain is left alone). Declaring ":DOCKER-USER" also creates the chain when
+# Docker is not managing IPv6 (the default: containers have no IPv6), so these rules are present before IPv6 is ever
+# enabled and the Runtime Manager's firewall check passes.
+#
+# IPv6 is NOT enabled for container networks (no "ipv6" daemon option, EnableIPv6=false for tenant networks) and the
+# Deploy VM publishes no AAAA record. If IPv6 is ever enabled, an infra-net exception equivalent to rule 2 of the IPv4
+# file is required before the ULA drop, and this file must be re-reviewed.
+*filter
+:DOCKER-USER - [0:0]
+-F DOCKER-USER
+
+# 0. Tenant <-> tenant isolation by INTERFACE, first and ahead of the conntrack accept for the reason given in rule 0 of
+#    docker-user.v4.rules (an established cross-tenant flow must not survive on the ESTABLISHED,RELATED accept), and so
+#    that it holds whatever IPv6 prefix a network is given.
+-A DOCKER-USER -i deploy-+ -o deploy-+ -m physdev ! --physdev-is-bridged -j DROP
+
+# 0b. Tenant <-> infrastructure isolation by INTERFACE (a globally routable prefix would not be covered by the ULA drop
+#    below), also ahead of the conntrack accept. Same rules and reasoning as rule 0b of docker-user.v4.rules.
+-A DOCKER-USER -i deploy-+ -o awid-infra -j DROP
+-A DOCKER-USER -i awid-infra -o deploy-+ -j DROP
+
+# 1. Return traffic of already-permitted connections.
+-A DOCKER-USER -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+# 3. IPv6 link-local and unique-local ranges (the IPv6 counterparts of the private-range blocks).
+-A DOCKER-USER -d fe80::/10 -j DROP
+-A DOCKER-USER -d fc00::/7 -j DROP
+
+# 4. Outbound SMTP.
+-A DOCKER-USER -p tcp --dport 25 -j DROP
+-A DOCKER-USER -p tcp --dport 465 -j DROP
+-A DOCKER-USER -p tcp --dport 587 -j DROP
+
+# 5. Default.
+-A DOCKER-USER -j RETURN
+
+COMMIT

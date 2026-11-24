@@ -9,6 +9,7 @@ const links: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: "/dashboard", label: "Overview", icon: "overview", end: true },
   { to: "/dashboard/tunnels", label: "Tunnels", icon: "tunnel" },
   { to: "/dashboard/projects", label: "Projects", icon: "project" },
+  { to: "/dashboard/deploy", label: "Deploy", icon: "deploy" },
   { to: "/dashboard/tokens", label: "Access tokens", icon: "key" },
   { to: "/dashboard/usage", label: "Usage", icon: "usage" },
   { to: "/dashboard/account", label: "Account", icon: "account" },
@@ -49,6 +50,7 @@ function VerificationBanner() {
 /** The browser tab title for a dashboard path. */
 export function pageTitle(pathname: string): string {
   if (pathname === "/activate") return "Authorize the CLI · AWID";
+  if (pathname.startsWith("/dashboard/deploy/")) return "Deployment · AWID";
   const link = links.find((l) => l.to === pathname);
   return link ? `${link.label} · AWID` : "AWID";
 }

@@ -6,4 +6,6 @@
   <Project Path="Awid.LocalServer/Awid.LocalServer.csproj" />
   <Project Path="Awid.Release/Awid.Release.csproj" />
   <Project Path="Awid.Tests/Awid.Tests.csproj" />
+  <Project Path="Awid.Deploy/Awid.Deploy.csproj" />
+  <Project Path="Awid.Runtime/Awid.Runtime.csproj" />
 </Solution>
