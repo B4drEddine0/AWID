@@ -2,7 +2,8 @@
 Description=AWID Deploy database backup FAILED (alert)
 
 # Started by OnFailure= of awid-db-backup.service. One CRITICAL (priority 2) journal entry tagged awid-db-backup-ALERT, for log-based alerting. It changes nothing.
+# The reason (never a token, key or password) is in the journal of awid-db-backup.service. Exit status 3 there means the local encrypted copy exists and only the off-host upload failed.
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemd-cat -t awid-db-backup-ALERT -p crit /usr/bin/echo "AWID Deploy database backup FAILED: there may be no recent backup. See: journalctl -u awid-db-backup.service"
+ExecStart=/usr/bin/systemd-cat -t awid-db-backup-ALERT -p crit /usr/bin/echo "AWID Deploy database backup FAILED: there may be no recent backup (local or off-host). See: journalctl -u awid-db-backup.service"

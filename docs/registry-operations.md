@@ -35,6 +35,18 @@ awid deploy push ──► Gateway ──► Azure Resource Manager ──► AC
 | A9 | Create the Azure Monitor alerts and the budget (section 8) | |
 | A10 | Run the staging drills (section 9) | |
 
+**Status of the prerequisites on 2026-11-25 (read-only Azure queries, nothing changed; subscription "Azure for Students"):**
+
+| # | State |
+|---|---|
+| A1 | **Verified: `awiddeploy` (Basic, `spaincentral`, resource group `<deploy-resource-group>`) reports `LegacyRegistryPermissions`.** Admin user off, anonymous pull off, public network access enabled, no data endpoint. It has **no tokens** and only the five system scope maps. The open question "do tokens and scope maps work in this mode" does not arise: this is the standard mode they were designed for. (The disposable drill registry `awids9777db2` is also `LegacyRegistryPermissions`.) |
+| A2 | The identity `awid-registry-issuer` exists, but in the **drill** resource group `<drill-resource-group>` (principal `<registry-operations-principal-id>`). Using it for production is a choice (move/recreate it in `<deploy-resource-group>`, or keep it and assign it). |
+| A3 | The custom role `AWID Registry Token Issuer` exists with exactly the actions above, but its **assignable scope is only the drill registry** `awids9777db2`: it cannot be assigned on `awiddeploy` until its `assignableScopes` gain the production registry. |
+| A4 | **Not done for production.** On `awiddeploy` the assignments are: the Deploy VM's system identity (`676c217e-…`) `AcrPull`; a second service principal (`b148142b-…`, not identified here) `AcrPull`; the operator user `AcrPush` (since 2026-11-20, how images are published by hand today). Nobody holds the issuer role there. |
+| A5 | **Not done.** The Tunnel VM `mytunnel-staging-vm` (resource group `<staging-resource-group>`) has **no managed identity**. The Deploy VM has a system-assigned identity with `AcrPull` only, as required. |
+| A6 | **Not applied** (proposal in `deploy/imds-isolation/`). Attaching the identity before it would let every container on the Tunnel VM's `edge` network obtain its token. |
+| A7-A10 | Not done. The production Gateway does not have the registry code yet (its `/api/registry/...` answers 404), A8 is the `AddRegistryCredentials` migration, and none of the section 9 drills has been run. |
+
 Custom role (assignable scope: the registry's resource id). Every action is one the Gateway's issuer actually uses, and `Awid.Tests/Gateway/RegistryRoleActionsTests` fails if the issuer starts making a call this role does not cover, or if the role gains an action the issuer does not need:
 
 ```json

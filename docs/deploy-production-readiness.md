@@ -29,7 +29,7 @@ Not covered by any of the above: real Docker 29, real ACR, real systemd, real XF
 * Durable orphan cleanup: Runtime `GET /deployments`, Deploy sweep (unknown deployments are logged, never auto-removed).
 * Crash/restart recovery: Runtime adopts running containers from labels; Deploy restarts DB-wanted stopped deployments (bounded, 503/409 not counted, delete re-asserted).
 * Image storage: per-image and total limits, conservative tenant-only garbage collector with retention, pull grace, in-flight-pull guard, never-forced removal.
-* `GET /diagnostics`; verified atomic database backup script and units (not installed); `docs/deploy-operations.md` (install order, upgrade, rollback, restore, DR, monitoring, Caddy/certificates, capacity sizing, gates).
+* `GET /diagnostics`; verified database backup script and units (installed and verified on the Deploy VM 2026-11-25); `docs/deploy-operations.md` (install order, upgrade, rollback, restore, DR, monitoring, Caddy/certificates, capacity sizing, gates).
 
 ## 3. Prioritised remaining risks
 
