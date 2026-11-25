@@ -106,7 +106,7 @@ public sealed class PackagingTests : IDisposable
         Assert.Equal("strict", Values(unit, "ProtectSystem").Single());
         Assert.Equal("AF_UNIX AF_INET AF_INET6", Values(unit, "RestrictAddressFamilies").Single());   // Unix socket to the Runtime Manager, TCP to PostgreSQL and the Core API
         Assert.Equal("0077", Values(unit, "UMask").Single());
-        Assert.Empty(Values(unit, "ReadWritePaths"));   // the service writes nothing to disk
+        Assert.Equal("/var/lib/awid-deploy/keys", Values(unit, "ReadWritePaths").Single());   // the one thing it writes: the key ring that protects the tenants' environment variables
         Assert.Empty(Values(unit, "MemoryDenyWriteExecute"));   // the .NET JIT needs writable+executable memory
         Assert.Empty(Values(unit, "SystemCallFilter"));          // not verified against this runtime on a real host
         Assert.Contains("DOTNET_EnableDiagnostics=0", Values(unit, "Environment"));

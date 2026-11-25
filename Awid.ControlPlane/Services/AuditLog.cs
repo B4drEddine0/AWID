@@ -41,6 +41,17 @@ public static class AuditTypes
     /// finished; it is NOT "failed". The detail has the reason. The deployment's own status says how it ended.
     /// </summary>
     public const string DeployUpdateUnconfirmed = "deploy.update_unconfirmed";
+    /// <summary>The Deploy API answered 200 to a restart (POST .../restart): a new container with the same configuration runs (it may still be starting).</summary>
+    public const string DeployRestarted = "deploy.restarted";
+    /// <summary>A restart did not take effect (same rules as <see cref="DeployUpdateFailed"/>: 409, 422 and 5xx; the previous container was restored, or is being).</summary>
+    public const string DeployRestartFailed = "deploy.restart_failed";
+    /// <summary>The Gateway did not see the Deploy API's answer to a restart (same meaning as <see cref="DeployUpdateUnconfirmed"/>).</summary>
+    public const string DeployRestartUnconfirmed = "deploy.restart_unconfirmed";
+    /// <summary>
+    /// The gateway operator took the deployment down (<c>DELETE /api/operator/deployments/{idOrName}</c>). Recorded for the OWNER of the deployment. The detail is its name and the
+    /// outcome: <c>removed</c> (the Runtime Manager confirmed it and no longer reports it), <c>deleting</c> (not confirmed yet; being retried) or <c>still_present</c>.
+    /// </summary>
+    public const string DeployOperatorRemoved = "deploy.operator_removed";
 
     // Registry credentials (docs/registry-operations.md). The detail is the credential id; a password, token name secret or Azure response is never recorded.
     public const string RegistryCredentialIssued = "registry.credential_issued";

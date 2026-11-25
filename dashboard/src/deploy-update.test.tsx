@@ -137,13 +137,12 @@ describe("the update form's rules", () => {
     expect(validateUpdateForm(values({ memoryMb: "9999" }), USER_ID, limits, { envNames: [], removeEnv: false }).errors.memoryMb).toMatch(/at most 512 MB/);
   });
 
-  it("never reads an empty environment box as 'keep them' or as 'remove them' when the deployment has variables", () => {
-    const names = ["API_KEY", "DB_URL"];
-    const empty = validateUpdateForm(values(), USER_ID, limits, { envNames: names, removeEnv: false });
-    expect(empty.body).toBeUndefined();
-    expect(empty.errors.env).toMatch(/has 2 environment variables \(API_KEY, DB_URL\)/);
-    expect(empty.errors.env).toMatch(/replaces them, and their values cannot be shown/);
-    expect(validateUpdateForm(values(), USER_ID, limits, { envNames: ["ONE"], removeEnv: false }).errors.env).toMatch(/has 1 environment variable \(ONE\)/);
+  it("reads an empty environment box as 'keep them': the request leaves the environment out, and never sends an empty one", () => {
+    const empty = validateUpdateForm(values(), USER_ID, limits, { envNames: ["API_KEY", "DB_URL"], removeEnv: false });
+    expect(empty.errors).toEqual({});
+    expect(empty.body).toBeDefined();
+    expect("envVars" in empty.body!).toBe(false);                                                // omitted, not {}
+    expect(JSON.stringify(empty.body)).not.toContain("envVars");
   });
 
   it("accepts entered variables, or an explicit removal, but not both", () => {
@@ -152,8 +151,15 @@ describe("the update form's rules", () => {
     expect(validateUpdateForm(values({ env: "A=1" }), USER_ID, limits, { envNames: ["API_KEY"], removeEnv: true }).errors.env).toMatch(/remove all environment variables, but some are entered/);
   });
 
-  it("allows an empty environment when there is nothing to lose", () => {
-    expect(validateUpdateForm(values(), USER_ID, limits, { envNames: [], removeEnv: false }).body?.envVars).toEqual({});
+  it("leaves the environment out as well when the deployment has none (nothing to lose, nothing to say)", () => {
+    const result = validateUpdateForm(values(), USER_ID, limits, { envNames: [], removeEnv: false });
+    expect(result.body).toBeDefined();
+    expect("envVars" in result.body!).toBe(false);
+  });
+
+  it("sends an empty set only for an explicit 'remove all', and the complete entered set otherwise", () => {
+    expect(validateUpdateForm(values(), USER_ID, limits, { envNames: ["A"], removeEnv: true }).body?.envVars).toEqual({});
+    expect(validateUpdateForm(values({ env: "B=2" }), USER_ID, limits, { envNames: ["A"], removeEnv: false }).body?.envVars).toEqual({ B: "2" });   // replaces A
   });
 
   it("still starts a create form from the plan defaults (unchanged)", () => {
@@ -428,17 +434,23 @@ describe("Deployment page: updating a deployment", () => {
     expect(calls(spy, putKey)).toHaveLength(0);
   });
 
-  it("will not send an update that would silently drop the environment variables: it asks which to keep, or to remove them all", async () => {
+  it("keeps the environment variables by default: an update with the box left empty does not send an environment, and removing them all is an explicit choice", async () => {
     const spy = gateway(base(() => json(configured({ envVarNames: ["API_KEY", "DB_URL"] })), { [putKey]: () => json(configured({ status: "starting" })) }));
     renderPage(path);
     await openForm();
-    expect(screen.getByText(/Currently set: API_KEY, DB_URL\. Their values are never shown\. An update replaces all environment variables/)).toBeTruthy();
+    expect(screen.getByText(/Currently set: API_KEY, DB_URL\. Their values are never shown\. Leave this empty to keep them as they are\. Entering variables replaces ALL of them/)).toBeTruthy();
 
     fireEvent.change(field(/^Image reference/), { target: { value: NEW_REF } });
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));
-    expect(await screen.findByText(/has 2 environment variables \(API_KEY, DB_URL\)/, {}, slow)).toBeTruthy();
-    expect(calls(spy, putKey)).toHaveLength(0);
+    await waitFor(() => expect(calls(spy, putKey)).toHaveLength(1), slow);
+    expect("envVars" in sentBody(spy)).toBe(false);                                              // omitted: the platform keeps them
+  });
 
+  it("removes every environment variable only when the user chooses to, by sending an empty set", async () => {
+    const spy = gateway(base(() => json(configured({ envVarNames: ["API_KEY", "DB_URL"] })), { [putKey]: () => json(configured({ status: "starting" })) }));
+    renderPage(path);
+    await openForm();
+    fireEvent.change(field(/^Image reference/), { target: { value: NEW_REF } });
     fireEvent.click(screen.getByRole("checkbox", { name: /Remove all 2 environment variables/ }));
     expect((field(/^Environment variables/) as HTMLTextAreaElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));
@@ -534,8 +546,87 @@ describe("Deployment page: updating a deployment", () => {
     gateway(base(() => json(configured({ status: "deleting" }))));
     renderPage(path);
     await openForm();
-    expect(screen.getByText("This deployment is being deleted.")).toBeTruthy();
+    expect(screen.getAllByText("This deployment is being deleted.").length).toBeGreaterThan(0);   // in the update form, and in the restart card
     expect((screen.getByRole("button", { name: "Update deployment" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Restart deployment" })).toBeNull();
+  });
+});
+
+describe("Deployment page: restarting a deployment", () => {
+  const path = `/dashboard/deploy/${ID}`;
+  const readKey = `GET /api/deploy/deployments/${ID}`;
+  const restartKey = `POST /api/deploy/deployments/${ID}/restart`;
+  const before = "2026-11-20T10:00:00Z";
+  const after = "2026-11-24T12:00:00Z";
+
+  const routes = (reads: Handler, restart: Handler, who: unknown = user): Record<string, Handler> => ({
+    "GET /api/me": () => json(who),
+    [readKey]: reads,
+    [`GET /api/deploy/deployments/${ID}/logs?tail=100`]: () => new Response("hello\n", { status: 200 }),
+    "GET /api/me/deploy": () => json(plan),
+    [restartKey]: restart,
+  });
+
+  async function restart() {
+    fireEvent.click(await screen.findByRole("button", { name: "Restart deployment" }, slow));
+    fireEvent.click(await screen.findByRole("button", { name: "Restart deployment" }, slow));   // the confirmation: nothing is restarted by one click
+  }
+
+  it("asks first, then restarts with one POST and no body, and says so", async () => {
+    const spy = gateway(routes(sequence(() => json(configured({ updatedAt: before })), () => json(configured({ status: "starting", updatedAt: after }))), () => json(configured({ status: "starting", updatedAt: after }))));
+    renderPage(path);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart deployment" }, slow));
+    expect(screen.getByText(/is restarted now and is briefly unavailable/)).toBeTruthy();
+    expect(calls(spy, restartKey)).toHaveLength(0);                                              // asked, not done
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(calls(spy, restartKey)).toHaveLength(0);
+
+    await restart();
+
+    expect(await screen.findByText(/"my-app" was restarted: the new container is starting\./, {}, slow)).toBeTruthy();
+    expect(calls(spy, restartKey)).toHaveLength(1);
+    expect(calls(spy, restartKey)[0][1]?.body).toBeUndefined();
+    expect((calls(spy, restartKey)[0][1]?.headers as Record<string, string>)["X-Awid-Csrf"]).toBe("1");
+  });
+
+  it("shows a definite refusal once, with the server's reason", async () => {
+    const spy = gateway(routes(() => json(configured()), () => problem(409, "Update in progress", "Another update or restart of this deployment is still in progress. Check its status and try again.")));
+    renderPage(path);
+    await restart();
+    expect(await screen.findByText(/Another update or restart of this deployment is still in progress/, {}, slow)).toBeTruthy();
+    expect(calls(spy, restartKey)).toHaveLength(1);
+    expect(screen.queryByText(/did not confirm it/)).toBeNull();
+  });
+
+  it("does not offer a restart to someone who has not verified their email address", async () => {
+    gateway(routes(() => json(configured()), () => json(configured()), unverifiedUser));
+    renderPage(path);
+    expect(await screen.findByText("Verify your email address to restart deployments.", {}, slow)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart deployment" })).toBeNull();
+  });
+
+  it("does not offer a restart while an update is running", async () => {
+    gateway(routes(() => json(configured({ status: "updating" })), () => json(configured())));
+    renderPage(path);
+    expect(await screen.findByText("Another update is in progress.", {}, slow)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart deployment" })).toBeNull();
+  });
+
+  it("after a lost answer, does not claim success, does not send the restart again, and confirms it from the record", async () => {
+    const spy = gateway(routes(
+      sequence(() => json(configured({ updatedAt: before })), () => json(configured({ status: "updating", updatedAt: before })), () => json(configured({ status: "starting", updatedAt: after }))),
+      () => problem(504, "The restart is taking longer than expected", "The restart was sent and is still being applied, or has just finished.", { outcome: "unknown" })));
+    renderPage(path);
+    await restart();
+
+    expect(await screen.findByText(/The restart was sent, but the platform did not confirm it/, {}, slow)).toBeTruthy();
+    expect(screen.getByText(/Do not send the restart again/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Restart deployment" })).toBeNull();            // blocked until it is known
+    expect(screen.getByText("The previous restart has not been confirmed yet.")).toBeTruthy();
+
+    refreshNow();                                                                                // the record moved
+    expect(await screen.findByText("The restart was carried out: the new container is starting.", {}, slow)).toBeTruthy();
+    expect(calls(spy, restartKey)).toHaveLength(1);                                              // sent once, ever
   });
 });
 

@@ -37,6 +37,12 @@ public sealed class AwidToml
     /// <summary>Environment variables from the <c>[env]</c> section.</summary>
     public Dictionary<string, string> Env { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// True when the file has an <c>[env]</c> section (even an empty one). It decides whether <c>awid deploy push</c> sends environment variables at all: a file without one leaves
+    /// the deployment's variables alone, a file with one (the variables listed, or none) states the deployment's complete set.
+    /// </summary>
+    public bool HasEnvSection { get; private set; }
+
     // ---- I/O --------------------------------------------------------------------------
 
     /// <summary>
@@ -80,6 +86,8 @@ public sealed class AwidToml
         # disk = 512
         # health_check_path = "/health"
 
+        # Environment variables. Without an [env] section a push leaves the deployment's variables as they are.
+        # With one, it is the COMPLETE set: a push replaces all of them, and an empty [env] removes them all.
         # [env]
         # DATABASE_URL = "postgres://..."
         """;
@@ -137,6 +145,7 @@ public sealed class AwidToml
             if (line.StartsWith('[') && line.EndsWith(']'))
             {
                 section = line[1..^1].Trim();
+                if (section == "env") result.HasEnvSection = true;
                 continue;
             }
 

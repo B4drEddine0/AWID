@@ -1,7 +1,11 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Awid.Deploy.Data;
+
+/// <summary>The user already has an ACTIVE deployment with this name (the name is the deployment's address; a deleted deployment does not hold it).</summary>
+public sealed class DeploymentNameInUseException(string name) : Exception($"The user already has an active deployment named '{name}'.");
 
 /// <summary>
 /// Persistent deployment store backed by PostgreSQL.
@@ -44,6 +48,9 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
             .AsNoTracking()
             .Where(d => d.StoppedAt == null)
             .ToListAsync(ct);
+
+    public Task<List<Deployment>> GetActiveByNameAsync(string name, CancellationToken ct) =>
+        db.Deployments.AsNoTracking().Where(d => d.Name == name && d.StoppedAt == null).OrderBy(d => d.CreatedAt).ToListAsync(ct);
 
     public Task<int> CountActiveForUserAsync(Guid userId, CancellationToken ct) =>
         db.Deployments.CountAsync(d => d.UserId == userId && d.StoppedAt == null, ct);
@@ -90,8 +97,24 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
             return false;
         }
 
-        db.Deployments.Add(deployment);
-        await db.SaveChangesAsync(ct);
+        // The user's own creates are serialised by the lock above, so this check is exact for them; the unique index (user, name, active) is the guarantee for everything else.
+        if (await db.Deployments.AnyAsync(d => d.UserId == deployment.UserId && d.Name == deployment.Name && d.StoppedAt == null, ct))
+        {
+            await tx.RollbackAsync(ct);
+            throw new DeploymentNameInUseException(deployment.Name);
+        }
+
+        try
+        {
+            db.Deployments.Add(deployment);
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            db.Entry(deployment).State = EntityState.Detached;
+            throw new DeploymentNameInUseException(deployment.Name);
+        }
+
         await tx.CommitAsync(ct);
 
         // The caller's instance is no longer needed in the tracker; later ExecuteUpdate calls
@@ -186,9 +209,8 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
     /// (the second sees the marker the first set and is refused), and the configuration that is saved for a rollback is exactly the one that is replaced.
     /// StoppedAt and DeleteConfirmedAt are never written here.
     /// </summary>
-    public async Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig next, DateTimeOffset at, CancellationToken ct)
+    public async Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig? next, DateTimeOffset at, CancellationToken ct, bool keepEnvironment = false)
     {
-        ArgumentNullException.ThrowIfNull(next);
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
 
         var row = await LockRowAsync(deploymentId, ct);
@@ -198,19 +220,21 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
         if (row.UpdateStartedAt is not null) return new UpdateBeginResult(UpdateBeginOutcome.AlreadyUpdating);
 
         var previous = DeploymentConfig.From(row);
+        // What the row holds from now on. A restart (null) and a kept environment take their values from the row as read UNDER THE LOCK.
+        var effective = next is null ? previous : keepEnvironment ? next with { EnvVarsJson = previous.EnvVarsJson } : next;
         var revision = row.Revision + 1;
         var previousJson = previous.ToJson();
 
         await db.Deployments
             .Where(d => d.DeploymentId == deploymentId)
             .ExecuteUpdateAsync(s => s
-                .SetProperty(d => d.ImageRef, next.ImageRef)
-                .SetProperty(d => d.Port, next.Port)
-                .SetProperty(d => d.MemoryMb, next.MemoryMb)
-                .SetProperty(d => d.CpuCores, next.CpuCores)
-                .SetProperty(d => d.DiskMb, next.DiskMb)
-                .SetProperty(d => d.HealthCheckPath, next.HealthCheckPath)
-                .SetProperty(d => d.EnvVarsJson, next.EnvVarsJson)
+                .SetProperty(d => d.ImageRef, effective.ImageRef)
+                .SetProperty(d => d.Port, effective.Port)
+                .SetProperty(d => d.MemoryMb, effective.MemoryMb)
+                .SetProperty(d => d.CpuCores, effective.CpuCores)
+                .SetProperty(d => d.DiskMb, effective.DiskMb)
+                .SetProperty(d => d.HealthCheckPath, effective.HealthCheckPath)
+                .SetProperty(d => d.EnvVarsJson, effective.EnvVarsJson)
                 .SetProperty(d => d.Status, StatusUpdating)
                 .SetProperty(d => d.LastError, (string?)null)
                 .SetProperty(d => d.Revision, revision)
@@ -218,7 +242,7 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
                 .SetProperty(d => d.PreviousConfigJson, previousJson), ct);
 
         await tx.CommitAsync(ct);
-        return new UpdateBeginResult(UpdateBeginOutcome.Started, revision, previous);
+        return new UpdateBeginResult(UpdateBeginOutcome.Started, revision, previous, effective);
     }
 
     /// <summary>One statement, guarded by the revision token and the marker: only the update that began can finish it, and only once.</summary>

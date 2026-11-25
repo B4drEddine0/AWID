@@ -37,7 +37,12 @@ export interface Deployment {
 }
 export interface CreateDeployment {
   name: string; imageRef: string; port: number; memoryMb: number; cpuCores: number; diskMb: number;
-  healthCheckPath: string; envVars: Record<string, string>;
+  healthCheckPath: string;
+  /**
+   * The deployment's COMPLETE set of environment variables. Left OUT of an update, the deployment keeps the variables it has; an object replaces them all and `{}` removes them all.
+   * (A creation without it has none.)
+   */
+  envVars?: Record<string, string>;
 }
 /** A push credential the platform has issued for this account (never the password: the API does not send it to the dashboard, and nothing here could show it). */
 export interface RegistryActiveCredential { credentialId: string; state: string; createdAt: string; expiresAt: string | null }
@@ -163,6 +168,8 @@ export const api = {
    * ("update") for the answers that leave the outcome unknown.
    */
   updateDeployment: (id: string, body: CreateDeployment) => request<Deployment>("PUT", `/deploy/deployments/${encodeURIComponent(id)}`, body),
+  /** Restarts a deployment: a new container from the same image and settings (environment variables kept). The same answers, and the same unknown outcome, as an update. */
+  restartDeployment: (id: string) => request<Deployment>("POST", `/deploy/deployments/${encodeURIComponent(id)}/restart`),
   /** "deleted" only for HTTP 204 (confirmed). HTTP 202 is "pending": recorded, not yet confirmed, never reported as deleted. */
   deleteDeployment: async (id: string): Promise<DeleteOutcome> => {
     const response = await apiFetch("DELETE", `/deploy/deployments/${encodeURIComponent(id)}`);

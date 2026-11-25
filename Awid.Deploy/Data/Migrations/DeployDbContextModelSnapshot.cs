@@ -131,6 +131,11 @@ namespace Awid.Deploy.Data.Migrations
                 b.HasKey("DeploymentId")
                     .HasName("pk_deployments");
 
+                b.HasIndex("UserId", "Name")
+                    .IsUnique()
+                    .HasDatabaseName("ux_deployments_user_name_active")
+                    .HasFilter("stopped_at IS NULL");
+
                 b.HasIndex("UserId", "StoppedAt")
                     .HasDatabaseName("ix_deployments_user_id_stopped_at");
 

@@ -36,7 +36,10 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
     }
 
     /// <summary>
-    /// Returns the Deploy entitlements for the given user, or null if they have no beta access.
+    /// Returns the Deploy entitlements for the given user, or null when the Core ANSWERED that they have none (200 with no <c>deploy</c> limits).
+    /// Any other answer (the Core rejected our service token, the internal API is off, an error, a redirect) is NOT "no access": it throws
+    /// <see cref="CoreApiException"/>, so that a platform problem is never presented to a user as a refusal of their account (a wrong service secret once
+    /// showed as "Beta access required"). A transport failure throws <see cref="HttpRequestException"/> as before.
     /// </summary>
     public async Task<DeployEntitlements?> GetEntitlementsAsync(Guid userId, CancellationToken ct)
     {
@@ -47,7 +50,7 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
         using var response = await client.SendAsync(request, ct);
 
         if (!response.IsSuccessStatusCode)
-            return null;
+            throw new CoreApiException(response.StatusCode);
 
         var body = await response.Content.ReadFromJsonAsync<EntitlementsResponse>(JsonOptions, ct);
         return body?.Deploy;
@@ -78,6 +81,22 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
     }
 
     private sealed record EntitlementsResponse(DeployEntitlements? Deploy);
+}
+
+/// <summary>
+/// The Core answered an entitlement lookup with something other than an entitlement decision. The message names the status and what it usually means; it never contains a token.
+/// </summary>
+public sealed class CoreApiException(System.Net.HttpStatusCode status) : Exception(Describe(status))
+{
+    public System.Net.HttpStatusCode StatusCode { get; } = status;
+
+    private static string Describe(System.Net.HttpStatusCode status) => (int)status switch
+    {
+        401 or 403 => $"The Core answered {(int)status} to the entitlement lookup: it rejected the Deploy API's service token (Deploy:DeployCoreServiceSecret must be the value whose SHA-256 is Gateway:DeployServiceTokenSha256).",
+        404 => "The Core answered 404 to the entitlement lookup: its internal API is switched off (Gateway:DeployServiceTokenSha256 is not set) or it does not know the user.",
+        >= 300 and < 400 => $"The Core answered {(int)status} (a redirect) to the entitlement lookup; check Deploy:CoreUrl. The redirect was not followed.",
+        _ => $"The Core answered {(int)status} to the entitlement lookup.",
+    };
 }
 
 public sealed record UserIdentity

@@ -227,6 +227,7 @@ public static class GatewayApplication
             app.MapControlPlaneApi();
             app.MapInternalApi();
             app.MapOperatorBetaApi();
+            app.MapOperatorDeployApi();   // operator token; 404 until the Deploy integration is configured
             Registry.RegistryEndpoints.MapRegistryApi(app);   // answers 404 until Gateway:Registry:Enabled
             Registry.RegistryOperatorEndpoints.MapOperatorRegistryApi(app);   // operator token; 404 until the registry is enabled
         }

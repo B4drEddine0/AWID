@@ -70,18 +70,24 @@ public sealed class DeploymentUpdater(
     IRuntimeClient runtime,
     DeletionConfirmer confirmer,
     UpdateTracker tracker,
+    IEnvironmentProtector protector,
     IOptions<DeployOptions> options,
     TimeProvider time,
     ILogger<DeploymentUpdater> logger)
 {
+    /// <summary>
+    /// Replaces the container of a deployment with one built from <paramref name="next"/>, or, with <paramref name="next"/> null, from the configuration it already has (a RESTART).
+    /// <paramref name="keepEnvironment"/>: <paramref name="next"/>'s environment is ignored and the deployment keeps the one it has. Both are decided by the repository under the row's lock
+    /// (see <see cref="IDeploymentRepository.TryBeginUpdateAsync"/>), and what the Runtime Manager is sent is what the row holds after it.
+    /// </summary>
     /// <param name="abandon">Cancelled only when the process shuts down. NOT the caller's token.</param>
-    public async Task<UpdateOutcome> UpdateAsync(Guid userId, string deploymentId, string name, DeploymentConfig next, CancellationToken abandon)
+    public async Task<UpdateOutcome> UpdateAsync(Guid userId, string deploymentId, string name, DeploymentConfig? next, CancellationToken abandon, bool keepEnvironment = false)
     {
         if (!tracker.TryEnter(deploymentId)) return new UpdateOutcome(UpdateKind.Refused, UpdateBeginOutcome.AlreadyUpdating);
         try
         {
             // No cancellation token: a begin that is "maybe committed" is the one ambiguity this class cannot resolve at once.
-            var begin = await repo.TryBeginUpdateAsync(deploymentId, userId, next, time.GetUtcNow(), CancellationToken.None);
+            var begin = await repo.TryBeginUpdateAsync(deploymentId, userId, next, time.GetUtcNow(), CancellationToken.None, keepEnvironment);
             if (begin.Outcome != UpdateBeginOutcome.Started) return new UpdateOutcome(UpdateKind.Refused, begin.Outcome);
 
             var revision = begin.Revision;
@@ -90,7 +96,9 @@ public sealed class DeploymentUpdater(
             StartResponse response;
             try
             {
-                response = await runtime.ReplaceAsync(ToStartRequest(deploymentId, name, ownerId, next), abandon);
+                // The environment is opened HERE, after the update is recorded and before the Runtime Manager is touched: if it cannot be opened nothing was sent, which is a refusal
+                // that changed nothing (see Classify) and rolls the row back.
+                response = await runtime.ReplaceAsync(ToStartRequest(deploymentId, name, ownerId, begin.Next!, protector), abandon);
             }
             catch (OperationCanceledException) when (abandon.IsCancellationRequested)
             {
@@ -115,7 +123,9 @@ public sealed class DeploymentUpdater(
     private async Task<UpdateOutcome> HandleFailureAsync(string deploymentId, string name, string ownerId, int revision, DeploymentConfig previous, Exception failure, CancellationToken abandon)
     {
         var kind = Classify(failure);
-        var reason = failure is RuntimeException { Detail: { Length: > 0 } detail } ? detail : "the Runtime Manager could not start the new version";
+        var reason = failure is RuntimeException { Detail: { Length: > 0 } detail } ? detail
+            : failure is EnvironmentProtectionException ? "the environment variables could not be opened"
+            : "the Runtime Manager could not start the new version";
 
         if (kind == UpdateKind.Unresolved)
         {
@@ -148,6 +158,8 @@ public sealed class DeploymentUpdater(
 
     private static UpdateKind Classify(Exception failure) => failure switch
     {
+        // The environment could not be opened, so nothing at all was sent to the Runtime Manager.
+        EnvironmentProtectionException => UpdateKind.NothingChanged,
         RuntimeException { RolledBack: true } => UpdateKind.RolledBack,
         RuntimeException { RolledBack: false } => UpdateKind.NotRestored,
         // An answer without the header is a refusal BEFORE anything changed (validation, unknown/being-deleted deployment, capacity), or a delete that won (the row says so).
@@ -161,7 +173,7 @@ public sealed class DeploymentUpdater(
     {
         try
         {
-            await runtime.ReplaceAsync(ToStartRequest(deploymentId, name, ownerId, previous), abandon);
+            await runtime.ReplaceAsync(ToStartRequest(deploymentId, name, ownerId, previous, protector), abandon);
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -314,7 +326,7 @@ public sealed class DeploymentUpdater(
 
             try
             {
-                var request = ToStartRequest(id, row.Name, row.UserId.ToString("D"), previous);
+                var request = ToStartRequest(id, row.Name, row.UserId.ToString("D"), previous, protector);
                 if (held is null)
                 {
                     // The Runtime Manager does not hold the deployment (its container was removed by the interrupted replacement and nothing replaced it, or it restarted and lost it):
@@ -356,8 +368,11 @@ public sealed class DeploymentUpdater(
 
     // ---- shared ---------------------------------------------------------------------------------------------------------------------
 
-    /// <summary>The start request for a configuration of a deployment. The owner is the deployment's own user, never a client value.</summary>
-    internal static StartRequest ToStartRequest(string deploymentId, string name, string ownerId, DeploymentConfig config) => new()
+    /// <summary>
+    /// The start request for a configuration of a deployment. The owner is the deployment's own user, never a client value. The environment is opened here, from its stored form
+    /// (throws <see cref="EnvironmentProtectionException"/> when it cannot be).
+    /// </summary>
+    internal static StartRequest ToStartRequest(string deploymentId, string name, string ownerId, DeploymentConfig config, IEnvironmentProtector protector) => new()
     {
         DeploymentId = deploymentId,
         DeploymentName = name,
@@ -369,7 +384,7 @@ public sealed class DeploymentUpdater(
         DiskMb = config.DiskMb,
         PidsLimit = DeployEndpoints.RuntimePidsLimit,
         HealthCheckPath = config.HealthCheckPath,
-        EnvVars = JsonSerializer.Deserialize<Dictionary<string, string>>(config.EnvVarsJson) ?? [],
+        EnvVars = protector.Unprotect(config.EnvVarsJson),
     };
 }
 

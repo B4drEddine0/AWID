@@ -26,8 +26,9 @@ public sealed class DeployOptions
     public string RuntimeSocketPath { get; set; } = "/run/awid-runtime/awid-runtime.sock";
 
     /// <summary>
-    /// Directory where per-deployment environment variable files are stored.
-    /// Mode 0700, owned by awid-deploy-api only. Never accessible to containers.
+    /// Directory of the ASP.NET Core Data Protection KEY RING that protects the tenants' environment variables in the database. Mode 0700, owned by awid-deploy-api only; never
+    /// accessible to containers or to the Runtime Manager. It is part of the data: a database backup cannot be read without it, and without it a restored database cannot start
+    /// its tenants. Back it up with the database and never delete a key file (see docs/deploy-operations.md).
     /// </summary>
     public string KeyDirectory { get; set; } = "/var/lib/awid-deploy/keys";
 

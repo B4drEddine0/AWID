@@ -58,7 +58,7 @@ public sealed class DeploymentUpdaterPostgresTests
             var time = TimeProvider.System;
             tracker ??= new UpdateTracker(time);
             var updater = new DeploymentUpdater(repo, Runtime, new DeletionConfirmer(repo, Runtime, time, NullLogger<DeletionConfirmer>.Instance), tracker,
-                Options.Create(new DeployOptions()), time, NullLogger<DeploymentUpdater>.Instance);
+                TestEnvironment.Shared, Options.Create(new DeployOptions()), time, NullLogger<DeploymentUpdater>.Instance);
             return (updater, db, tracker);
         }
 

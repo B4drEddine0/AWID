@@ -232,22 +232,20 @@ export function formFromDeployment(d: Deployment): DeploymentFormValues | null {
 }
 
 /**
- * Checks the update form like the create form, plus the one thing an update adds: it REPLACES the environment variables, and their values cannot be shown. So when the
- * deployment has any, the form must either list the ones to keep (with their values) or say, explicitly, that they are all to be removed: an empty box is never read as
- * "keep them" (the platform would remove them) and never silently as "remove them".
+ * Checks the update form like the create form, plus what an update does with the environment variables (their values cannot be shown, so the form can never prefill them):
+ * an EMPTY box keeps the variables the deployment has (the request leaves `envVars` out); variables entered in the box are the deployment's complete new set and replace them all;
+ * and "remove all" is the one way to clear them (an empty object). Entering variables AND choosing to remove them is a contradiction and is refused.
  */
 export function validateUpdateForm(values: DeploymentFormValues, ownerId: string, limits: DeploymentLimits, current: { envNames: readonly string[]; removeEnv: boolean }): { errors: DeploymentFormErrors; body?: CreateDeployment } {
   const result = validateDeploymentForm(values, ownerId, limits);
   const errors = { ...result.errors };
   const entered = parseEnv(values.env);
-  if (!errors.env && current.envNames.length > 0) {
-    const count = Object.keys(entered.vars).length;
-    if (current.removeEnv && count > 0) errors.env = "You chose to remove all environment variables, but some are entered. Enter them, or clear the box.";
-    else if (!current.removeEnv && count === 0) {
-      errors.env = `This deployment has ${current.envNames.length} environment variable${current.envNames.length === 1 ? "" : "s"} (${current.envNames.join(", ")}). An update replaces them, and their values cannot be shown: enter every variable you want to keep, or choose to remove them all.`;
-    }
-  }
-  return Object.keys(errors).length > 0 ? { errors } : { errors, body: result.body };
+  const count = Object.keys(entered.vars).length;
+  if (!errors.env && current.removeEnv && count > 0) errors.env = "You chose to remove all environment variables, but some are entered. Enter them, or clear the box.";
+  if (Object.keys(errors).length > 0) return { errors };
+
+  const { envVars: _entered, ...rest } = result.body!;
+  return { errors, body: current.removeEnv ? { ...rest, envVars: {} } : count > 0 ? { ...rest, envVars: entered.vars } : rest };
 }
 
 /** An update whose answer was lost is checked against the deployment's own record; these are the waits (the same as the CLI's). */
@@ -271,7 +269,7 @@ export function resolveUnconfirmedUpdate(now: Pick<Deployment, "status" | "updat
 // ---- Errors ---------------------------------------------------------------------------------------------------------------------------
 
 /** What the user asked for when a request failed. */
-export type DeployOperation = "create" | "delete" | "update";
+export type DeployOperation = "create" | "delete" | "update" | "restart";
 
 export interface DeployErrorInfo {
   message: string;
@@ -301,7 +299,9 @@ function unknownOutcome(cause: string, operation: DeployOperation): DeployErrorI
     ? "The deployment may or may not have been created. Check the list of deployments before trying again."
     : operation === "update"
       ? "The update may or may not have been applied, and may still be running. Do not send it again: this page checks the deployment and says what happened."
-      : "The deployment may or may not have been deleted. Check its current status before trying again.";
+      : operation === "restart"
+        ? "The restart may or may not have been carried out, and may still be running. Do not send it again: this page checks the deployment and says what happened."
+        : "The deployment may or may not have been deleted. Check its current status before trying again.";
   return { message: `${cause} ${what}`, problems: [], ambiguous: true };
 }
 
@@ -312,7 +312,7 @@ function unknownOutcome(cause: string, operation: DeployOperation): DeployErrorI
 export function describeDeployError(error: unknown, operation: DeployOperation): DeployErrorInfo {
   // Not an answer from the server at all: the connection dropped, or the response could not be read.
   if (!(error instanceof ApiError)) return unknownOutcome("The connection to AWID was lost before an answer arrived.", operation);
-  if (error.code === "EMAIL_NOT_VERIFIED") return { message: `Verify your email address to ${operation === "update" ? "update" : "create or delete"} deployments. The banner at the top of the page can resend the email.`, problems: [], ambiguous: false };
+  if (error.code === "EMAIL_NOT_VERIFIED") return { message: `Verify your email address to ${operation === "update" || operation === "restart" ? operation : "create or delete"} deployments. The banner at the top of the page can resend the email.`, problems: [], ambiguous: false };
   if (error.status === 401) return { message: "Your session has expired. Sign in again.", problems: [], ambiguous: false };
   if (error.status === 403) return { message: "Deploy is not enabled for your account.", problems: [], ambiguous: false };
   if (error.status === 400) {
@@ -321,8 +321,8 @@ export function describeDeployError(error: unknown, operation: DeployOperation):
   }
   // An update the gateway forwarded but never heard back from (it outlived the gateway's wait), or one the Deploy API could not finish or undo yet: it may be running,
   // may have been applied, or may have been rolled back. (A problem WITH a body that says "unknown" is the gateway's own: it is not bodyless.)
-  if (operation === "update" && (error.outcome === "unknown" || error.message === "Update did not finish")) {
-    return unknownOutcome(error.detail ?? "The Deploy service did not confirm the update.", operation);
+  if ((operation === "update" || operation === "restart") && (error.outcome === "unknown" || error.message === "Update did not finish")) {
+    return unknownOutcome(error.detail ?? `The Deploy service did not confirm the ${operation}.`, operation);
   }
   // The gateway answers these without a body when the Deploy API did not answer in time (504) or could not be reached or understood (503, 502). A request
   // that reached the Deploy API may still have been carried out, so the outcome is unknown. (A problem WITH a body, such as "Runtime unavailable", is a real answer.)

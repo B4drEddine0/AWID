@@ -34,6 +34,9 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
                                                   awid.toml in the current directory
           awid deploy logs <id>                   Print recent log output (last 100 lines)
                            [--tail <n>]           Number of lines to show (default 100, max 5000)
+          awid deploy restart [<id>]              Restart a deployment (a new container from the same image and settings).
+                                                  Without an id: the deployment named in awid.toml in the current directory.
+                                                  Also for one that stopped or keeps crashing. Its environment variables are kept.
           awid deploy delete <id>                 Stop and remove a deployment
           awid deploy init [--name <name>]        Create an awid.toml in the current directory
                            [--image <repo>]       Image repository base (e.g. myregistry.azurecr.io/<your-user-id>/my-app)
@@ -68,8 +71,11 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
           * several have that name: nothing is pushed and nothing is created (delete the extra
             ones first).
         A deployment's name cannot be changed: to use another name, create a new deployment.
-        The new settings (port, memory, cpu, disk, health_check_path, env) come from awid.toml
-        and replace the old ones.
+        The new settings (port, memory, cpu, disk, health_check_path) come from awid.toml and
+        replace the old ones. Environment variables are different, because their values cannot be
+        read back: an awid.toml WITH an [env] section (or --env) states the deployment's complete
+        set, which replaces the old one (an empty [env] removes them all); an awid.toml WITHOUT
+        an [env] section leaves the deployment's variables exactly as they are.
 
         An update can take a minute or more (image pull, restart). If the platform does not answer
         in time or the connection drops, the update may still be running: 'awid deploy push' then
@@ -106,6 +112,7 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
                 "status" => await StatusAsync(rest, ct),
                 "logs" => await LogsAsync(rest, ct),
                 "delete" => await DeleteAsync(rest, ct),
+                "restart" => await RestartAsync(rest, ct),
                 "init" => InitAsync(rest),
                 "push" => await PushAsync(rest, ct),
                 "registry" => await RegistryAsync(rest, ct),
@@ -152,6 +159,9 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
                 break;
             case "delete":
                 error.WriteLine("The deployment may or may not have been deleted. Check 'awid deploy status <id>'; asking again is safe, a delete can be repeated.");
+                break;
+            case "restart":
+                error.WriteLine("The deployment may or may not have been restarted, and it was not restarted again. Check 'awid deploy status <id>' until it no longer shows 'updating'.");
                 break;
             case "push":
                 error.WriteLine("The push was stopped; nothing was sent again. Check 'awid deploy status', then run 'awid deploy push' again: it looks the deployment up by name and updates it instead of creating another.");
@@ -462,6 +472,89 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
         }
     }
 
+    // ---- restart ----------------------------------------------------------------------
+
+    private async Task<int> RestartAsync(CommandLine command, CancellationToken ct)
+    {
+        // Like an update, a restart replaces the container (the image is already pulled, but the platform still starts and health-checks the new one): it gets the update's longer wait.
+        var client = BuildClient(command, _timing.UpdateRequestTimeout);
+        if (client is null) return ExitCodes.Error;
+
+        try
+        {
+            string id;
+            if (command.Positionals.Count > 0)
+            {
+                id = command.Positionals[0];
+            }
+            else
+            {
+                // No id: the deployment named in awid.toml.
+                string name;
+                try
+                {
+                    var toml = AwidToml.TryLoad(Cwd);
+                    if (toml is null || string.IsNullOrEmpty(toml.Name))
+                        return Usage("Usage: awid deploy restart [<deployment-id>]\nWithout an id, run it in a folder with an awid.toml that has a 'name'.");
+                    name = toml.Name;
+                }
+                catch (FormatException ex)
+                {
+                    error.WriteLine($"Error reading awid.toml: {ex.Message}");
+                    return ExitCodes.Error;
+                }
+
+                var (single, all) = DeployApiClient.FindByName(await client.ListAsync(ct), name);
+                if (all.Count == 0)
+                {
+                    error.WriteLine($"No deployment named '{name}' (the name in awid.toml). Run 'awid deploy push' to create it, or 'awid deploy list' to see yours.");
+                    return ExitCodes.Error;
+                }
+
+                if (single is null)
+                {
+                    ReportAmbiguous(name, all);
+                    return ExitCodes.Error;
+                }
+
+                id = single.DeploymentId;
+            }
+
+            output.WriteLine($"Restarting deployment '{id}'...");
+            var restarted = await client.RestartAsync(id, ct);
+
+            // The platform must have answered for THE deployment we meant.
+            if (!string.Equals(restarted.DeploymentId, id, StringComparison.Ordinal))
+            {
+                error.WriteLine($"The platform answered for a different deployment ({restarted.Name}, {restarted.DeploymentId}) than the one that was restarted ({id}). Check 'awid deploy list'.");
+                return ExitCodes.Error;
+            }
+
+            PrintUpdated("Deployment restarted!", restarted);
+            output.WriteLine();
+            output.WriteLine($"The new container is starting. Run 'awid deploy logs {restarted.DeploymentId}' to tail the logs.");
+            return ExitCodes.Success;
+        }
+        catch (UpdateOutcomeUnknownException ex)
+        {
+            // Not sent again: the restart may be running, may have finished or may have been rolled back.
+            error.WriteLine($"No confirmation from the platform: {ex.Message}");
+            error.WriteLine("The restart was sent and may still be running. It will NOT be sent again. Check 'awid deploy status' until it no longer shows 'updating'.");
+            return ExitCodes.Error;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            error.WriteLine("Interrupted. The restart was already sent and may still be running; it was not stopped and it will not be sent again.");
+            error.WriteLine("Check 'awid deploy status' before you restart again.");
+            return ExitCodes.Error;
+        }
+        catch (DeployException ex)
+        {
+            error.WriteLine($"Error: {ex.Message}");
+            return ExitCodes.Error;
+        }
+    }
+
     // ---- init -------------------------------------------------------------------------
 
     private int InitAsync(CommandLine command)
@@ -655,6 +748,10 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
             envVars[envEntry[..idx]] = envEntry[(idx + 1)..];
         }
 
+        // Environment variables are sent only when the project says what they are: an awid.toml with an [env] section (even an empty one) or --env on the command line is the
+        // deployment's COMPLETE set, which replaces what it has. Without either, nothing is sent and the deployment keeps the variables it already has (a first push has none).
+        var sendEnvironment = toml.HasEnvSection || command.GetAll("env").Count > 0;
+
         // The decision is made HERE, from what exists now: the build and push took a while, and another push (or a delete) may have happened meanwhile.
         (found, existing) = await FindExistingAsync(client, toml.Name, ct);
         if (!found)
@@ -672,7 +769,7 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
             CpuCores = toml.CpuCores,
             DiskMb = toml.DiskMb,
             HealthCheckPath = toml.HealthCheckPath,
-            EnvVars = envVars,
+            EnvVars = sendEnvironment ? envVars : null,
         };
 
         if (existing is not null)

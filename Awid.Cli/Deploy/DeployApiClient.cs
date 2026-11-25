@@ -51,7 +51,23 @@ public sealed class DeployApiClient(HttpClient http)
         using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/deploy/deployments/{deploymentId}");
         request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
         request.Content = JsonContent.Create(body, options: JsonOptions);
+        return await SendChangeAsync(request, ct);
+    }
 
+    /// <summary>
+    /// Restarts a deployment: the platform replaces its container with a new one from the same configuration. The answers are those of <see cref="UpdateAsync"/> (a definite refusal is a
+    /// <see cref="DeployException"/>; no usable answer is <see cref="UpdateOutcomeUnknownException"/>: the restart may be running, and it must NOT be sent again in the meantime).
+    /// </summary>
+    public async Task<DeploymentDto> RestartAsync(string deploymentId, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/deploy/deployments/{deploymentId}/restart");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        return await SendChangeAsync(request, ct);
+    }
+
+    /// <summary>What an update and a restart share: send it once, read a 200 as the deployment, turn a definite refusal into a <see cref="DeployException"/> and a missing answer into <see cref="UpdateOutcomeUnknownException"/>.</summary>
+    private async Task<DeploymentDto> SendChangeAsync(HttpRequestMessage request, CancellationToken ct)
+    {
         HttpResponseMessage response;
         try
         {
@@ -273,8 +289,12 @@ public sealed record CreateDeploymentDto
     [JsonPropertyName("healthCheckPath")]
     public string HealthCheckPath { get; init; } = "/health";
 
+    /// <summary>
+    /// The environment variables. NULL is left out of the request: on an update the deployment then keeps the variables it has (on a creation there are none). An object, including an
+    /// empty one, is the deployment's complete set and replaces what it has.
+    /// </summary>
     [JsonPropertyName("envVars")]
-    public Dictionary<string, string> EnvVars { get; init; } = new();
+    public Dictionary<string, string>? EnvVars { get; init; }
 }
 
 public sealed record DeploymentDto

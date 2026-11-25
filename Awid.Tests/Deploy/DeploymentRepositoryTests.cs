@@ -32,17 +32,23 @@ public sealed class DeploymentRepositoryTests
         }
     }
 
-    private static Deployment Make(Guid? userId = null, string? id = null, bool stopped = false) => new()
+    /// <param name="name">Defaults to a name of its own: a user cannot have two ACTIVE deployments of one name.</param>
+    private static Deployment Make(Guid? userId = null, string? id = null, bool stopped = false, string? name = null)
     {
-        DeploymentId = id ?? Guid.NewGuid().ToString("N"),
-        UserId = userId ?? Guid.NewGuid(),
-        Name = "test-app",
-        ImageRef = "registry/app@sha256:abc",
-        PublicUrl = "https://test-app.awid.tech",
-        Status = stopped ? DeploymentRepository.StatusStopped : DeploymentRepository.StatusRunning,
-        CreatedAt = DateTimeOffset.UtcNow,
-        StoppedAt = stopped ? DateTimeOffset.UtcNow : null,
-    };
+        var deploymentId = id ?? Guid.NewGuid().ToString("N");
+        name ??= "app-" + deploymentId[..Math.Min(12, deploymentId.Length)];
+        return new()
+        {
+            DeploymentId = deploymentId,
+            UserId = userId ?? Guid.NewGuid(),
+            Name = name,
+            ImageRef = "registry/app@sha256:abc",
+            PublicUrl = $"https://{name}.awid.tech",
+            Status = stopped ? DeploymentRepository.StatusStopped : DeploymentRepository.StatusRunning,
+            CreatedAt = DateTimeOffset.UtcNow,
+            StoppedAt = stopped ? DateTimeOffset.UtcNow : null,
+        };
+    }
 
     // ---- Create / limit enforcement -------------------------------------------------
 
@@ -560,7 +566,7 @@ public sealed class DeploymentRepositoryTests
     /// <summary>A running deployment with a recognisable configuration (so a restore is distinguishable from a no-op).</summary>
     private static Deployment Live(Guid userId, string id) => new()
     {
-        DeploymentId = id, UserId = userId, Name = "my-app", ImageRef = OldImage, PublicUrl = "https://my-app.awid.tech",
+        DeploymentId = id, UserId = userId, Name = "my-app-" + id, ImageRef = OldImage, PublicUrl = $"https://my-app-{id}.awid.tech",
         Status = DeploymentRepository.StatusRunning, CreatedAt = T0.AddDays(-3),
         Port = 8080, MemoryMb = 256, CpuCores = 0.25, DiskMb = 512, HealthCheckPath = "/health", EnvVarsJson = "{\"MODE\":\"old\"}",
         CreationCompletedAt = T0.AddDays(-3),
@@ -599,7 +605,7 @@ public sealed class DeploymentRepositoryTests
         Assert.Null(row.UpdatedAt);
         Assert.Null(row.LastError);
         // The deployment stays the same deployment, and still counts against the limit.
-        Assert.Equal((id, user, "my-app", "https://my-app.awid.tech"), (row.DeploymentId, row.UserId, row.Name, row.PublicUrl));
+        Assert.Equal((id, user, $"my-app-{id}", $"https://my-app-{id}.awid.tech"), (row.DeploymentId, row.UserId, row.Name, row.PublicUrl));
         Assert.Equal(T0.AddDays(-3).ToUnixTimeSeconds(), row.CreatedAt.ToUnixTimeSeconds());
         Assert.Null(row.StoppedAt);
         Assert.Null(row.DeleteConfirmedAt);
@@ -786,7 +792,7 @@ public sealed class DeploymentRepositoryTests
         Assert.Null(row.PreviousConfigJson);
         Assert.Null(row.UpdatedAt);                                                   // nothing was updated
         Assert.Equal(1, row.Revision);                                                // the attempt happened; the token is spent
-        Assert.Equal((id, user, "my-app", "https://my-app.awid.tech"), (row.DeploymentId, row.UserId, row.Name, row.PublicUrl));
+        Assert.Equal((id, user, $"my-app-{id}", $"https://my-app-{id}.awid.tech"), (row.DeploymentId, row.UserId, row.Name, row.PublicUrl));
         Assert.Null(row.StoppedAt);
         Assert.Null(row.DeleteConfirmedAt);
         Assert.Equal(1, await f.Repo.CountActiveForUserAsync(user, CancellationToken.None));
@@ -969,7 +975,8 @@ public sealed class DeploymentRepositoryTests
         var indexes = await db.Database.SqlQueryRaw<string>("SELECT indexname AS \"Value\" FROM pg_indexes WHERE tablename = 'deployments'").ToListAsync();
         Assert.Contains("ix_deployments_update_in_progress", indexes);
         Assert.Contains("ix_deployments_pending_delete", indexes);                    // the earlier index is still there
-        Assert.DoesNotContain(indexes, i => i.Contains("name", StringComparison.OrdinalIgnoreCase));   // and no unique-name index was added (not decided yet)
+        Assert.Contains("ux_deployments_user_name_active", indexes);                  // the unique active name per user (the migration that follows this one)
+        Assert.Contains("20261125120000_AddActiveNameUniqueness", await db.Database.GetAppliedMigrationsAsync());
     }
 
     [PostgresFact]

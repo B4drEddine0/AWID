@@ -5,6 +5,7 @@ using Awid.Deploy;
 using Awid.Deploy.Data;
 using Awid.Runtime;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -61,9 +62,15 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
         {
             OnWrite?.Invoke("create");
             if (_all.Count(d => d.UserId == deployment.UserId && d.StoppedAt == null) >= maxDeployments) return Task.FromResult(false);
+            if (_all.Any(d => d.UserId == deployment.UserId && d.Name == deployment.Name && d.StoppedAt == null)) throw new DeploymentNameInUseException(deployment.Name);   // as the real one
             _all.Add(deployment);
             return Task.FromResult(true);
         }
+    }
+
+    public Task<List<Deployment>> GetActiveByNameAsync(string name, CancellationToken ct)
+    {
+        lock (_sync) return Task.FromResult(_all.Where(d => d.Name == name && d.StoppedAt == null).OrderBy(d => d.CreatedAt).ToList());
     }
 
     public Task UpdateStatusAsync(string deploymentId, string status, string? lastError, CancellationToken ct)
@@ -77,7 +84,7 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
         }
     }
 
-    public Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig next, DateTimeOffset at, CancellationToken ct)
+    public Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig? next, DateTimeOffset at, CancellationToken ct, bool keepEnvironment = false)
     {
         lock (_sync)
         {
@@ -89,14 +96,15 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
             if (d.UpdateStartedAt is not null) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.AlreadyUpdating));
 
             var previous = DeploymentConfig.From(d);
+            var effective = next is null ? previous : keepEnvironment ? next with { EnvVarsJson = previous.EnvVarsJson } : next;   // as the real one: decided under the lock
             d.PreviousConfigJson = previous.ToJson();
             (d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson) =
-                (next.ImageRef, next.Port, next.MemoryMb, next.CpuCores, next.DiskMb, next.HealthCheckPath, next.EnvVarsJson);
+                (effective.ImageRef, effective.Port, effective.MemoryMb, effective.CpuCores, effective.DiskMb, effective.HealthCheckPath, effective.EnvVarsJson);
             d.Status = DeploymentRepository.StatusUpdating;
             d.LastError = null;
             d.Revision++;
             d.UpdateStartedAt = at;
-            return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.Started, d.Revision, previous));
+            return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.Started, d.Revision, previous, effective));
         }
     }
 
@@ -287,8 +295,12 @@ internal sealed class DeployApp : IAsyncDisposable
     public FakeClock Clock { get; } = new();
     public DeployOptions Options { get; }
 
-    private DeployApp(Action<DeployOptions>? configure, int maxDeployments, bool realCoreApi)
+    /// <summary>The protector this host uses: by default the real one on a key ring that lives in memory (shared by the tests of one run), so values are really encrypted.</summary>
+    public IEnvironmentProtector Protector { get; }
+
+    private DeployApp(Action<DeployOptions>? configure, int maxDeployments, bool realCoreApi, IEnvironmentProtector? protector)
     {
+        Protector = protector ?? TestEnvironment.Shared;
         Options = new DeployOptions
         {
             GatewayDeployServiceTokenSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Token))).ToLowerInvariant(),
@@ -301,6 +313,7 @@ internal sealed class DeployApp : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(Options));
         builder.Services.AddSingleton<IDeploymentRepository>(Repo);
+        builder.Services.AddSingleton<IEnvironmentProtector>(Protector);
         builder.Services.AddSingleton<IRuntimeClient>(Runtime);
         builder.Services.AddSingleton<TimeProvider>(Clock);
         builder.Services.AddScoped<DeletionConfirmer>();
@@ -322,7 +335,8 @@ internal sealed class DeployApp : IAsyncDisposable
     }
 
     /// <param name="realCoreApi">True: the Core API client really calls <see cref="DeployOptions.CoreUrl"/> (a real Gateway) instead of answering from a canned entitlements response.</param>
-    public static DeployApp Start(Action<DeployOptions>? configure = null, int maxDeployments = 2, bool realCoreApi = false) => new(configure, maxDeployments, realCoreApi);
+    /// <param name="protector">Replaces the environment protector (a test of what happens when the key ring does not work).</param>
+    public static DeployApp Start(Action<DeployOptions>? configure = null, int maxDeployments = 2, bool realCoreApi = false, IEnvironmentProtector? protector = null) => new(configure, maxDeployments, realCoreApi, protector);
 
     /// <summary>The scheme and authority this Deploy API listens on (loopback, OS-assigned port).</summary>
     public string Address => Client.BaseAddress!.GetLeftPart(UriPartial.Authority);
@@ -360,6 +374,37 @@ internal sealed class DeployApp : IAsyncDisposable
     }
 }
 
+internal static class TestEnvironment
+{
+    /// <summary>The real <see cref="DataProtectionEnvironmentProtector"/> over an ephemeral (in-memory) key ring.</summary>
+    public static IEnvironmentProtector NewProtector() => new DataProtectionEnvironmentProtector(new EphemeralDataProtectionProvider());
+
+    /// <summary>One protector for the run, so that a helper without a host (an assertion on a row) can open what any test host stored.</summary>
+    public static IEnvironmentProtector Shared { get; } = NewProtector();
+
+    /// <summary>The stored form of an environment, as the Deploy API would write it.</summary>
+    public static string Stored(IEnvironmentProtector protector, params (string Key, string Value)[] variables) =>
+        protector.Protect(variables.ToDictionary(v => v.Key, v => v.Value, StringComparer.Ordinal));
+}
+
+/// <summary>Works like the real protector until a test makes it fail: the key ring that cannot protect, or cannot open what it protected.</summary>
+internal sealed class FlakyProtector(IEnvironmentProtector inner) : IEnvironmentProtector
+{
+    public bool FailProtect { get; set; }
+    public bool FailUnprotect { get; set; }
+
+    /// <summary>Runs inside every <see cref="Protect"/>, before it answers: a test changes the world at the worst moment.</summary>
+    public Action? OnProtect { get; set; }
+
+    private static EnvironmentProtectionException Broken(string what) => new($"simulated: the key ring cannot {what}");
+
+    public string Protect(IReadOnlyDictionary<string, string> environment) { OnProtect?.Invoke(); return FailProtect ? throw Broken("protect") : inner.Protect(environment); }
+    public Dictionary<string, string> Unprotect(string stored) => FailUnprotect ? throw Broken("open") : inner.Unprotect(stored);
+    public string[] Names(string stored) => FailUnprotect ? throw Broken("open") : inner.Names(stored);
+    public bool IsProtected(string stored) => inner.IsProtected(stored);
+    public void SelfTest() { if (FailProtect || FailUnprotect) throw Broken("do a round trip"); inner.SelfTest(); }
+}
+
 internal static class DeployTestData
 {
     public static Deployment Row(string id, string status = DeploymentRepository.StatusRunning, Guid? user = null, DateTimeOffset? createdAt = null) => new()
@@ -384,6 +429,7 @@ internal static class DeployTestData
     {
         var services = new ServiceCollection();
         services.AddSingleton<IDeploymentRepository>(repo);
+        services.AddSingleton(TestEnvironment.Shared);
         services.AddSingleton<IRuntimeClient>(runtime);
         services.AddSingleton(clock);
         services.AddSingleton(Microsoft.Extensions.Options.Options.Create(options ?? new DeployOptions()));

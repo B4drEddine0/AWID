@@ -57,17 +57,26 @@ builder.Services.AddScoped<CoreApiClient>();
 builder.Services.AddScoped<RuntimeClient>();
 builder.Services.AddScoped<DeletionConfirmer>();
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddDeploymentUpdates();   // updates in place (PUT /deployments/{id}) and the recovery of interrupted ones
+builder.Services.AddDeploymentUpdates();   // updates in place (PUT /deployments/{id}), restarts, and the recovery of interrupted ones
+builder.Services.AddDeployEnvironmentProtection();   // tenants' environment variables are protected with a key ring in Deploy:KeyDirectory (see EnvironmentProtection.cs)
 builder.Services.AddScoped<IRuntimeClient>(sp => sp.GetRequiredService<RuntimeClient>());
 
 // ---- App -----------------------------------------------------------------------------
 
 var app = builder.Build();
 
-// Apply pending migrations on startup.
 await using (var scope = app.Services.CreateAsyncScope())
 {
-    await scope.ServiceProvider.GetRequiredService<DeployDbContext>().Database.MigrateAsync();
+    // Fail closed, before anything else: an API that cannot protect the tenants' secrets (no key ring, a directory it cannot write) does not run. Throws and ends the process.
+    var protector = scope.ServiceProvider.GetRequiredService<IEnvironmentProtector>();
+    protector.SelfTest();
+
+    // Apply pending migrations on startup.
+    var db = scope.ServiceProvider.GetRequiredService<DeployDbContext>();
+    await db.Database.MigrateAsync();
+
+    // Environments saved in the clear (before they were protected) are rewritten in the protected form. Idempotent; see EnvironmentEncryptionMigration.
+    await EnvironmentEncryptionMigration.RunAsync(db, protector, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("EnvironmentEncryptionMigration"), app.Lifetime.ApplicationStopping);
 }
 
 app.MapDeployApi();

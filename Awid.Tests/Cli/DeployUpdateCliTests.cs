@@ -890,6 +890,217 @@ public sealed class DeployUpdateCliTests
         Assert.DoesNotContain("   at ", rig.Err.ToString());
     }
 
+    // ---- environment variables: sent only when awid.toml says what they are -----------------------------------------------------------------
+
+    private static bool HasEnvVars(GatewayRequest request) => BodyOf(request).TryGetProperty("envVars", out var env) && env.ValueKind != JsonValueKind.Null;
+
+    [Fact]
+    public async Task A_push_whose_awid_toml_has_no_env_section_sends_no_environment_so_an_update_cannot_remove_the_deployments_variables()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Script(list: _ => Ok($"[{Dep(updatedAt: Before)}]"), put: _ => Ok(Dep(status: "starting", updatedAt: After)));
+
+        var exit = await rig.PushAsync();
+
+        Assert.True(exit == ExitCodes.Success, rig.Everything);
+        var put = Assert.Single(rig.Puts);
+        Assert.False(HasEnvVars(put), put.Body);                                                  // the property is not in the request at all
+    }
+
+    [Fact]
+    public async Task A_push_whose_awid_toml_has_an_empty_env_section_sends_an_empty_environment_which_clears_the_variables()
+    {
+        await using var rig = await Rig.StartAsync(extraToml: "[env]\n");
+        rig.Script(list: _ => Ok($"[{Dep(updatedAt: Before)}]"), put: _ => Ok(Dep(status: "starting", updatedAt: After)));
+
+        var exit = await rig.PushAsync();
+
+        Assert.True(exit == ExitCodes.Success, rig.Everything);
+        var env = BodyOf(Assert.Single(rig.Puts)).GetProperty("envVars");
+        Assert.Equal(JsonValueKind.Object, env.ValueKind);
+        Assert.Empty(env.EnumerateObject());
+    }
+
+    [Fact]
+    public async Task A_push_with_an_env_section_sends_exactly_the_listed_variables_as_the_complete_set()
+    {
+        await using var rig = await Rig.StartAsync(extraToml: "[env]\nMODE = \"new\"\nOTHER = \"2\"\n");
+        rig.Script(list: _ => Ok($"[{Dep(updatedAt: Before)}]"), put: _ => Ok(Dep(status: "starting", updatedAt: After)));
+
+        Assert.Equal(ExitCodes.Success, await rig.PushAsync());
+
+        var env = BodyOf(Assert.Single(rig.Puts)).GetProperty("envVars");
+        Assert.Equal(new[] { "MODE", "OTHER" }, env.EnumerateObject().Select(p => p.Name).Order());
+    }
+
+    [Fact]
+    public async Task The_first_push_without_an_env_section_creates_a_deployment_without_sending_an_environment()
+    {
+        await using var rig = await Rig.StartAsync();
+
+        Assert.Equal(ExitCodes.Success, await rig.PushAsync());
+
+        Assert.False(HasEnvVars(Assert.Single(rig.Posts)));                                       // the platform reads "none" as "no variables"
+    }
+
+    [Fact]
+    public void An_env_section_is_recognised_even_when_it_is_empty_and_its_absence_is_too()
+    {
+        static AwidToml Load(string text)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "awid-toml-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                File.WriteAllText(Path.Combine(dir, "awid.toml"), text);
+                return AwidToml.TryLoad(dir)!;
+            }
+            finally { Directory.Delete(dir, recursive: true); }
+        }
+
+        var withEmpty = Load("name = \"a\"\nimage = \"r/a\"\n[env]\n");
+        var withEntries = Load("name = \"a\"\nimage = \"r/a\"\n[env]\nX = \"1\"\n");
+        var without = Load("name = \"a\"\nimage = \"r/a\"\n");
+
+        Assert.True(withEmpty.HasEnvSection);
+        Assert.Empty(withEmpty.Env);
+        Assert.True(withEntries.HasEnvSection);
+        Assert.Equal("1", withEntries.Env["X"]);
+        Assert.False(without.HasEnvSection);
+    }
+
+    // ---- restart --------------------------------------------------------------------------------------------------------------------------
+
+    private const string RestartItem = "/api/deploy/deployments/dep-9/restart";
+
+    private static void ScriptRestart(Rig rig, Func<int, GatewayReply> restart, Func<int, GatewayReply>? list = null)
+    {
+        var n = 0;
+        rig.Script(list: list);
+        var scripted = rig.Gateway.Deploy!;
+        rig.Gateway.Deploy = r => r is { Method: "POST", Path: RestartItem } ? restart(Interlocked.Increment(ref n)) : scripted(r);
+    }
+
+    [Fact]
+    public async Task Restart_by_id_posts_once_with_the_token_and_the_csrf_header_and_reports_the_deployment()
+    {
+        await using var rig = await Rig.StartAsync(writeToml: false);
+        ScriptRestart(rig, _ => Ok(Dep(status: "starting", updatedAt: After)));
+
+        var exit = await rig.RunAsync(["restart", "dep-9"]);
+
+        Assert.True(exit == ExitCodes.Success, rig.Everything);
+        var post = Assert.Single(rig.Gateway.To("POST", RestartItem));
+        Assert.Equal("Bearer test-token", post.Authorization);
+        Assert.True(post.HasCsrf);
+        Assert.Equal("", post.Body);
+        Assert.Contains("Deployment restarted!", rig.Out.ToString());
+        Assert.Contains("ID:     dep-9", rig.Out.ToString());
+        Assert.DoesNotContain(rig.Gateway.Requests, r => r.Method == "POST" && r.Path == List);   // never a creation
+        Assert.Empty(rig.Builds);                                                                 // never a build
+    }
+
+    [Fact]
+    public async Task Restart_without_an_id_restarts_the_deployment_named_in_awid_toml()
+    {
+        await using var rig = await Rig.StartAsync();
+        ScriptRestart(rig, _ => Ok(Dep(status: "starting", updatedAt: After)), list: _ => Ok($"[{Dep(updatedAt: Before)}]"));
+
+        var exit = await rig.RunAsync(["restart"]);
+
+        Assert.True(exit == ExitCodes.Success, rig.Everything);
+        Assert.Single(rig.Gateway.To("POST", RestartItem));
+    }
+
+    [Fact]
+    public async Task Restart_without_an_id_and_with_several_deployments_of_that_name_or_none_restarts_nothing()
+    {
+        await using var several = await Rig.StartAsync();
+        ScriptRestart(several, _ => Ok(Dep()), list: _ => Ok($"[{Dep(id: "dep-a")},{Dep(id: "dep-b")}]"));
+        Assert.Equal(ExitCodes.Error, await several.RunAsync(["restart"]));
+        Assert.Contains("dep-a, dep-b", several.Err.ToString());
+        Assert.Empty(several.Gateway.To("POST", "/api/deploy/deployments/dep-"));
+
+        await using var none = await Rig.StartAsync();
+        ScriptRestart(none, _ => Ok(Dep()), list: _ => Ok("[]"));
+        Assert.Equal(ExitCodes.Error, await none.RunAsync(["restart"]));
+        Assert.Contains("No deployment named 'app'", none.Err.ToString());
+        Assert.Empty(none.Gateway.To("POST", "/api/deploy/deployments/dep-"));
+    }
+
+    [Fact]
+    public async Task Restart_without_an_id_and_without_an_awid_toml_sends_nothing_and_explains()
+    {
+        await using var rig = await Rig.StartAsync(writeToml: false);
+        ScriptRestart(rig, _ => Ok(Dep()));
+
+        var exit = await rig.RunAsync(["restart"]);
+
+        Assert.NotEqual(ExitCodes.Success, exit);
+        Assert.Contains("awid deploy restart", rig.Err.ToString() + rig.Out.ToString());
+        Assert.Empty(rig.Gateway.To("POST", "/api/deploy/deployments/"));
+    }
+
+    [Fact]
+    public async Task A_refused_restart_is_reported_once_with_the_reason_and_not_repeated()
+    {
+        await using var rig = await Rig.StartAsync(writeToml: false);
+        ScriptRestart(rig, _ => Problem(409, "Update in progress", "Another update or restart of this deployment is still in progress."));
+
+        var exit = await rig.RunAsync(["restart", "dep-9"]);
+
+        Assert.Equal(ExitCodes.Error, exit);
+        Assert.Contains("Another update or restart of this deployment is still in progress.", rig.Err.ToString());
+        Assert.Single(rig.Gateway.To("POST", RestartItem));
+        Assert.DoesNotContain("Deployment restarted", rig.Out.ToString());
+    }
+
+    [Theory]
+    [InlineData("gateway-504")]
+    [InlineData("dropped-connection")]
+    [InlineData("did-not-finish")]
+    public async Task A_restart_whose_answer_was_lost_is_never_sent_again_and_says_it_may_be_running(string kind)
+    {
+        await using var rig = await Rig.StartAsync(writeToml: false);
+        ScriptRestart(rig, _ => kind switch
+        {
+            "gateway-504" => Problem(504, "The restart is taking longer than expected", "The restart was sent and is still being applied.", outcome: "unknown"),
+            "dropped-connection" => new GatewayReply(200, Abort: true),
+            _ => Problem(500, "Update did not finish", "The restart did not finish. The previous version is being restored automatically; check the deployment's status."),
+        });
+
+        var exit = await rig.RunAsync(["restart", "dep-9"]);
+
+        Assert.Equal(ExitCodes.Error, exit);
+        Assert.Single(rig.Gateway.To("POST", RestartItem));                                       // once, ever
+        Assert.Contains("will NOT be sent again", rig.Err.ToString());
+        Assert.DoesNotContain("Deployment restarted", rig.Out.ToString());
+        Assert.DoesNotContain("   at ", rig.Err.ToString());
+    }
+
+    [Fact]
+    public async Task A_restart_answered_for_another_deployment_is_not_reported_as_a_success()
+    {
+        await using var rig = await Rig.StartAsync(writeToml: false);
+        ScriptRestart(rig, _ => Ok(Dep(id: "dep-other")));
+
+        var exit = await rig.RunAsync(["restart", "dep-9"]);
+
+        Assert.Equal(ExitCodes.Error, exit);
+        Assert.Contains("a different deployment", rig.Err.ToString());
+        Assert.DoesNotContain("Deployment restarted", rig.Out.ToString());
+    }
+
+    [Fact]
+    public void The_help_describes_restart_and_the_environment_rule_of_a_push()
+    {
+        var help = System.Text.RegularExpressions.Regex.Replace(DeployCommand.HelpText, @"\s+", " ");
+
+        Assert.Contains("awid deploy restart [<id>] Restart a deployment", help);
+        Assert.Contains("Its environment variables are kept.", help);
+        Assert.Contains("an awid.toml WITHOUT an [env] section leaves the deployment's variables exactly as they are", help);
+    }
+
     // ---- help ----------------------------------------------------------------------------------------------------------------------------
 
     [Fact]

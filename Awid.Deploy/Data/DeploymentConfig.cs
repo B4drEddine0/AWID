@@ -4,7 +4,8 @@ namespace Awid.Deploy.Data;
 
 /// <summary>
 /// The part of a <see cref="Deployment"/> an update may change: what runs and how. The name (and so the public URL) is NOT part of it, which is how names stay immutable.
-/// Stored as JSON in <see cref="Deployment.PreviousConfigJson"/> while an update is in progress.
+/// Stored as JSON in <see cref="Deployment.PreviousConfigJson"/> while an update is in progress. <see cref="EnvVarsJson"/> is the STORED form of the environment
+/// (see <c>IEnvironmentProtector</c>: protected, or the legacy clear form): it is carried around as it is and opened only where a container is started.
 /// </summary>
 public sealed record DeploymentConfig(
     string ImageRef,
@@ -50,4 +51,6 @@ public enum UpdateBeginOutcome
 /// <param name="Outcome">What happened.</param>
 /// <param name="Revision">The token of the begun update (only for <see cref="UpdateBeginOutcome.Started"/>).</param>
 /// <param name="Previous">The configuration that was saved for a rollback (only for <see cref="UpdateBeginOutcome.Started"/>).</param>
-public sealed record UpdateBeginResult(UpdateBeginOutcome Outcome, int Revision = 0, DeploymentConfig? Previous = null);
+/// <param name="Next">The configuration the row now holds and the Runtime Manager must run (only for <see cref="UpdateBeginOutcome.Started"/>). It can differ from what the caller asked for: a kept environment, or a
+/// restart, takes its values from the row as it is under the lock, not from what the caller read earlier.</param>
+public sealed record UpdateBeginResult(UpdateBeginOutcome Outcome, int Revision = 0, DeploymentConfig? Previous = null, DeploymentConfig? Next = null);

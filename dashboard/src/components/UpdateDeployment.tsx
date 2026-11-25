@@ -65,8 +65,8 @@ export function UpdateDeploymentForm({ deployment, userId, limits, emailVerified
   }
 
   const envHint = envNames.length > 0
-    ? `Currently set: ${envNames.join(", ")}. Their values are never shown. An update replaces all environment variables: enter every variable you want to keep, as KEY=VALUE lines.`
-    : "Optional. One KEY=VALUE per line.";
+    ? `Currently set: ${envNames.join(", ")}. Their values are never shown. Leave this empty to keep them as they are. Entering variables replaces ALL of them, so enter every variable you want, as KEY=VALUE lines.`
+    : "Optional. One KEY=VALUE per line. Leave it empty to leave the environment as it is.";
   const cannot = !emailVerified ? "Verify your email address to update deployments." : blockedReason;
 
   return (
@@ -77,7 +77,7 @@ export function UpdateDeploymentForm({ deployment, userId, limits, emailVerified
       </p>
       <CommandBlock command="awid deploy push" />
       <p className="section-note">
-        Everything below replaces the current configuration, so check each value. <code>awid deploy push</code> does the same in one step from your <code>awid.toml</code>.
+        Everything below replaces the current configuration, so check each value, except the environment variables, which stay as they are unless you enter new ones. <code>awid deploy push</code> does the same in one step from your <code>awid.toml</code>.
       </p>
 
       {failure && (
@@ -96,7 +96,7 @@ export function UpdateDeploymentForm({ deployment, userId, limits, emailVerified
         {envNames.length > 0 && (
           <label className="row small">
             <input type="checkbox" checked={removeEnv} onChange={(e) => { setRemoveEnv(e.target.checked); setErrors((c) => ({ ...c, env: undefined })); }} />
-            <span>Remove all {envNames.length} environment variable{envNames.length === 1 ? "" : "s"} instead</span>
+            <span>Remove all {envNames.length} environment variable{envNames.length === 1 ? "" : "s"} instead of keeping them</span>
           </label>
         )}
 

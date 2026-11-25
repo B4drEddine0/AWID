@@ -85,9 +85,9 @@ public sealed class CoreApiRedirectTests
         using var request = deploy.Request(HttpMethod.Post, "/api/deploy/deployments", DeployApp.ValidBody());
         using var response = await deploy.Client.SendAsync(request);
 
-        // Rejected, as a user without beta access is.
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Equal("Beta access required", JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("title").GetString());
+        // Rejected and said so: the access could not be checked (a redirect is not an answer), which is not the same as "no beta access".
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("Access could not be checked", JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("title").GetString());
 
         // The lookup really was asked of the Core (the test is not vacuous), with the service token ...
         var lookup = Assert.Single(core.Requests);
