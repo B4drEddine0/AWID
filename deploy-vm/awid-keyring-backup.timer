@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily AWID Deploy key ring backup
+
+[Timer]
+# Twenty minutes after the database backup (03:30), so the two never overlap. The key ring changes rarely (a new key about every 90 days), but a snapshot is tiny and the newest
+# one must never be older than a day when the VM is lost.
+OnCalendar=*-*-* 03:50:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

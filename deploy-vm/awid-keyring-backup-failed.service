@@ -1,0 +1,9 @@
+[Unit]
+Description=AWID Deploy key ring backup FAILED (alert)
+
+# Started by OnFailure= of awid-keyring-backup.service. One CRITICAL (priority 2) journal entry tagged awid-keyring-backup-ALERT, for log-based alerting. It changes nothing.
+# The reason (never a token, key or password) is in the journal of awid-keyring-backup.service. Exit status 3 there means the local encrypted copy exists and only the off-host upload failed.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-cat -t awid-keyring-backup-ALERT -p crit /usr/bin/echo "AWID Deploy key ring backup FAILED: there may be no recent key ring backup (local or off-host). See: journalctl -u awid-keyring-backup.service"

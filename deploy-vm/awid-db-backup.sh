@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
-# AWID Deploy VM - database backup (the Deploy API's PostgreSQL): dump, verify, ENCRYPT, keep locally, upload off-host.
-# NOT INSTALLED BY ANYTHING IN THIS REPOSITORY; see docs/deploy-operations.md, section 4.
+# AWID Deploy VM - encrypted off-host backup of (kind db) the Deploy API's PostgreSQL database or (kind keyring) the Data Protection key ring that opens the tenants'
+# environment variables: dump, verify, ENCRYPT, keep locally, upload off-host. NOT INSTALLED BY ANYTHING IN THIS REPOSITORY; see docs/deploy-operations.md, sections 4 and 4b.
+#
+# AWID_BACKUP_KIND=db (default): as described below. AWID_BACKUP_KIND=keyring: the same pipeline with the key ring directory (a tar of AWID_KEYRING_DIR, read back with tar -t and
+# required to contain a key-*.xml file) instead of pg_dump, its own local directory, GPG home (use a DIFFERENT key pair than the database backups: a dump is useless without the key
+# ring, and the two should never be opened by the same key), blob prefix keyring/ and names awid_keyring-<UTC>-<8 hex>.tar.gpg. Where this text says "dump", read "tar" for keyring.
 #
 #   1. pg_dump (custom format) from the PostgreSQL container into a private work directory, and a read-back with pg_restore --list.
 #   2. Encryption with GPG to a PUBLIC key (the VM never holds the private key): awid_deploy-<UTC>-<8 hex>.dump.gpg. The plaintext dump exists only in the work
@@ -10,7 +14,7 @@
 #      (create new blobs only: it cannot overwrite, read, list or delete). The request carries Content-MD5 (the service refuses the blob unless it received exactly
 #      these bytes) and If-None-Match: * . A 201 is the integrity proof. The token is never printed, never on a command line and never written outside the work directory.
 #
-# Failure handling: every failure is one line on stderr, "<3>awid-db-backup: FAILED: ...", with no token, key, password or connection string in it (systemd's OnFailure=
+# Failure handling: every failure is one line on stderr, "<3>awid-db-backup: FAILED: ..." (awid-keyring-backup for the key ring), with no token, key, password or connection string in it (systemd's OnFailure=
 # raises the alert). Exit 1: no usable local backup. Exit 3: the local encrypted backup EXISTS but the upload failed.
 # A 403 UnauthorizedBlobOverwrite means "that blob name already exists": it is NOT retried (not with that name, not at all); a transient failure (network, 408, 429, 5xx,
 # Md5Mismatch) is retried with a NEW unique name, because a retry of the same name after an unknown outcome could not tell its own earlier success from a collision.
@@ -19,14 +23,23 @@
 #   required     AWID_BACKUP_GPG_RECIPIENT   the 40-hex-digit fingerprint of the public key
 #                AWID_BACKUP_UPLOAD          on | off   (off must be chosen explicitly; it logs a warning and uploads nothing)
 #   when on      AWID_BACKUP_STORAGE_ACCOUNT  the storage account name (3-24 lower-case letters and digits)
-#   optional     AWID_BACKUP_GPG_HOMEDIR (/etc/awid/backup-gpg)  AWID_BACKUP_BLOB_CONTAINER (deploy-db)  AWID_BACKUP_BLOB_PREFIX (dumps/)
-#                AWID_BACKUP_DIR (/var/backups/awid-deploy)  AWID_BACKUP_KEEP (14)  AWID_BACKUP_UPLOAD_ATTEMPTS (3)  AWID_BACKUP_RETRY_DELAY (20 s)
-#                AWID_PG_CONTAINER (awid-deploy-postgres-1)  AWID_PG_USER (awid_deploy)  AWID_PG_DB (awid_deploy)
+#   optional     AWID_BACKUP_KIND (db | keyring)  AWID_BACKUP_GPG_HOMEDIR (db: /etc/awid/backup-gpg, keyring: /etc/awid/backup-gpg-keyring)  AWID_BACKUP_BLOB_CONTAINER (deploy-db)
+#                AWID_BACKUP_BLOB_PREFIX (db: dumps/, keyring: keyring/)  AWID_BACKUP_DIR (db: /var/backups/awid-deploy, keyring: /var/backups/awid-keyring)  AWID_BACKUP_KEEP (14)  AWID_BACKUP_UPLOAD_ATTEMPTS (3)  AWID_BACKUP_RETRY_DELAY (20 s)
+#                AWID_PG_CONTAINER (awid-deploy-postgres-1)  AWID_PG_USER (awid_deploy)  AWID_PG_DB (awid_deploy)   [kind db]
+#                AWID_KEYRING_DIR (/var/lib/awid-deploy/keys)   [kind keyring]
 #   tests only   AWID_DOCKER AWID_GPG AWID_CURL AWID_OPENSSL; AWID_BLOB_ENDPOINT and AWID_IMDS_ENDPOINT (refused unless https / a loopback address).
 set -u -o pipefail
 umask 077
 
-DIR="${AWID_BACKUP_DIR:-/var/backups/awid-deploy}"
+KIND="${AWID_BACKUP_KIND:-db}"
+TAG=awid-db-backup
+case "${KIND}" in
+  db) DEF_DIR=/var/backups/awid-deploy; DEF_GPG=/etc/awid/backup-gpg; DEF_PREFIX=dumps/; STEM=awid_deploy; EXT=.dump.gpg ;;
+  keyring) TAG=awid-keyring-backup; DEF_DIR=/var/backups/awid-keyring; DEF_GPG=/etc/awid/backup-gpg-keyring; DEF_PREFIX=keyring/; STEM=awid_keyring; EXT=.tar.gpg ;;
+  *) echo '<3>awid-db-backup: FAILED: AWID_BACKUP_KIND must be db or keyring' >&2; exit 1 ;;
+esac
+DIR="${AWID_BACKUP_DIR:-${DEF_DIR}}"
+KEYRING_DIR="${AWID_KEYRING_DIR:-/var/lib/awid-deploy/keys}"
 KEEP="${AWID_BACKUP_KEEP:-14}"
 PGCONT="${AWID_PG_CONTAINER:-awid-deploy-postgres-1}"
 PGUSER_NAME="${AWID_PG_USER:-awid_deploy}"
@@ -35,12 +48,12 @@ DOCKER="${AWID_DOCKER:-docker}"
 GPG="${AWID_GPG:-gpg}"
 CURL="${AWID_CURL:-curl}"
 OPENSSL="${AWID_OPENSSL:-openssl}"
-GPG_HOME="${AWID_BACKUP_GPG_HOMEDIR:-/etc/awid/backup-gpg}"
+GPG_HOME="${AWID_BACKUP_GPG_HOMEDIR:-${DEF_GPG}}"
 RECIPIENT="${AWID_BACKUP_GPG_RECIPIENT:-}"
 UPLOAD="${AWID_BACKUP_UPLOAD:-}"
 ACCOUNT="${AWID_BACKUP_STORAGE_ACCOUNT:-}"
 BLOBC="${AWID_BACKUP_BLOB_CONTAINER:-deploy-db}"
-BLOB_PREFIX="${AWID_BACKUP_BLOB_PREFIX-dumps/}"
+BLOB_PREFIX="${AWID_BACKUP_BLOB_PREFIX-${DEF_PREFIX}}"
 ATTEMPTS="${AWID_BACKUP_UPLOAD_ATTEMPTS:-3}"
 RETRY_DELAY="${AWID_BACKUP_RETRY_DELAY:-20}"
 BLOB_ENDPOINT="${AWID_BLOB_ENDPOINT:-}"
@@ -48,9 +61,9 @@ IMDS="${AWID_IMDS_ENDPOINT:-http://169.254.169.254}"
 MS_VERSION="2023-11-03"
 
 say() { printf '%s\n' "$*"; }
-warn() { say "<4>awid-db-backup: WARNING: $*" >&2; }
-fail() { say "<3>awid-db-backup: FAILED: $*" >&2; exit 1; }
-fail_upload() { say "<3>awid-db-backup: FAILED: the encrypted backup is kept locally (${NAME}) but the off-host upload failed: $*" >&2; exit 3; }
+warn() { say "<4>${TAG}: WARNING: $*" >&2; }
+fail() { say "<3>${TAG}: FAILED: $*" >&2; exit 1; }
+fail_upload() { say "<3>${TAG}: FAILED: the encrypted backup is kept locally (${NAME}) but the off-host upload failed: $*" >&2; exit 3; }
 
 # ---- settings: refuse everything unusual before anything is touched ----------------------------------------------------------------------
 case "${KEEP}" in '' | *[!0-9]*) fail "AWID_BACKUP_KEEP must be a whole number" ;; esac
@@ -59,6 +72,10 @@ case "${PGCONT}${PGUSER_NAME}${PGDB}" in *[!A-Za-z0-9_.-]*) fail "container, use
 [[ "${RECIPIENT}" =~ ^[0-9A-Fa-f]{40}$ ]] || fail "AWID_BACKUP_GPG_RECIPIENT must be the 40-hex-digit fingerprint of the backup public key (nothing is written without encryption)"
 case "${UPLOAD}" in on | off) ;; *) fail "AWID_BACKUP_UPLOAD must be set to on or off" ;; esac
 case "${GPG_HOME}" in /*) ;; *) fail "AWID_BACKUP_GPG_HOMEDIR must be an absolute path" ;; esac
+if [ "${KIND}" = keyring ]; then
+  [[ "${KEYRING_DIR}" =~ ^/[A-Za-z0-9._/-]+$ && "${KEYRING_DIR}" != *..* ]] || fail "AWID_KEYRING_DIR must be an absolute path without . or .. segments"
+  case "${DIR}/" in "${KEYRING_DIR%/}"/*) fail "AWID_BACKUP_DIR must not be inside the key ring directory" ;; esac
+fi
 if [ "${UPLOAD}" = on ]; then
   [[ "${ACCOUNT}" =~ ^[a-z0-9]{3,24}$ ]] || fail "AWID_BACKUP_STORAGE_ACCOUNT must be a storage account name (3-24 lower-case letters and digits)"
   [[ "${BLOBC}" =~ ^[a-z0-9]([a-z0-9-]{1,61})[a-z0-9]$ ]] || fail "AWID_BACKUP_BLOB_CONTAINER must be a valid container name"
@@ -88,17 +105,26 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 
 # ---- 1. dump and read it back --------------------------------------------------------------------------------------------------------
-"${DOCKER}" exec "${PGCONT}" pg_dump --username "${PGUSER_NAME}" --dbname "${PGDB}" --format=custom --no-owner > "${WORK}/dump" || fail "pg_dump failed"
-[ -s "${WORK}/dump" ] || fail "pg_dump produced an empty file"
-# The backup must be readable by pg_restore, or it is not a backup.
-"${DOCKER}" exec -i "${PGCONT}" pg_restore --list < "${WORK}/dump" > "${WORK}/list" || fail "the dump cannot be read back by pg_restore --list"
-[ -s "${WORK}/list" ] || fail "pg_restore --list printed nothing"
+if [ "${KIND}" = db ]; then
+  "${DOCKER}" exec "${PGCONT}" pg_dump --username "${PGUSER_NAME}" --dbname "${PGDB}" --format=custom --no-owner > "${WORK}/dump" || fail "pg_dump failed"
+  [ -s "${WORK}/dump" ] || fail "pg_dump produced an empty file"
+  # The backup must be readable by pg_restore, or it is not a backup.
+  "${DOCKER}" exec -i "${PGCONT}" pg_restore --list < "${WORK}/dump" > "${WORK}/list" || fail "the dump cannot be read back by pg_restore --list"
+  [ -s "${WORK}/list" ] || fail "pg_restore --list printed nothing"
+else
+  # The key ring: ASP.NET Core Data Protection key files (key-<guid>.xml) in one directory. A directory without a key is not a backup of anything.
+  [ -d "${KEYRING_DIR}" ] || fail "the key ring directory ${KEYRING_DIR} does not exist"
+  tar --numeric-owner -C "${KEYRING_DIR}" -cf "${WORK}/dump" . 2> /dev/null || fail "cannot read the key ring directory ${KEYRING_DIR}"
+  [ -s "${WORK}/dump" ] || fail "the key ring archive is empty"
+  tar -tf "${WORK}/dump" > "${WORK}/list" 2> /dev/null || fail "the key ring archive cannot be read back by tar -t"
+  grep -Eq '(^|/)key-[0-9A-Fa-f-]+\.xml$' "${WORK}/list" || fail "${KEYRING_DIR} contains no key-*.xml file: there is no key ring to back up"
+fi
 
 # ---- 2. encrypt (public key only) ----------------------------------------------------------------------------------------------------
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RAND="$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 [[ "${RAND}" =~ ^[0-9a-f]{8}$ ]] || fail "cannot read random bytes for a unique name"
-NAME="awid_deploy-${STAMP}-${RAND}.dump.gpg"
+NAME="${STEM}-${STAMP}-${RAND}${EXT}"
 "${GPG}" --homedir "${GPG_HOME}" --batch --yes --no-tty --quiet --trust-model always --cipher-algo AES256 --compress-algo none \
   --recipient "${RECIPIENT}" --output "${WORK}/enc" --encrypt "${WORK}/dump" 2> "${WORK}/gpg.err" || fail "gpg could not encrypt the dump (the plaintext was discarded)"
 [ -s "${WORK}/enc" ] || fail "the encrypted file is empty"
@@ -120,7 +146,7 @@ say "OK: local ${DIR}/${NAME} (${SIZE} bytes, sha256 ${SHA}), encrypted to ${REC
 # Prune only now that a new, verified, encrypted backup exists: the newest KEEP stay.
 n=0
 # shellcheck disable=SC2012
-for f in $(ls -1t -- "${DIR}"/awid_deploy-*.dump.gpg 2> /dev/null); do
+for f in $(ls -1t -- "${DIR}/${STEM}"-*"${EXT}" 2> /dev/null); do
   n=$((n + 1))
   if [ "${n}" -gt "${KEEP}" ]; then rm -f -- "${f}" "${f}.sha256" "${f}.uploaded"; fi
 done
@@ -167,7 +193,7 @@ LAST=""
 while [ "${n}" -lt "${ATTEMPTS}" ]; do
   n=$((n + 1))
   # A NEW unique name for every attempt (the first one is the local file's own name): a name is never used twice.
-  if [ "${n}" -eq 1 ]; then BLOB="${BLOB_PREFIX}${NAME}"; else BLOB="${BLOB_PREFIX}${NAME%.dump.gpg}-a${n}.dump.gpg"; fi
+  if [ "${n}" -eq 1 ]; then BLOB="${BLOB_PREFIX}${NAME}"; else BLOB="${BLOB_PREFIX}${NAME%"${EXT}"}-a${n}${EXT}"; fi
   if ! get_token; then LAST="${TOKEN_ERR}"; [ "${n}" -lt "${ATTEMPTS}" ] && sleep "$((RETRY_DELAY * n))"; continue; fi
   put_blob "${BLOB}"
   rm -f -- "${WORK}/auth.hdr"

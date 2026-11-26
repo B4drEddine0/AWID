@@ -331,6 +331,152 @@ public sealed class DbBackupScriptTests(GpgFixture gpg) : IClassFixture<GpgFixtu
         AssertNoPlaintextAnywhere();
     }
 
+    // ---- the key ring (AWID_BACKUP_KIND=keyring) ---------------------------------------------------------------------------------------
+
+    private const string RingSecret = "<key id=\"k1\"><masterKey>KEYRING-MATERIAL-DO-NOT-LEAK</masterKey></key>";
+    private string Ring => Path.Combine(_dir, "ring");
+
+    private string WriteRing(string fileName = "key-0a1b2c3d-1111-2222-3333-444455556666.xml")
+    {
+        Directory.CreateDirectory(Ring);
+        File.WriteAllText(Path.Combine(Ring, fileName), RingSecret);
+        return Ring;
+    }
+
+    private Dictionary<string, string> RingEnv(FakeAzure? azure, string? ring = null)
+    {
+        var env = Env(azure);
+        env["AWID_BACKUP_KIND"] = "keyring";
+        env["AWID_KEYRING_DIR"] = ring ?? Ring;
+        env["HOME"] = "/dev/null/no-home";   // the unit's ProtectHome=true: the default gpg home is unusable
+        return env;
+    }
+
+    private static string Tool(string file, params string[] args)
+    {
+        var start = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var a in args) start.ArgumentList.Add(a);
+        using var p = Process.Start(start)!;
+        var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();
+        Assert.True(p.WaitForExit(60_000));
+        Assert.True(p.ExitCode == 0, $"{file} failed: {e.Result}");
+        return o.Result;
+    }
+
+    [BackupToolsFact]
+    public async Task A_key_ring_backup_is_a_tar_encrypted_to_the_public_key_uploaded_under_its_own_prefix_and_restores_the_exact_key_files()
+    {
+        await using var azure = await FakeAzure.StartAsync();
+        WriteRing();
+        File.WriteAllText(Path.Combine(Ring, "key-ffffffff-0000-0000-0000-000000000000.xml"), RingSecret + "-second");
+
+        var (exit, output, err) = Run(RingEnv(azure));
+
+        Assert.True(exit == 0, err);
+        var file = Assert.Single(Directory.GetFiles(Backups, "awid_keyring-*.tar.gpg"));
+        Assert.Matches(@"awid_keyring-\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gpg$", file);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+        Assert.Equal(3, Everything().Length);                                                                              // the encrypted archive, its checksum and its uploaded marker
+        Assert.False(File.Exists(StubLog));                                                                                // the key ring never touches Docker or the database
+        Assert.Contains("OK: uploaded awidbackupexample/deploy-db/keyring/awid_keyring-", output);
+
+        // The OWNER decrypts and restores exactly the key files; the VM's home holds no secret key.
+        var tar = Path.Combine(_dir, "ring-restored.tar");
+        File.WriteAllBytes(tar, gpg.Decrypt(file));
+        var restored = Path.Combine(_dir, "ring-restored");
+        Directory.CreateDirectory(restored);
+        Tool("tar", "-xf", tar, "-C", restored);
+        Assert.Equal(RingSecret, File.ReadAllText(Path.Combine(restored, "key-0a1b2c3d-1111-2222-3333-444455556666.xml")));
+        Assert.Equal(RingSecret + "-second", File.ReadAllText(Path.Combine(restored, "key-ffffffff-0000-0000-0000-000000000000.xml")));
+
+        // Nothing readable outside the encrypted file: neither on the VM side nor in anything the script printed.
+        foreach (var f in Directory.EnumerateFiles(Backups, "*", SearchOption.AllDirectories))
+            Assert.DoesNotContain("KEYRING-MATERIAL", Encoding.Latin1.GetString(File.ReadAllBytes(f)));
+        Assert.DoesNotContain("KEYRING-MATERIAL", output + err);
+        Assert.DoesNotContain(Everything(), n => n.StartsWith(".work", StringComparison.Ordinal));
+
+        var put = Assert.Single(azure.Snapshot());
+        Assert.Equal(201, put.Status);
+        Assert.Matches(@"^deploy-db/keyring/awid_keyring-\d{8}T\d{6}Z-[0-9a-f]{8}\.tar\.gpg$", put.Path);
+        Assert.Equal(File.ReadAllBytes(file), put.Body);
+        Assert.Equal(Convert.ToBase64String(MD5.HashData(put.Body)), put.Headers["Content-MD5"]);
+        Assert.Equal("*", put.Headers["If-None-Match"]);
+        Assert.DoesNotContain(FakeAzure.Token, output + err);
+    }
+
+    [BackupToolsFact]
+    public async Task A_key_ring_backup_refuses_a_missing_directory_or_one_without_a_key_file_and_uploads_nothing()
+    {
+        await using var azure = await FakeAzure.StartAsync();
+
+        var (missingExit, _, missingErr) = Run(RingEnv(azure, Path.Combine(_dir, "no-such-ring")));
+        Assert.Equal(1, missingExit);
+        Assert.Contains("does not exist", missingErr);
+
+        Directory.CreateDirectory(Ring);
+        File.WriteAllText(Path.Combine(Ring, "README.txt"), "not a key");
+        var (emptyExit, _, emptyErr) = Run(RingEnv(azure));
+        Assert.Equal(1, emptyExit);
+        Assert.Contains("no key-*.xml file", emptyErr);
+
+        Assert.Empty(azure.Snapshot());
+        Assert.Empty(Directory.GetFiles(Backups, "*.gpg"));
+        Assert.DoesNotContain(Everything(), n => n.StartsWith(".work", StringComparison.Ordinal));
+    }
+
+    [BackupToolsFact]
+    public async Task A_key_ring_backup_refuses_a_backup_directory_inside_the_key_ring_and_an_unknown_kind()
+    {
+        await using var azure = await FakeAzure.StartAsync();
+        WriteRing();
+
+        var inside = RingEnv(azure);
+        inside["AWID_BACKUP_DIR"] = Path.Combine(Ring, "backups");
+        var (insideExit, _, insideErr) = Run(inside);
+        Assert.Equal(1, insideExit);
+        Assert.Contains("inside the key ring", insideErr);
+
+        var unknown = Env(azure);
+        unknown["AWID_BACKUP_KIND"] = "everything";
+        var (unknownExit, _, unknownErr) = Run(unknown);
+        Assert.Equal(1, unknownExit);
+        Assert.Contains("must be db or keyring", unknownErr);
+        Assert.Empty(azure.Snapshot());
+    }
+
+    [BackupToolsFact]
+    public async Task Database_and_key_ring_backups_in_one_directory_prune_only_their_own_files()
+    {
+        await using var azure = await FakeAzure.StartAsync();
+        WriteRing();
+        var db = Env(azure); db["AWID_BACKUP_KEEP"] = "1";
+        var ring = RingEnv(azure); ring["AWID_BACKUP_KEEP"] = "1";
+
+        Assert.Equal(0, Run(db).Exit);
+        Assert.Equal(0, Run(db).Exit);
+        Assert.Equal(0, Run(ring).Exit);
+        Assert.Equal(0, Run(ring).Exit);
+
+        Assert.Single(Directory.GetFiles(Backups, "awid_deploy-*.dump.gpg"));
+        Assert.Single(Directory.GetFiles(Backups, "awid_keyring-*.tar.gpg"));
+        Assert.Equal(4, azure.Blobs.Count);                                                                                // pruning is local only: every upload stays in the container
+    }
+
+    [BackupToolsFact]
+    public async Task A_key_ring_backup_that_hits_an_existing_blob_name_is_kept_locally_and_not_retried()
+    {
+        await using var azure = await FakeAzure.StartAsync();
+        WriteRing();
+        azure.Force = n => n == 1 ? (403, "UnauthorizedBlobOverwrite") : null;
+
+        var (exit, _, err) = Run(RingEnv(azure));
+
+        Assert.Equal(3, exit);
+        Assert.Contains("already exists", err);
+        Assert.Single(azure.Snapshot());
+        Assert.Single(Directory.GetFiles(Backups, "awid_keyring-*.tar.gpg"));
+    }
+
     [BackupToolsFact]
     public async Task Every_run_gets_its_own_unique_name_locally_and_in_the_blob_container()
     {
