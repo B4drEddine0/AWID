@@ -174,8 +174,8 @@ public sealed class RuntimeOptions
 
     /// <summary>
     /// How long a REPLACEMENT (an update of a running deployment) waits for the new container to answer its health path with a success status before the replacement is rolled
-    /// back to the previous version. The probe is the one the health checker uses, sent right after the start (no grace period); the route moves to the new container only after
-    /// it passed. It must leave room, inside the Gateway's own limit for an update (90 seconds by default), for the rollback that follows a failure: hence 45 seconds.
+    /// back to the previous version. The probe is the one the health checker uses, sent right after the start (no grace period); the route is rewritten only after it passed (but
+    /// the new container normally has the old one's address, so it may already receive traffic while it is checked). It must leave room, inside the Gateway's own limit for an update (90 seconds by default), for the rollback that follows a failure: hence 45 seconds.
     /// </summary>
     public TimeSpan ReplaceHealthTimeout { get; set; } = TimeSpan.FromSeconds(45);
 

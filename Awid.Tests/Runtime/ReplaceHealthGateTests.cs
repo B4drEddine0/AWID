@@ -5,7 +5,7 @@ namespace Awid.Tests.Runtime;
 
 /// <summary>
 /// A replacement (an update of a running deployment) must not leave a broken version in place of a working one. The new container has to answer its health path with a success status
-/// BEFORE the route moves to it; if it never does (or stops running), the attempt is rolled back like any other failure after the old container was removed: the new container is
+/// before the replacement is accepted; if it never does (or stops running), the attempt is rolled back like any other failure after the old container was removed: the new container is
 /// removed, the previous request is started again and routed, and the caller learns that the previous version is back. Found on the real Runtime (2026-11-26): an update to an image whose
 /// /health always answered 503 was accepted, served 503 publicly and was only restarted in a loop; the previous version was never restored.
 /// </summary>
@@ -50,7 +50,7 @@ public sealed class ReplaceHealthGateTests
     }
 
     [Fact]
-    public async Task A_new_version_that_never_becomes_healthy_is_rolled_back_and_the_route_never_pointed_at_it()
+    public async Task A_new_version_that_never_becomes_healthy_is_rolled_back_and_its_route_is_never_written()
     {
         var rig = await RunningAsync();
         var oldContainer = rig.Registry.Get(Rig.A)!.ContainerId;

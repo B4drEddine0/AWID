@@ -219,7 +219,9 @@ public sealed class DeploymentService(
         {
             var started = await containers.StartAsync(request, attempt);
             // The old container is gone by now, so a new version that starts but never becomes healthy would replace a working one with a broken one. It must pass its health
-            // check BEFORE the route moves to it; failing that it is rolled back below, like any failure after the old container was removed.
+            // check before the replacement is accepted; failing that it is rolled back below, like any failure after the old container was removed. NOTE (measured on the real
+            // Runtime, 2026-11-26): the new container normally gets the old one's address on the tenant network, so the EXISTING route already reaches it while it is checked. The new
+            // version may therefore receive traffic during the wait, and after a failure the previous version is back only once the rollback has finished.
             await WaitUntilHealthyAsync(id, request, started.ContainerIp, opts, attempt);
             await caddy.UpsertRouteAsync(id, request.DeploymentName, started.ContainerIp, request.Port, attempt);   // same route id: replaced in place
             if (!registry.CompleteProvisioning(id, started.ContainerId, started.ContainerIp))
