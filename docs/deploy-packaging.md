@@ -65,7 +65,7 @@ On Windows or anywhere without the SDK (isolated container, repository mounted r
 deploy-vm/package/build-in-docker.sh                               # version from deploy-vm/package/VERSION, SDK image from deploy-vm/package/SDK_IMAGE (pinned by digest)
 ```
 
-* The package version has one source, `deploy-vm/package/VERSION` (`0.2.0`: the first release with in-place updates, restart, operator takedown, environment encryption and unique names; `0.1.0` is what the Deploy VM runs today; the `0.1.4` in `Awid.Cli.csproj` is the CLI's own). `--version` overrides it and must be
+* The package version has one source, `deploy-vm/package/VERSION` (`0.2.1`: 0.2.0 plus the health-gated replacement: an update whose new container does not pass its health check within `Runtime:ReplaceHealthTimeout` (45 s) is rolled back to the previous version; `0.2.0`: the first release with in-place updates, restart, operator takedown, environment encryption and unique names; the `0.1.4` in `Awid.Cli.csproj` is the CLI's own). `--version` overrides it and must be
   `major.minor.patch[-prerelease]`. A release directory is never overwritten on a VM, so **changed code needs a new version**.
 * The build image is pinned by digest in `deploy-vm/package/SDK_IMAGE` (`mcr.microsoft.com/dotnet/sdk@sha256:fe0fd4e9...ff4fb`, the multi-architecture manifest list of the `10.0` tag; the amd64 image inside it carried SDK 10.0.404 when pinned).
   **How it was verified:** the digest is the repo digest Docker recorded when pulling `mcr.microsoft.com/dotnet/sdk:10.0`, and `docker buildx imagetools inspect` against the registry returned the same manifest-list digest. **To update it:** pull the new tag,

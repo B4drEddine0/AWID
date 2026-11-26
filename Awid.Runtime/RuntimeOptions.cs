@@ -171,6 +171,16 @@ public sealed class RuntimeOptions
 
     /// <summary>How long the restoration of the previous container may take after a failed replacement (it includes an image pull). A delete of the deployment still cuts it short.</summary>
     public TimeSpan ReplaceRollbackTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How long a REPLACEMENT (an update of a running deployment) waits for the new container to answer its health path with a success status before the replacement is rolled
+    /// back to the previous version. The probe is the one the health checker uses, sent right after the start (no grace period); the route moves to the new container only after
+    /// it passed. It must leave room, inside the Gateway's own limit for an update (90 seconds by default), for the rollback that follows a failure: hence 45 seconds.
+    /// </summary>
+    public TimeSpan ReplaceHealthTimeout { get; set; } = TimeSpan.FromSeconds(45);
+
+    /// <summary>The pause between two probes while a replacement waits for the new container to become healthy.</summary>
+    public TimeSpan ReplaceHealthPollInterval { get; set; } = TimeSpan.FromSeconds(1);
 }
 
 public enum CapacityMode

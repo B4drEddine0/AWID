@@ -37,6 +37,13 @@ public sealed class ReplaceFailedException(Exception cause, bool rolledBack, str
     public string? RestoreProblem { get; } = restoreProblem;
 }
 
+/// <summary>
+/// The container of a replacement started but did not become healthy: it stopped running, or did not answer its health path with a success status within
+/// <see cref="RuntimeOptions.ReplaceHealthTimeout"/>. Raised inside the replacement attempt, so the attempt is rolled back like any other failure after the old container went away.
+/// The message is shown to the user ("The update failed (...); the previous version was restored."): it names the health path and the time, never an address or a container.
+/// </summary>
+public sealed class ReplacementUnhealthyException(string message) : InvalidOperationException(message);
+
 public enum RestartOutcome
 {
     Restarted,
@@ -71,6 +78,7 @@ public sealed class DeploymentService(
     KeyedLocks locks,
     IFirewallGate gate,
     CapacityManager capacity,
+    IHttpClientFactory httpClients,
     IOptions<RuntimeOptions> options,
     ILogger<DeploymentService> logger)
 {
@@ -210,9 +218,13 @@ public sealed class DeploymentService(
         try
         {
             var started = await containers.StartAsync(request, attempt);
+            // The old container is gone by now, so a new version that starts but never becomes healthy would replace a working one with a broken one. It must pass its health
+            // check BEFORE the route moves to it; failing that it is rolled back below, like any failure after the old container was removed.
+            await WaitUntilHealthyAsync(id, request, started.ContainerIp, opts, attempt);
             await caddy.UpsertRouteAsync(id, request.DeploymentName, started.ContainerIp, request.Port, attempt);   // same route id: replaced in place
             if (!registry.CompleteProvisioning(id, started.ContainerId, started.ContainerIp))
                 throw new DeploymentStoppingException(id);
+            registry.RecordSuccess(id, started.ContainerId);   // it has just passed the health check: Running now, not after the health checker's grace period
 
             return new StartResponse
             {
@@ -233,6 +245,44 @@ public sealed class DeploymentService(
             if (byDelete) throw ex is OperationCanceledException ? ex : new OperationCanceledException("The replacement was cancelled by a delete of the same deployment.", ex, deleteCts.Token);
             if (ex is OperationCanceledException) throw;   // the caller went away; the previous container is back (or recorded as Failed) before it learns
             throw new ReplaceFailedException(ex, restored, problem);
+        }
+    }
+
+    /// <summary>
+    /// Waits until the new container answers its health path with a success status (the probe the health checker uses), at most <see cref="RuntimeOptions.ReplaceHealthTimeout"/>.
+    /// Gives up at once when the container is no longer running (there is nothing to wait for). Throws <see cref="ReplacementUnhealthyException"/>; the caller's token (a delete,
+    /// or a caller that went away) ends the wait with an <see cref="OperationCanceledException"/>.
+    /// </summary>
+    private async Task WaitUntilHealthyAsync(string id, StartRequest request, string containerIp, RuntimeOptions opts, CancellationToken ct)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        var interval = opts.ReplaceHealthPollInterval > TimeSpan.Zero ? opts.ReplaceHealthPollInterval : TimeSpan.FromSeconds(1);
+        var url = $"http://{containerIp}:{request.Port}{request.HealthCheckPath}";
+        var client = httpClients.CreateClient("health-check");
+        var lastAnswer = "no answer";
+
+        while (true)
+        {
+            try
+            {
+                using var probe = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                probe.CancelAfter(opts.HealthCheckTimeout);
+                using var response = await client.GetAsync(url, probe.Token);
+                if (response.IsSuccessStatusCode) return;
+                lastAnswer = $"HTTP {(int)response.StatusCode}";
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { lastAnswer = "no answer in time"; }
+            catch (HttpRequestException) { lastAnswer = "no connection"; }
+
+            var current = await containers.FindContainerAsync(id, ct);
+            if (current is null || !current.Running)
+                throw new ReplacementUnhealthyException("The new version stopped running before it became healthy.");
+
+            if (waited.Elapsed + interval >= opts.ReplaceHealthTimeout)
+                throw new ReplacementUnhealthyException(
+                    $"The new version did not answer {request.HealthCheckPath} with a success status within {opts.ReplaceHealthTimeout.TotalSeconds:0} seconds (last answer: {lastAnswer}).");
+
+            await Task.Delay(interval, ct);
         }
     }
 

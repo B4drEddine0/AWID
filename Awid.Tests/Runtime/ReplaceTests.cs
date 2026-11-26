@@ -104,22 +104,25 @@ public sealed class ReplaceTests
         Assert.Contains($"PATCH /id/deploy-{Rig.A}", caddy);                                    // the route is replaced in place, not inserted again
         Assert.DoesNotContain(caddy, c => c.StartsWith("PUT ") || c.StartsWith("DELETE "));
         var state = rig.Registry.Get(Rig.A)!;
-        Assert.Equal(DeploymentStatus.Starting, state.Status);                                  // new container: the health checker takes it to Running
+        Assert.Equal(DeploymentStatus.Running, state.Status);                                   // the new container passed its health check before the route moved: Running at once
         Assert.Equal(0, state.RestartCount);
         var labels = rig.Docker.Containers[Tenant(Rig.A)].Parameters!.Labels;
         Assert.Equal(("9090", "my-app", Rig.Owner), (labels[ContainerManager.PortLabel], labels[ContainerManager.NameLabel], labels[ContainerManager.OwnerLabel]));
     }
 
     [Fact]
-    public async Task A_replaced_deployment_is_health_checked_and_becomes_Running_again()
+    public async Task A_replaced_deployment_is_health_checked_and_stays_Running()
     {
         var rig = await RunningAsync();
         await rig.Deployments.ReplaceAsync(New(), default);
+        Assert.Equal(DeploymentStatus.Running, rig.Registry.Get(Rig.A)!.Status);               // the replacement's own probe took it to Running
 
         await rig.Health.RunOnceAsync(default);
 
         Assert.Equal(DeploymentStatus.Running, rig.Registry.Get(Rig.A)!.Status);
-        Assert.Equal(rig.Registry.Get(Rig.A)!.ContainerIp, Assert.Single(rig.Probe.Probed));   // the NEW address was probed
+        var ip = rig.Registry.Get(Rig.A)!.ContainerIp;
+        Assert.Equal(2, rig.Probe.Probed.Count);                                                // the replacement's probe, then the health checker's
+        Assert.All(rig.Probe.Probed, probed => Assert.Equal(ip, probed));                       // both at the NEW address
     }
 
     [Fact]
@@ -131,7 +134,7 @@ public sealed class ReplaceTests
         await rig.Deployments.ReplaceAsync(New(), default);
 
         AssertConsistent(rig, Rig.A, New());
-        Assert.Equal(DeploymentStatus.Starting, rig.Registry.Get(Rig.A)!.Status);
+        Assert.Equal(DeploymentStatus.Running, rig.Registry.Get(Rig.A)!.Status);
     }
 
     // ---- refusals: nothing is touched --------------------------------------------------------------------------------------------
@@ -489,6 +492,7 @@ public sealed class ReplaceTests
 
         Assert.Equal(RestartOutcome.Busy, restart);
         Assert.Empty(rig.Probe.Probed);
+        rig.Probe.AllUnhealthy = false;                                                         // from here the replacement's own health gate must pass
         release.SetResult();
         await replace;
         Assert.Equal(0, rig.Registry.Get(Rig.A)!.RestartCount);

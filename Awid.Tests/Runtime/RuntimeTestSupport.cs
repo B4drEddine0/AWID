@@ -81,7 +81,7 @@ internal sealed class Rig
         Containers = new ContainerManager(Docker.Client, Networks, theGate, Credentials, Images, options, NullLogger<ContainerManager>.Instance);
         Capacity = new CapacityManager(Containers, Locks, options, NullLogger<CapacityManager>.Instance);
         Caddy = new CaddyClient(new HandlerFactory(CaddyAdmin), theGate, options, Locks, NullLogger<CaddyClient>.Instance);
-        Deployments = new DeploymentService(Containers, Caddy, Registry, Locks, theGate, Capacity, options, NullLogger<DeploymentService>.Instance);
+        Deployments = new DeploymentService(Containers, Caddy, Registry, Locks, theGate, Capacity, new HandlerFactory(Probe), options, NullLogger<DeploymentService>.Instance);
         Reconciler = new RuntimeReconciler(Containers, Networks, Caddy, Deployments, Registry, Locks, theGate, options, Time, NullLogger<RuntimeReconciler>.Instance);
         Diagnostics = new RuntimeDiagnostics(theGate, Capacity, Containers, Images, Registry, Reconciler, options);
         Inventory = new DeploymentInventory(Containers, Networks, Caddy, Registry, NullLogger<DeploymentInventory>.Instance);

@@ -619,7 +619,7 @@ before the deploy step, because the build and push take time:
 | Found | `awid deploy push` | `awid deploy status` (no id) |
 |-------|--------------------|------------------------------|
 | none | creates the deployment (`POST`) | "No deployment named ..." (exit 1) |
-| exactly one | **updates that deployment in place** (`PUT /api/deploy/deployments/{id}`): same id, name and URL; the container is replaced (a brief interruption); if the new version cannot start, the previous one is restored and the push fails with the reason | shows it |
+| exactly one | **updates that deployment in place** (`PUT /api/deploy/deployments/{id}`): same id, name and URL; the container is replaced (a brief interruption); if the new version cannot start, or does not answer its health path with a success status within 45 seconds (`Runtime:ReplaceHealthTimeout`), the previous one is restored (the route moves to the new container only after it passed that check) and the push fails with the reason | shows it |
 | several | stops before the build; creates and updates **nothing**; lists the ids | lists the ids, shows none |
 | the lookup itself failed (auth, network, 5xx) | stops; creates nothing ("I could not look" is not "there is none") | reports the error |
 
