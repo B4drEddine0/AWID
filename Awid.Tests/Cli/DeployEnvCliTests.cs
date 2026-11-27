@@ -63,7 +63,7 @@ public sealed class DeployEnvCliTests
             var settings = new CliSettings(_config, name => env.GetValueOrDefault(name));
             var reader = input is null ? null : new StringReader(input);
             var command = new DeployCommand(Out, Err, settings, _work, new FakeDocker(Timeline), name => ShellEnvironment.GetValueOrDefault(name), Path.Combine(_work, "tmp"),
-                new PushTiming(TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(20), TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(150)), reader, interactive || input is not null);
+                new PushTiming(TimeSpan.FromSeconds(60), TimeSpan.FromMilliseconds(20), TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(150)), reader, interactive || input is not null);
             return command.RunAsync(CommandLine.Parse([.. args, "--gateway", Gateway.BaseUri.ToString()]), CancellationToken.None);
         }
 
@@ -447,7 +447,7 @@ public sealed class DeployEnvCliTests
         File.WriteAllText(tomlPath, File.ReadAllText(tomlPath).Replace("/ns/app", "/" + rig.Gateway.Namespace + "/app"));
         var settings = new CliSettings(Path.Combine(rig.Work, "cfg"), name => name == "AWID_TOKEN" ? "test-token" : null);
         var command = new DeployCommand(rig.Out, rig.Err, settings, rig.Work, docker, _ => null, Path.Combine(rig.Work, "tmp"),
-            new PushTiming(TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(20), TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(150)), input is null ? null : new StringReader(input), interactive || input is not null);
+            new PushTiming(TimeSpan.FromSeconds(60), TimeSpan.FromMilliseconds(20), TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(150)), input is null ? null : new StringReader(input), interactive || input is not null);
         return command.RunAsync(CommandLine.Parse(["push", .. extraArgs, "--gateway", rig.Gateway.BaseUri.ToString()]), CancellationToken.None);
     }
 

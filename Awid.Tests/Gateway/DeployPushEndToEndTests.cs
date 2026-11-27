@@ -45,6 +45,25 @@ public sealed class DeployPushEndToEndTests
         public StringWriter Err { get; } = new();
         public string Everything => Out + Err.ToString();
 
+        /// <summary>
+        /// Waits until the CLI has WRITTEN <paramref name="text"/> (it saw the Gateway's 504 and then the deployment still updating). The tests used to sleep a fixed 2.5 seconds and assume the CLI had got that
+        /// far; on a loaded CI runner the 504 arrives late, the update finishes first, and the CLI never sees it "still applying". Waiting for what the CLI actually reports removes the assumption.
+        /// </summary>
+        public async Task WaitForOutputAsync(string text, TimeSpan? limit = null)
+        {
+            var until = DateTime.UtcNow + (limit ?? TimeSpan.FromSeconds(60));
+            while (DateTime.UtcNow < until)
+            {
+                string written;
+                try { written = Out.ToString(); }
+                catch (ArgumentException) { written = ""; }   // read while the CLI is writing: try again
+                if (written.Contains(text, StringComparison.Ordinal)) return;
+                await Task.Delay(50);
+            }
+
+            Assert.Fail($"The CLI never wrote '{text}'. Its output so far:{Environment.NewLine}{Everything}");
+        }
+
         public Rig() { Docker = new FakeDocker(_timeline); Directory.CreateDirectory(_work); }
 
         public static async Task<Rig> StartAsync(string? gatewayUpdateTimeout = null, string email = "push-e2e@example.com")
@@ -174,7 +193,7 @@ public sealed class DeployPushEndToEndTests
         rig.Deploy.Runtime.ReplaceBehavior = async (req, _) => { await release.Task; return Applied(req); };
 
         var push = rig.PushAsync();
-        await Task.Delay(TimeSpan.FromSeconds(2.5));                                             // the Gateway has answered 504 by now; the update is still running
+        await rig.WaitForOutputAsync("still applying the update");                               // the Gateway has answered 504 and the CLI has seen the update still running
         Assert.False(push.IsCompleted, "the CLI should be waiting for the outcome, not have given up or finished");
         release.SetResult();
         var exit = await push;
@@ -205,7 +224,7 @@ public sealed class DeployPushEndToEndTests
         };
 
         var push = rig.PushAsync();
-        await Task.Delay(TimeSpan.FromSeconds(2.5));
+        await rig.WaitForOutputAsync("still applying the update");
         release.SetResult();
         var exit = await push;
 
