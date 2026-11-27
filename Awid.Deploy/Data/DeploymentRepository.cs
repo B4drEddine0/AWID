@@ -209,7 +209,7 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
     /// (the second sees the marker the first set and is refused), and the configuration that is saved for a rollback is exactly the one that is replaced.
     /// StoppedAt and DeleteConfirmedAt are never written here.
     /// </summary>
-    public async Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig? next, DateTimeOffset at, CancellationToken ct, bool keepEnvironment = false)
+    public async Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig? next, DateTimeOffset at, CancellationToken ct, bool keepEnvironment = false, EnvironmentChange? environment = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
 
@@ -220,8 +220,17 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
         if (row.UpdateStartedAt is not null) return new UpdateBeginResult(UpdateBeginOutcome.AlreadyUpdating);
 
         var previous = DeploymentConfig.From(row);
-        // What the row holds from now on. A restart (null) and a kept environment take their values from the row as read UNDER THE LOCK.
-        var effective = next is null ? previous : keepEnvironment ? next with { EnvVarsJson = previous.EnvVarsJson } : next;
+        if (environment is not null && (!string.Equals(environment.ExpectedEnvVarsJson, row.EnvVarsJson, StringComparison.Ordinal) || !string.Equals(environment.ExpectedEnvMetaJson, row.EnvMetaJson, StringComparison.Ordinal)))
+            return new UpdateBeginResult(UpdateBeginOutcome.EnvironmentChanged);
+
+        // What the row holds from now on. A restart (null), a kept environment and an environment-only change take their values from the row as read UNDER THE LOCK.
+        // An environment that is REPLACED (a full update) loses its plain/secret flags: every variable is secret again until the owner says otherwise.
+        var effective = environment is not null ? previous with { EnvVarsJson = environment.NewEnvVarsJson, EnvMetaJson = environment.NewEnvMetaJson }
+            : next is null ? previous
+            : keepEnvironment ? next with { EnvVarsJson = previous.EnvVarsJson, EnvMetaJson = previous.EnvMetaJson }
+            : next with { EnvMetaJson = null };
+        // Build-variable names describe the IMAGE: an update that reports none (an older CLI, the dashboard) keeps what is recorded; an environment change or a restart never touches them.
+        effective = effective with { BuildVarsJson = environment is null && next is not null ? next.BuildVarsJson ?? previous.BuildVarsJson : previous.BuildVarsJson };
         var revision = row.Revision + 1;
         var previousJson = previous.ToJson();
 
@@ -235,6 +244,8 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
                 .SetProperty(d => d.DiskMb, effective.DiskMb)
                 .SetProperty(d => d.HealthCheckPath, effective.HealthCheckPath)
                 .SetProperty(d => d.EnvVarsJson, effective.EnvVarsJson)
+                .SetProperty(d => d.EnvMetaJson, effective.EnvMetaJson)
+                .SetProperty(d => d.BuildVarsJson, effective.BuildVarsJson)
                 .SetProperty(d => d.Status, StatusUpdating)
                 .SetProperty(d => d.LastError, (string?)null)
                 .SetProperty(d => d.Revision, revision)
@@ -280,6 +291,8 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
                 .SetProperty(d => d.DiskMb, previous.DiskMb)
                 .SetProperty(d => d.HealthCheckPath, previous.HealthCheckPath)
                 .SetProperty(d => d.EnvVarsJson, previous.EnvVarsJson)
+                .SetProperty(d => d.EnvMetaJson, previous.EnvMetaJson)
+                .SetProperty(d => d.BuildVarsJson, previous.BuildVarsJson)
                 .SetProperty(d => d.Status, status)
                 .SetProperty(d => d.LastError, error)
                 .SetProperty(d => d.UpdateStartedAt, (DateTimeOffset?)null)

@@ -81,13 +81,13 @@ public sealed class DeploymentUpdater(
     /// (see <see cref="IDeploymentRepository.TryBeginUpdateAsync"/>), and what the Runtime Manager is sent is what the row holds after it.
     /// </summary>
     /// <param name="abandon">Cancelled only when the process shuts down. NOT the caller's token.</param>
-    public async Task<UpdateOutcome> UpdateAsync(Guid userId, string deploymentId, string name, DeploymentConfig? next, CancellationToken abandon, bool keepEnvironment = false)
+    public async Task<UpdateOutcome> UpdateAsync(Guid userId, string deploymentId, string name, DeploymentConfig? next, CancellationToken abandon, bool keepEnvironment = false, EnvironmentChange? environment = null)
     {
         if (!tracker.TryEnter(deploymentId)) return new UpdateOutcome(UpdateKind.Refused, UpdateBeginOutcome.AlreadyUpdating);
         try
         {
             // No cancellation token: a begin that is "maybe committed" is the one ambiguity this class cannot resolve at once.
-            var begin = await repo.TryBeginUpdateAsync(deploymentId, userId, next, time.GetUtcNow(), CancellationToken.None, keepEnvironment);
+            var begin = await repo.TryBeginUpdateAsync(deploymentId, userId, next, time.GetUtcNow(), CancellationToken.None, keepEnvironment, environment);
             if (begin.Outcome != UpdateBeginOutcome.Started) return new UpdateOutcome(UpdateKind.Refused, begin.Outcome);
 
             var revision = begin.Revision;

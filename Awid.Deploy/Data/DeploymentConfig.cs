@@ -14,10 +14,12 @@ public sealed record DeploymentConfig(
     double CpuCores,
     int DiskMb,
     string HealthCheckPath,
-    string EnvVarsJson)
+    string EnvVarsJson,
+    string? EnvMetaJson = null,
+    string? BuildVarsJson = null)
 {
     public static DeploymentConfig From(Deployment d) =>
-        new(d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson);
+        new(d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson, d.EnvMetaJson, d.BuildVarsJson);
 
     public string ToJson() => JsonSerializer.Serialize(this);
 
@@ -46,7 +48,15 @@ public enum UpdateBeginOutcome
     StillCreating,
     /// <summary>Another update of this deployment has not finished.</summary>
     AlreadyUpdating,
+    /// <summary>An environment change was computed from an environment that is no longer the deployment's (another change finished in between). Nothing was recorded; the caller reads again and retries.</summary>
+    EnvironmentChanged,
 }
+
+/// <summary>
+/// A change of the environment ONLY: the rest of the configuration is whatever the row holds when the update begins. It was computed from <paramref name="ExpectedEnvVarsJson"/> and
+/// <paramref name="ExpectedEnvMetaJson"/> (what the caller read); the repository compares them with the row UNDER ITS LOCK and refuses when they differ, so two saves can never overwrite each other.
+/// </summary>
+public sealed record EnvironmentChange(string ExpectedEnvVarsJson, string? ExpectedEnvMetaJson, string NewEnvVarsJson, string? NewEnvMetaJson);
 
 /// <param name="Outcome">What happened.</param>
 /// <param name="Revision">The token of the begun update (only for <see cref="UpdateBeginOutcome.Started"/>).</param>

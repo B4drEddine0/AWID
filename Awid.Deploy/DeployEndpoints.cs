@@ -25,6 +25,8 @@ public static class DeployEndpoints
         group.MapDelete("/deployments/{id}", DeleteDeploymentAsync);
         group.MapGet("/deployments/{id}/logs", GetDeploymentLogsAsync);
         group.MapPost("/deployments/{id}/restart", RestartDeploymentAsync);
+        EnvironmentApi.Map(group);   // GET and POST /deployments/{id}/env: names and plain values, and one atomic, health-checked change
+        group.MapGet("/registry", GetRegistryAsync);
 
         // The operator's way to take a deployment down. Deliberately NOT under /api/deploy: the Gateway's user proxy only forwards that prefix, so no user request can reach it.
         // It also needs the service token (like everything here) AND the marker header only the Gateway's operator endpoint sets (see OperatorTakedown).
@@ -59,6 +61,10 @@ public static class DeployEndpoints
         if (problems.Count > 0)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = [.. problems] }, title: "Invalid deployment request", statusCode: 400);
 
+        var buildProblems = BuildVariableMeta.Validate(body.BuildVariables);
+        if (buildProblems.Count > 0)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["buildVariables"] = [.. buildProblems] }, title: "Invalid deployment request", statusCode: 400);
+
         var (entitlements, refusal) = await LookupEntitlementsAsync(coreApi, identity.UserId, "Nothing was created.", logger, ct);
         if (entitlements is null) return refusal!;
 
@@ -90,6 +96,7 @@ public static class DeployEndpoints
             DiskMb = Math.Min(body.DiskMb, entitlements.MaxDiskMb),
             HealthCheckPath = body.HealthCheckPath,
             EnvVarsJson = storedEnvironment,
+            BuildVarsJson = BuildVariableMeta.Serialize(body.BuildVariables),
         };
 
         // Atomic limit and name check + insert (one transaction under a per-user lock in TryCreateAsync).
@@ -238,6 +245,7 @@ public static class DeployEndpoints
     {
         ImageRef = d.ImageRef, Port = d.Port, MemoryMb = d.MemoryMb, CpuCores = d.CpuCores, DiskMb = d.DiskMb, HealthCheckPath = d.HealthCheckPath,
         EnvVarNames = EnvironmentNames(protector, d, logger),
+        BuildVariables = BuildVariableMeta.Parse(d.BuildVarsJson),
     };
 
     /// <summary>
@@ -259,7 +267,7 @@ public static class DeployEndpoints
     /// access could not be checked (503 "Access could not be checked": a wrong service secret, the internal API off, the Core down - the platform's problem, logged with its cause).
     /// A lookup that fails never grants access.
     /// </summary>
-    private static async Task<(DeployEntitlements? Entitlements, IResult? Refusal)> LookupEntitlementsAsync(
+    internal static async Task<(DeployEntitlements? Entitlements, IResult? Refusal)> LookupEntitlementsAsync(
         CoreApiClient coreApi, Guid userId, string consequence, ILogger logger, CancellationToken ct)
     {
         try
@@ -325,6 +333,10 @@ public static class DeployEndpoints
         if (problems.Count > 0)
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = [.. problems] }, title: "Invalid deployment request", statusCode: 400);
 
+        var buildUpdateProblems = BuildVariableMeta.Validate(body.BuildVariables);
+        if (buildUpdateProblems.Count > 0)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["buildVariables"] = [.. buildUpdateProblems] }, title: "Invalid deployment request", statusCode: 400);
+
         // Somebody else's deployment is indistinguishable from none.
         var deployment = await repo.GetAsync(id, ct);
         if (deployment is null || deployment.UserId != identity.UserId)
@@ -377,7 +389,7 @@ public static class DeployEndpoints
         var next = new DeploymentConfig(
             body.ImageRef, body.Port,
             Math.Min(body.MemoryMb, entitlements.MaxMemoryMb), Math.Min(body.CpuCores, entitlements.MaxCpuCores), Math.Min(body.DiskMb, entitlements.MaxDiskMb),
-            body.HealthCheckPath, storedEnvironment);
+            body.HealthCheckPath, storedEnvironment, null, BuildVariableMeta.Serialize(body.BuildVariables));
 
         // From here on the update runs to its end whatever the caller does; only the shutdown of this process interrupts it.
         var outcome = await updater.UpdateAsync(identity.UserId, id, deployment.Name, next, lifetime.ApplicationStopping, keepEnvironment);
@@ -389,7 +401,7 @@ public static class DeployEndpoints
     /// What an update or a restart (the same machinery, see <see cref="DeploymentUpdater"/>) achieved, as the answer to the caller. <paramref name="verb"/> is "update" or "restart" and only
     /// changes the wording: the statuses, and what is said about the running version, are the same.
     /// </summary>
-    private static async Task<IResult> OutcomeResultAsync(
+    internal static async Task<IResult> OutcomeResultAsync(
         UpdateOutcome outcome, string id, Deployment deployment, Guid userId, IDeploymentRepository repo, IEnvironmentProtector protector, ILogger logger, string verb)
     {
         var capitalised = char.ToUpperInvariant(verb[0]) + verb[1..];
@@ -737,6 +749,9 @@ public static class DeployEndpoints
         };
     }
 
+    /// <summary>The identity the Gateway vouches for, for the other endpoint classes of this service.</summary>
+    internal static RequestIdentity? IdentityOf(HttpContext http) => ExtractIdentity(http);
+
     private static RequestIdentity? ExtractIdentity(HttpContext http)
     {
         if (!http.Request.Headers.TryGetValue("X-Awid-User-Id", out var userIdHeader)
@@ -752,7 +767,20 @@ public static class DeployEndpoints
         return new RequestIdentity(userId, email, emailVerified);
     }
 
-    private sealed record RequestIdentity(Guid UserId, string Email, bool EmailVerified);
+    internal sealed record RequestIdentity(Guid UserId, string Email, bool EmailVerified);
+
+    /// <summary>
+    /// Where this user's images go: the registry host and the user's own namespace (their user id), which <c>awid deploy init</c> writes into <c>awid.toml</c>. The same two values the dashboard already
+    /// shows; nothing here grants access to the registry (that stays the registry's own authentication).
+    /// </summary>
+    private static IResult GetRegistryAsync(HttpContext http, IOptions<DeployOptions> options)
+    {
+        var identity = ExtractIdentity(http);
+        if (identity is null) return Results.Unauthorized();
+        var host = options.Value.AcrHostname;
+        if (string.IsNullOrWhiteSpace(host)) return Results.NotFound();
+        return Results.Ok(new { registry = host, userId = identity.UserId.ToString("D"), imagePrefix = $"{host}/{identity.UserId:D}" });
+    }
 }
 
 // ---- Request/Response types -----------------------------------------------------------
@@ -772,6 +800,12 @@ public sealed record CreateDeploymentRequest
     /// ({}) clears it. The distinction is the point of the property being nullable: do not give it a default.
     /// </summary>
     public IReadOnlyDictionary<string, string>? EnvVars { get; init; }
+
+    /// <summary>
+    /// The NAMES (never values) of the build-time variables of the image being deployed, as the CLI reports them with a push. Omitted on an update: what is recorded stays. They are informational
+    /// (the dashboard shows them apart from the runtime environment): the platform never receives, stores or uses a build-time value.
+    /// </summary>
+    public BuildVariablesDto? BuildVariables { get; init; }
 }
 
 public sealed record DeploymentResponse
@@ -800,4 +834,7 @@ public sealed record DeploymentResponse
     public int? DiskMb { get; init; }
     public string? HealthCheckPath { get; init; }
     public IReadOnlyList<string>? EnvVarNames { get; init; }
+
+    /// <summary>The names of the build-time variables the last CLI push reported; null when it reported none (an older CLI).</summary>
+    public BuildVariablesDto? BuildVariables { get; init; }
 }

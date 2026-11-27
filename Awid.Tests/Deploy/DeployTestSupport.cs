@@ -84,7 +84,7 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
         }
     }
 
-    public Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig? next, DateTimeOffset at, CancellationToken ct, bool keepEnvironment = false)
+    public Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig? next, DateTimeOffset at, CancellationToken ct, bool keepEnvironment = false, EnvironmentChange? environment = null)
     {
         lock (_sync)
         {
@@ -96,10 +96,17 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
             if (d.UpdateStartedAt is not null) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.AlreadyUpdating));
 
             var previous = DeploymentConfig.From(d);
-            var effective = next is null ? previous : keepEnvironment ? next with { EnvVarsJson = previous.EnvVarsJson } : next;   // as the real one: decided under the lock
+            if (environment is not null && (environment.ExpectedEnvVarsJson != d.EnvVarsJson || environment.ExpectedEnvMetaJson != d.EnvMetaJson))
+                return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.EnvironmentChanged));
+            // as the real one: decided under the lock
+            var effective = environment is not null ? previous with { EnvVarsJson = environment.NewEnvVarsJson, EnvMetaJson = environment.NewEnvMetaJson }
+                : next is null ? previous
+                : keepEnvironment ? next with { EnvVarsJson = previous.EnvVarsJson, EnvMetaJson = previous.EnvMetaJson }
+                : next with { EnvMetaJson = null };
+            effective = effective with { BuildVarsJson = environment is null && next is not null ? next.BuildVarsJson ?? previous.BuildVarsJson : previous.BuildVarsJson };
             d.PreviousConfigJson = previous.ToJson();
-            (d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson) =
-                (effective.ImageRef, effective.Port, effective.MemoryMb, effective.CpuCores, effective.DiskMb, effective.HealthCheckPath, effective.EnvVarsJson);
+            (d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson, d.EnvMetaJson, d.BuildVarsJson) =
+                (effective.ImageRef, effective.Port, effective.MemoryMb, effective.CpuCores, effective.DiskMb, effective.HealthCheckPath, effective.EnvVarsJson, effective.EnvMetaJson, effective.BuildVarsJson);
             d.Status = DeploymentRepository.StatusUpdating;
             d.LastError = null;
             d.Revision++;
@@ -128,8 +135,8 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
             var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.Revision == revision && x.UpdateStartedAt != null && x.StoppedAt == null);
             if (d is null) return Task.FromResult(false);
             var previous = DeploymentConfig.TryParse(d.PreviousConfigJson) ?? throw new InvalidOperationException("the saved configuration is unreadable");
-            (d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson) =
-                (previous.ImageRef, previous.Port, previous.MemoryMb, previous.CpuCores, previous.DiskMb, previous.HealthCheckPath, previous.EnvVarsJson);
+            (d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson, d.EnvMetaJson, d.BuildVarsJson) =
+                (previous.ImageRef, previous.Port, previous.MemoryMb, previous.CpuCores, previous.DiskMb, previous.HealthCheckPath, previous.EnvVarsJson, previous.EnvMetaJson, previous.BuildVarsJson);
             d.Status = status; d.LastError = lastError; d.UpdateStartedAt = null; d.PreviousConfigJson = null;
             return Task.FromResult(true);
         }

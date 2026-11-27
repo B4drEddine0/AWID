@@ -184,35 +184,51 @@ awid config                                        # shows the gateway in use an
 
 `AWID_GATEWAY` overrides the saved gateway for one terminal, and `--gateway <url>` for one command. For a gateway on your own machine, use `http://localhost:5018`; plain `http://` is only accepted for localhost.
 
-### Other platforms, or as a .NET tool
+### Linux and macOS
 
-There are no Linux or macOS release builds yet. With the .NET 10 SDK installed you can run the CLI from source (`dotnet run --project Awid.Cli -- <command>`) or install it as a .NET tool from a local package:
+Release builds exist for Linux (x64, ARM64) and macOS (Intel, Apple Silicon). The installer checks the SHA-256 of the archive against the release's checksum, puts `awid` in `~/.local/bin` and adds that folder to your shell profile if needed:
+
+```sh
+curl -sSfL https://awid.dev/install.sh | sh
+curl -sSfL https://awid.dev/install.sh | sh -s -- -v 0.2.0     # a specific version
+curl -sSfL https://awid.dev/install.sh | sh -s -- --uninstall
+```
+
+Running the installer again upgrades to the latest release. You can also download `awid-<version>-<linux|osx>-<x64|arm64>.tar.gz` from `https://awid.dev/releases/v/<version>/`, check it against the `.sha256` file next to it, and put `awid` anywhere on your `PATH`.
+
+### As a .NET tool, or from source
+
+With the .NET 10 SDK installed you can run the CLI from source (`dotnet run --project Awid.Cli -- <command>`) or install it as a .NET tool from a local package:
 
 ```powershell
 dotnet pack Awid.Cli -c Release -o ./nupkg
 dotnet tool install --global Awid.Cli --add-source ./nupkg     # then: awid --help
 ```
 
-Nothing is published to nuget.org. If both the .NET tool and the Windows install are present, whichever folder comes first on `PATH` wins; the installer warns you about this.
+Nothing is published to nuget.org. If both the .NET tool and an installed release are present, whichever folder comes first on `PATH` wins; the installers warn you about this.
 
 ### Releasing a new CLI version
 
-1. Set `<Version>` in `Awid.Cli/Awid.Cli.csproj`, add the version to `CHANGELOG.md`, and merge to `main`.
+The CLI has its own version, separate from the Gateway image and the Deploy package (`deploy-vm/package/VERSION`). A published release is immutable: a version is never reused, so changed CLI code needs a new version.
+
+1. Set `<Version>` in `Awid.Cli/Awid.Cli.csproj` and the same value in `dashboard/src/cliVersion.ts` (the website's examples), add a `## <version>` entry to `CHANGELOG.md`, and merge to `main`. `Awid.Tests/Cli/ReleaseAlignmentTests` fails the build if these disagree.
 2. Tag that commit on `main`, then push the tag:
 
-   ```powershell
-   git tag v0.1.0
-   git push origin v0.1.0
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
    ```
 
 `.github/workflows/release.yml` then:
 
-1. Checks that the tag matches the project version and is on `main`.
-2. Runs the tests.
-3. Publishes a self-contained single-file `win-x64` executable without debug files.
-4. Creates the GitHub Release with `awid-<version>-win-x64.zip` and its `.sha256`.
+1. Checks that the tag is `v<major>.<minor>.<patch>[-<prerelease>]`, matches the project version, and is on `main`.
+2. Runs the whole test suite on Linux against PostgreSQL 18, with the same real Caddy and ufw files as `ci.yml`, and fails on any skipped test that is not on the allow-list.
+3. Builds a self-contained single-file executable for `win-x64`, `linux-x64`, `linux-arm64`, `osx-x64` and `osx-arm64` (the Windows job also runs the Windows tests), checking each (`--version` where it can run, the file format where it cannot).
+4. Creates the private GitHub Release with ten files: `awid-<version>-win-x64.zip` and `awid-<version>-<rid>.tar.gz`, each with its `.sha256`.
 
-A tag with a suffix such as `v0.2.0-beta.1` becomes a pre-release, which the installer's "latest" ignores.
+When that run succeeds, `.github/workflows/publish-release.yml` (from `main`, with an OIDC sign-in to Azure) copies the release to `https://awid.dev/releases`, publishes `install.ps1` and `install.sh`, and moves `latest.json` last. See `docs/distribution.md`.
+
+A tag with a suffix such as `v0.3.0-beta.1` becomes a pre-release, which the installers' "latest" ignores.
 
 ### CLI reference
 
@@ -224,12 +240,16 @@ awid logout
 awid status [--gateway <url>]          gateway health + whether the stored token is still valid
 awid config | config set gateway <url>
 awid version
+awid deploy list | status [<id>] | logs <id> [--tail <n>] | restart [<id>] | delete <id>
+awid deploy create --name <name> --image <registry>.azurecr.io/<your-user-id>/<app>@sha256:<digest>
+awid deploy init [--name <name>] [--tech <name>] [--print] | push [--tag <tag>] | env list|set|remove | registry status | registry revoke
 ```
 
 * Gateway resolution order: `--gateway`, `AWID_GATEWAY`, `config.json` (`awid config set gateway`), then `https://awid.dev`. `login`, `status` and `http` all resolve it the same way.
 * Token resolution order: `--token`, `AWID_TOKEN` (for CI), then the stored credential (DPAPI-encrypted on Windows). No token at all, or `--anonymous`, requests a temporary anonymous tunnel.
 * Exit codes: `0` stopped with Ctrl+C, `1` error, `2` usage, `3` rejected by the gateway or ended by it (a temporary tunnel expired, or the operator stopped it).
 * The CLI refuses plain `http://` for any non-loopback gateway.
+* `awid deploy` manages container deployments (AWID Deploy). `awid deploy --help` lists every option; the website documents it at `/docs/deploy`. The image must be pinned by digest and live under your own user ID in the platform registry. `awid deploy push` builds, pushes and deploys from `awid.toml`; the first push creates the deployment, later ones update the same one in place (a brief interruption; the previous version is restored if the new one cannot start or is not healthy within 45 seconds). `awid deploy push` uses a short-lived registry credential the platform issues; where it issues none (`awid deploy registry status` says so), it uses your own `docker login`.
 
 ## Gateway configuration
 

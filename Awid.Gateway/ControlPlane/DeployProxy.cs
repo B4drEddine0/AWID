@@ -91,7 +91,8 @@ public sealed class DeployProxy(
         // Rate limit: prevent rapid container creation (POST /api/deploy/deployments) and rapid updates (PUT /api/deploy/deployments/{id}), each with its own per-user budget.
         // After the CSRF, authentication and email checks, so that a request that would be refused anyway costs the user nothing; before anything is forwarded.
         var isRestart = HttpMethods.IsPost(method) && IsRestartPath(context.Request.Path);
-        var isUpdate = (HttpMethods.IsPut(method) && IsDeploymentItemPath(context.Request.Path)) || isRestart;   // a restart replaces the container too: the same budget, wait and answers
+        var isEnvironmentChange = HttpMethods.IsPost(method) && IsEnvironmentPath(context.Request.Path);
+        var isUpdate = (HttpMethods.IsPut(method) && IsDeploymentItemPath(context.Request.Path)) || isRestart || isEnvironmentChange;   // a restart and an environment save replace the container too: the same budget, wait and answers
         if (HttpMethods.IsPost(method)
             && context.Request.Path.Equals(DeploymentCreationPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -307,6 +308,15 @@ public sealed class DeployProxy(
         if (value is null || !value.StartsWith(DeploymentCreationPath + "/", StringComparison.OrdinalIgnoreCase)) return false;
         var parts = value[(DeploymentCreationPath.Length + 1)..].TrimEnd('/').Split('/');
         return parts.Length == 2 && parts[0].Length > 0 && parts[1].Equals("restart", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Only <c>/api/deploy/deployments/{id}/env</c> (the caller checks the method): one non-empty id segment, then exactly <c>env</c>. Saving an environment replaces the container, so it is an update.</summary>
+    public static bool IsEnvironmentPath(PathString path)
+    {
+        var value = path.Value;
+        if (value is null || !value.StartsWith(DeploymentCreationPath + "/", StringComparison.OrdinalIgnoreCase)) return false;
+        var parts = value[(DeploymentCreationPath.Length + 1)..].TrimEnd('/').Split('/');
+        return parts.Length == 2 && parts[0].Length > 0 && parts[1].Equals("env", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The longest the Gateway waits for the Deploy API: a log tail streams, an update gets <see cref="GatewayOptions.DeployUpdateTimeout"/>, a create gets <see cref="GatewayOptions.DeployCreateTimeout"/>, everything else is quick.</summary>

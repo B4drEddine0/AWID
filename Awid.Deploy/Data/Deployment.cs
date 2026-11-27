@@ -56,6 +56,19 @@ public sealed class Deployment
     /// <summary>Environment variables as a JSON object string. Stored as text; never returned to callers.</summary>
     public string EnvVarsJson { get; set; } = "{}";
 
+    /// <summary>
+    /// Which variables are PLAIN (their values may be shown to their owner), as JSON: <c>{"plain":["LOG_LEVEL","NEXT_PUBLIC_X"]}</c>. Null, unreadable, or a name that is not listed: SECRET (the
+    /// default, and the fail-safe). It holds names only, never a value (the values stay in <see cref="EnvVarsJson"/>, protected). It is saved and restored with the environment by every update.
+    /// </summary>
+    public string? EnvMetaJson { get; set; }
+
+    /// <summary>
+    /// The NAMES (never values) of the build-time variables the CLI reported with the last push that created or updated this deployment, as JSON:
+    /// <c>{"args":["NEXT_PUBLIC_API"],"secrets":["NPM_TOKEN"]}</c>. They exist only while the image is BUILT; they are not runtime variables. Null: the CLI that deployed it did not report any
+    /// (an older CLI, or a deployment created with <c>awid deploy create</c>). Saved and restored by updates like the rest of the configuration.
+    /// </summary>
+    public string? BuildVarsJson { get; set; }
+
     /// <summary>Last time usage was reported to the Core API. Used to avoid duplicate reporting.</summary>
     public DateTimeOffset? LastUsageReportedAt { get; set; }
 

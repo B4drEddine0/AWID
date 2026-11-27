@@ -39,16 +39,16 @@ describe("documentation content", () => {
   });
 
   it("covers every required topic", () => {
-    for (const slug of ["", "installation", "login", "tunnels", "temporary-tunnels", "subdomains", "access-tokens", "configuration", "troubleshooting", "security", "limits"]) {
+    for (const slug of ["", "installation", "login", "tunnels", "temporary-tunnels", "subdomains", "access-tokens", "deploy", "configuration", "troubleshooting", "security", "limits"]) {
       expect(docPages.some((p) => p.slug === slug), slug).toBe(true);
     }
   });
 
   it("documents only real CLI commands and options", () => {
     const commands = [...allText.matchAll(/\bawid ([a-z][\w-]*)/g)].map((m) => m[1]);
-    for (const c of new Set(commands)) expect(["http", "login", "logout", "status", "config", "version", "on", "at"], c).toContain(c);
+    for (const c of new Set(commands)) expect(["http", "login", "logout", "status", "config", "version", "on", "at", "deploy"], c).toContain(c);
     const options = new Set([...allText.matchAll(/(?<![\w-])--([a-z][a-z-]+)/g)].map((m) => m[1]));
-    for (const o of options) expect(["subdomain", "anonymous", "https", "gateway", "token", "timeout", "no-browser", "paste", "version", "trust", "project", "add-source", "global"], o).toContain(o);
+    for (const o of options) expect(["subdomain", "anonymous", "https", "gateway", "token", "timeout", "no-browser", "paste", "version", "trust", "project", "add-source", "global", "name", "image", "tail", "build-arg", "tech", "print", "regenerate", "toml-only", "secret", "plain", "stdin", "from-env", "from-file", "yes", "allow-env-removal"], o).toContain(o);
   });
 
   it("keeps internal infrastructure out of public pages", () => {

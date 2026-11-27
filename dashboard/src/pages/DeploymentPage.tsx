@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Deployment } from "../api";
 import { useAuth } from "../auth";
+import { BuildVariablesSection } from "../components/BuildVariables";
+import { EnvironmentSection } from "../components/Environment";
 import { UpdateSection } from "../components/UpdateDeployment";
 import { Breakable, Card, ConfirmButton, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
 import { describeDeployError, describeLoadError, pollInterval, resolveUnconfirmedUpdate, resourcesText, statusInfo } from "../deploy";
@@ -247,7 +249,7 @@ export function DeploymentPage() {
       )}
       {updating && !unconfirmed && (
         <WarningBanner>
-          <strong>An update is in progress.</strong> The new version is being applied; if it cannot start, the previous version is restored automatically. This page keeps checking.
+          <strong>An update is in progress.</strong> The new version is being applied; if it cannot start or does not become healthy, the previous version is restored automatically. This page keeps checking.
         </WarningBanner>
       )}
       {deleted && <SuccessBanner>The deployment was deleted. The platform has confirmed that it is gone.</SuccessBanner>}
@@ -299,6 +301,27 @@ export function DeploymentPage() {
       )}
 
       {!deleted && <Logs id={deployment.deploymentId} />}
+
+      {!deleted && (
+        <EnvironmentSection
+          deploymentId={deployment.deploymentId}
+          deploymentName={deployment.name}
+          emailVerified={Boolean(user?.emailVerifiedAt)}
+          blockedReason={updateBlocked}
+          onApplied={(text) => {
+            setUnconfirmed(null);
+            setUpdateResult({ ok: true, text });
+            void reload();
+          }}
+          onUncertainOutcome={() => {
+            setUpdateResult(null);
+            setUnconfirmed({ before: deployment, sentAt: Date.now(), gaveUp: false, kind: "update" });
+            void reload();
+          }}
+        />
+      )}
+
+      {!deleted && deployment.imageRef && <BuildVariablesSection buildVariables={deployment.buildVariables} />}
 
       {!deleted && (
         <UpdateSection

@@ -65,7 +65,7 @@ export function UpdateDeploymentForm({ deployment, userId, limits, emailVerified
   }
 
   const envHint = envNames.length > 0
-    ? `Currently set: ${envNames.join(", ")}. Their values are never shown. Leave this empty to keep them as they are. Entering variables replaces ALL of them, so enter every variable you want, as KEY=VALUE lines.`
+    ? `Currently set: ${envNames.join(", ")}. Their values are never shown. Leave this empty to keep them as they are. Entering variables here replaces ALL of them (and makes them all secret), so enter every variable you want, as KEY=VALUE lines. To add, change or remove single variables, use "Environment variables" above instead.`
     : "Optional. One KEY=VALUE per line. Leave it empty to leave the environment as it is.";
   const cannot = !emailVerified ? "Verify your email address to update deployments." : blockedReason;
 
@@ -73,7 +73,7 @@ export function UpdateDeploymentForm({ deployment, userId, limits, emailVerified
     <div className="stack">
       <p className="section-note">
         Replace the running container with a new image or settings. The address stays the same. Your app is briefly unavailable while the container is replaced, and if the new version
-        cannot start, the previous one is restored. Push the new image first with the AWID CLI, then paste the reference it prints:
+        cannot start or does not become healthy within 45 seconds, the previous one is restored. Push the new image first with the AWID CLI, then paste the reference it prints:
       </p>
       <CommandBlock command="awid deploy push" />
       <p className="section-note">

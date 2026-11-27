@@ -22,8 +22,9 @@ public sealed class DeployUpdateCliTests
     private static PushTiming Fast(TimeSpan? updateRequest = null, TimeSpan? pollFor = null) =>
         new(updateRequest ?? TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(20), pollFor ?? TimeSpan.FromSeconds(4), TimeSpan.FromMilliseconds(150));
 
-    private static string Dep(string id = "dep-9", string name = "app", string status = "running", DateTimeOffset? updatedAt = null, string? lastError = null, string url = "https://app.example.test") =>
-        JsonSerializer.Serialize(new { deploymentId = id, name, publicUrl = url, status, createdAt = Before, updatedAt, lastError });
+    private static string Dep(string id = "dep-9", string name = "app", string status = "running", DateTimeOffset? updatedAt = null, string? lastError = null, string url = "https://app.example.test", string[]? envVarNames = null) =>
+        // The platform always lists the NAMES of a deployment's variables (none: an empty list), which is how a push knows what an [env] section would remove.
+        JsonSerializer.Serialize(new { deploymentId = id, name, publicUrl = url, status, createdAt = Before, updatedAt, lastError, envVarNames = envVarNames ?? [] });
 
     private static GatewayReply Ok(string json) => new(200, json);
 

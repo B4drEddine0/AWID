@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CopyButton } from "../components/ui";
 import { installCommand } from "../routes";
+import { CLI_VERSION } from "../cliVersion";
 import { prefersReducedMotion } from "./motion";
 
 // From install to CI in five commands. On wide screens a terminal stays pinned beside the steps and
@@ -14,7 +15,7 @@ const steps: Step[] = [
   {
     n: "01", title: "Install the CLI", cmd: installCommand,
     body: <>One line in PowerShell. It downloads the latest release, checks its SHA-256 and adds <code>awid</code> to your PATH, without administrator rights. macOS and Linux users: <Link to="/docs/installation#macos-linux">see the installation docs</Link>.</>,
-    out: ["==> Looking up the latest AWID release...", "==> Downloading awid-0.1.4-win-x64.zip...", "==> Checksum verified (SHA-256).", "", "AWID CLI 0.1.4 is installed. 'awid --version' works in this window and in new terminals."],
+    out: ["==> Looking up the latest AWID release...", `==> Downloading awid-${CLI_VERSION}-win-x64.zip...`, "==> Checksum verified (SHA-256).", "", `AWID CLI ${CLI_VERSION} is installed. 'awid --version' works in this window and in new terminals.`],
   },
   {
     n: "02", title: "Expose a port", cmd: "awid http 3000",

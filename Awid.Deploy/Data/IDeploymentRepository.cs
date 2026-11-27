@@ -60,7 +60,11 @@ public interface IDeploymentRepository
     /// the whole current configuration is kept (the previous one saved for a rollback is then identical to the new one). <see cref="UpdateBeginResult.Next"/> says what the row holds now.
     /// </para>
     /// </summary>
-    Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig? next, DateTimeOffset at, CancellationToken ct, bool keepEnvironment = false);
+    /// <para>
+    /// <paramref name="environment"/> (with <paramref name="next"/> null): only the environment and its plain/secret flags change; everything else is kept from the row, read under the lock. Refused with
+    /// <see cref="UpdateBeginOutcome.EnvironmentChanged"/> when the row's environment is no longer the one the change was computed from.
+    /// </para>
+    Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig? next, DateTimeOffset at, CancellationToken ct, bool keepEnvironment = false, EnvironmentChange? environment = null);
 
     /// <summary>
     /// The update succeeded: the new configuration stays, the saved one is dropped, the status becomes <paramref name="status"/>, the error is cleared and

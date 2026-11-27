@@ -17,7 +17,7 @@ export interface StatusInfo {
 }
 
 const statuses: Record<string, StatusInfo> = {
-  updating: { label: "Updating", tone: "warning", inProgress: true, description: "A new version is being applied. If it cannot start, the previous version is restored automatically. Wait for this to finish before changing anything else." },
+  updating: { label: "Updating", tone: "warning", inProgress: true, description: "A new version is being applied. If it cannot start or does not become healthy, the previous version is restored automatically. Wait for this to finish before changing anything else." },
   starting: { label: "Starting", tone: "warning", inProgress: true, description: "The container is starting. It becomes Running once its health check passes." },
   running: { label: "Running", tone: "online", inProgress: false, description: "The container is running and answering its health check." },
   stopping: { label: "Stopping", tone: "warning", inProgress: true, description: "The container is being stopped." },

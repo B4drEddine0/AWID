@@ -53,6 +53,14 @@ namespace Awid.Deploy.Data.Migrations
                     .HasColumnType("text")
                     .HasColumnName("env_vars_json");
 
+                b.Property<string>("EnvMetaJson")
+                    .HasColumnType("text")
+                    .HasColumnName("env_meta_json");
+
+                b.Property<string>("BuildVarsJson")
+                    .HasColumnType("text")
+                    .HasColumnName("build_vars_json");
+
                 b.Property<string>("HealthCheckPath")
                     .IsRequired()
                     .HasMaxLength(256)

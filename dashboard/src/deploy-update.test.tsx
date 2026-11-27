@@ -45,6 +45,8 @@ function gateway(routes: Record<string, Handler>) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     const handler = routes[key];
+    // A platform that predates the environment API (the Environment card says so quietly): these tests are about something else unless they route it.
+    if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/env$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
     if (!handler) throw new Error(`unexpected request: ${key}`);
     return handler(init);
   });
@@ -399,7 +401,7 @@ describe("Deployment page: updating a deployment", () => {
     expect(field(/^Port/).value).toBe("3000");
     expect(field(/^Health check path/).value).toBe("/ready");
     expect(field(/^Environment variables/).value).toBe("");
-    expect(screen.getByText(/Your app is briefly unavailable while the container is replaced, and if the new version cannot start, the previous one is restored/)).toBeTruthy();
+    expect(screen.getByText(/Your app is briefly unavailable while the container is replaced, and if the new version cannot start or does not become healthy within 45 seconds, the previous one is restored/)).toBeTruthy();
   });
 
   it("sends the whole new configuration, for the same deployment, then says it was applied and reads the deployment again", async () => {
@@ -438,7 +440,7 @@ describe("Deployment page: updating a deployment", () => {
     const spy = gateway(base(() => json(configured({ envVarNames: ["API_KEY", "DB_URL"] })), { [putKey]: () => json(configured({ status: "starting" })) }));
     renderPage(path);
     await openForm();
-    expect(screen.getByText(/Currently set: API_KEY, DB_URL\. Their values are never shown\. Leave this empty to keep them as they are\. Entering variables replaces ALL of them/)).toBeTruthy();
+    expect(screen.getByText(/Currently set: API_KEY, DB_URL\. Their values are never shown\. Leave this empty to keep them as they are\. Entering variables here replaces ALL of them \(and makes them all secret\)/)).toBeTruthy();
 
     fireEvent.change(field(/^Image reference/), { target: { value: NEW_REF } });
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));

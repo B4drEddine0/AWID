@@ -1,7 +1,50 @@
 # Changelog
 
-Releases of the AWID CLI. Each version is published from a `v<version>` tag as `awid-<version>-win-x64.zip`
-with its `.sha256` checksum (see "Releasing a new CLI version" in `README.md`).
+Releases of the AWID CLI. Each version is published from a `v<version>` tag as `awid-<version>-win-x64.zip` and
+`awid-<version>-<linux|osx>-<x64|arm64>.tar.gz`, each with its `.sha256` checksum (see "Releasing a new CLI version" in `README.md`).
+
+## 0.2.0
+
+The first CLI release with **AWID Deploy**. Tunnels, `awid login` and the tunnel protocol (version 1) are unchanged.
+
+### Added
+
+* **`awid deploy`**: manage container deployments on the AWID Deploy platform. `list`, `create`, `status`, `logs`,
+  `restart`, `delete`, `init` and `push`; `awid deploy --help` lists every option.
+* **`awid deploy push`** reads `awid.toml`, builds the image for linux/amd64, pushes it and deploys it: the first push
+  creates the deployment, every later push updates the SAME deployment in place (same id, name and URL; a brief
+  interruption, and the previous version is restored if the new one cannot be started). Environment variables
+  are written once and never read back: an `awid.toml` with an `[env]` section replaces the deployment's whole set,
+  one without leaves it as it is.
+* **`awid deploy init`** recognises the project (Next.js, Node.js servers and NestJS, Vite, Create React App, Vue CLI, Angular, static sites,
+  ASP.NET Core, Blazor, FastAPI, Flask, Django, Go, Spring Boot, Quarkus, Laravel, Symfony and Rails; other Java, PHP, Python and Ruby projects are recognised but have no generator) from its manifests, runs nothing from it, and creates
+  `awid.toml`, a non-root `Dockerfile` and a `.dockerignore`. It only creates files, uses a Dockerfile you already have as it is, and
+  never guesses between candidates (`--tech`). New configurations have no `[env]` section.
+* **`awid deploy env list|set|remove`** manage runtime variables. Each is secret or plain (credential-looking and unrecognised names default to secret;
+  `--secret` / `--plain`); secret values are never shown; values come from a hidden prompt, `--stdin`, `--from-env` or `--from-file`, never the
+  command line. A save is one health-checked restart, rolled back with the previous variables if the new version is not healthy. Needs Deploy API with the environment API.
+* **`awid.toml`**: `[build.args]` (build-time values such as `NEXT_PUBLIC_*`), `build_secrets` (BuildKit secrets), `dockerfile`. A push with an
+  `[env]` section names the variables it would remove and needs a typed yes or `--allow-env-removal`.
+* **Build-time variable names** (build arguments and build secrets) are reported with a push, names only, and shown in the dashboard apart from the runtime environment; the platform never receives a build-time value. Needs Deploy API with the build-variable column (additive migration).
+* **`awid deploy restart`** replaces the container with a new one from the same image and settings.
+* **`awid deploy registry status` / `revoke`**: the short-lived registry credential the platform issues for a push.
+  Where the platform issues none, `awid deploy push` uses your own Docker login.
+* Clear messages for a delete that is still pending, an update whose outcome is not yet known (the CLI waits and
+  checks the deployment's status instead of sending the update twice) and a connection that drops.
+
+### Compatibility
+
+The CLI and the platform are versioned separately (the Gateway image and the Deploy package have their own numbers).
+
+* `awid deploy` needs a gateway with the Deploy integration switched on. Updating an existing deployment in place (`push`) and `restart` need gateway 0.2.0 or later, which proxies those two routes.
+* A failed update is rolled back automatically. With Deploy API and Runtime 0.2.1 or later this includes a new version that starts but does not answer its health path within 45 seconds; earlier platform versions only roll back a version that cannot be started.
+* Release builds: Windows x64, Linux x64 and ARM64, macOS Intel and Apple Silicon. The tunnel protocol is unchanged (version 1).
+
+### Note
+
+The source of the CLI carried these commands under the version label 0.1.4 from 2026-11-18, but the published
+0.1.4 release does not contain them. Published releases are never replaced, so the Deploy commands ship as 0.2.0.
+`awid.dev/install.ps1` and `install.sh` install the latest release; re-running them upgrades an existing install.
 
 ## Unreleased
 

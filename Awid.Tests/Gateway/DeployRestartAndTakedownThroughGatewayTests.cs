@@ -257,6 +257,48 @@ public sealed class DeployRestartAndTakedownThroughGatewayTests
         Assert.Equal(expected, DeployProxy.IsRestartPath(new PathString(path)));
     }
 
+    [Theory]
+    [InlineData("/api/deploy/deployments/abc/env", true)]
+    [InlineData("/api/deploy/deployments/abc/env/", true)]
+    [InlineData("/API/DEPLOY/deployments/abc/ENV", true)]
+    [InlineData("/api/deploy/deployments/env", false)]
+    [InlineData("/api/deploy/deployments//env", false)]
+    [InlineData("/api/deploy/deployments/abc/env/extra", false)]
+    [InlineData("/api/deploy/deployments/abc/environment", false)]
+    [InlineData("/api/deploy/deployments/abc", false)]
+    public void Only_deployments_id_env_is_an_environment_path(string path, bool expected)
+    {
+        Assert.Equal(expected, DeployProxy.IsEnvironmentPath(new PathString(path)));
+    }
+
+    [PostgresFact]
+    public async Task Saving_an_environment_replaces_the_container_so_it_shares_the_update_budget_and_is_audited_but_reading_it_is_free()
+    {
+        await using var upstream = await FakeDeploy.StartAsync();
+        await using var host = await ControlPlaneHost.StartAsync(Settings(upstream.Url));
+        using var user = await host.CreateUserAsync("env-rate@example.com");
+        var envPath = "/api/deploy/deployments/" + DeploymentId + "/env";
+        var change = new { set = new[] { new { name = "A", value = "1" } } };
+
+        for (var i = 0; i < DeployRateLimiter.PermitsPerMinute; i++)
+        {
+            using var read = await user.Http.GetAsync(envPath);                                         // reading never costs a permit
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            using var response = await user.Http.PostAsJsonAsync(envPath, change);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        using var limited = await user.Http.PostAsJsonAsync(envPath, change);
+        using var restart = await RestartAsync(user.Http);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, restart.StatusCode);                              // one budget with restarts and updates
+        Assert.Equal(DeployRateLimiter.PermitsPerMinute * 2, upstream.Snapshot().Count);               // the refused ones never reached the Deploy API
+        var audits = await AuditAsync(host);
+        Assert.Equal(DeployRateLimiter.PermitsPerMinute, audits.Count(a => a.Type == AuditTypes.DeployUpdated));
+        Assert.DoesNotContain(audits, a => a.Detail.Contains("value") || a.Detail.Contains("\"A\""));   // the audit names the path and the status, never the body
+    }
+
     // ---- operator takedown ----------------------------------------------------------------------------------------------------------
 
     [PostgresFact]

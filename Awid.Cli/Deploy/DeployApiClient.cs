@@ -65,8 +65,48 @@ public sealed class DeployApiClient(HttpClient http)
         return await SendChangeAsync(request, ct);
     }
 
+    /// <summary>
+    /// The environment of a deployment: every variable's name and whether it is secret, and the VALUE of the plain ones only (the platform never returns a secret's value). Null: no such
+    /// deployment, or this platform version has no environment API (see <see cref="EnvironmentNotSupportedException"/> for the latter).
+    /// </summary>
+    public async Task<EnvironmentDto?> GetEnvironmentAsync(string deploymentId, CancellationToken ct)
+    {
+        using var response = await http.GetAsync($"/api/deploy/deployments/{deploymentId}/env", ct);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            // 404 for a deployment that is not yours (or not there) and 404 for a platform without this API look alike; the deployment lookup that precedes this call tells them apart.
+            return null;
+        }
+
+        await EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<EnvironmentDto>(JsonOptions, ct);
+    }
+
+    /// <summary>
+    /// Changes the environment in ONE update: one restart for the whole change, health-checked, with the previous container and variables restored when it fails. The answers are those of
+    /// <see cref="UpdateAsync"/>: a definite refusal is a <see cref="DeployException"/>; no usable answer is <see cref="UpdateOutcomeUnknownException"/> and the change must NOT be sent again in the meantime.
+    /// </summary>
+    public async Task<EnvironmentChangeResultDto> ChangeEnvironmentAsync(string deploymentId, EnvironmentChangeDto body, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/deploy/deployments/{deploymentId}/env");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        request.Content = JsonContent.Create(body, options: JsonOptions);
+        return await SendChangeAsync<EnvironmentChangeResultDto>(request, ct);
+    }
+
+    /// <summary>The registry host and the caller's own image namespace, for <c>awid deploy init</c>. Null when the platform does not say (an older platform, or no registry configured).</summary>
+    public async Task<RegistryInfoDto?> GetRegistryInfoAsync(CancellationToken ct)
+    {
+        using var response = await http.GetAsync("/api/deploy/registry", ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        await EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<RegistryInfoDto>(JsonOptions, ct);
+    }
+
     /// <summary>What an update and a restart share: send it once, read a 200 as the deployment, turn a definite refusal into a <see cref="DeployException"/> and a missing answer into <see cref="UpdateOutcomeUnknownException"/>.</summary>
-    private async Task<DeploymentDto> SendChangeAsync(HttpRequestMessage request, CancellationToken ct)
+    private Task<DeploymentDto> SendChangeAsync(HttpRequestMessage request, CancellationToken ct) => SendChangeAsync<DeploymentDto>(request, ct);
+
+    private async Task<T> SendChangeAsync<T>(HttpRequestMessage request, CancellationToken ct)
     {
         HttpResponseMessage response;
         try
@@ -90,7 +130,7 @@ public sealed class DeployApiClient(HttpClient http)
             {
                 try
                 {
-                    return JsonSerializer.Deserialize<DeploymentDto>(text, JsonOptions) ?? throw new JsonException("empty");
+                    return JsonSerializer.Deserialize<T>(text, JsonOptions) ?? throw new JsonException("empty");
                 }
                 catch (JsonException)
                 {
@@ -295,6 +335,16 @@ public sealed record CreateDeploymentDto
     /// </summary>
     [JsonPropertyName("envVars")]
     public Dictionary<string, string>? EnvVars { get; init; }
+
+    /// <summary>The NAMES of the build-time variables of this image, for the dashboard. NEVER values: not of build arguments, and certainly not of build secrets.</summary>
+    [JsonPropertyName("buildVariables")]
+    public BuildVariablesDto? BuildVariables { get; init; }
+}
+
+public sealed record BuildVariablesDto
+{
+    [JsonPropertyName("args")] public List<string> Args { get; init; } = [];
+    [JsonPropertyName("secrets")] public List<string> Secrets { get; init; } = [];
 }
 
 public sealed record DeploymentDto
@@ -323,4 +373,60 @@ public sealed record DeploymentDto
 
     [JsonPropertyName("lastError")]
     public string? LastError { get; init; }
+
+    /// <summary>The names (never the values) of the deployment's environment variables; null when the platform could not read them.</summary>
+    [JsonPropertyName("envVarNames")]
+    public string[]? EnvVarNames { get; init; }
+
+    [JsonPropertyName("buildVariables")]
+    public BuildVariablesDto? BuildVariables { get; init; }
+}
+
+public sealed record EnvironmentVariableDto
+{
+    [JsonPropertyName("name")] public required string Name { get; init; }
+    [JsonPropertyName("secret")] public bool Secret { get; init; } = true;
+
+    /// <summary>Only for a plain variable. A secret's value is never returned.</summary>
+    [JsonPropertyName("value")] public string? Value { get; init; }
+}
+
+public sealed record EnvironmentDto
+{
+    [JsonPropertyName("variables")] public List<EnvironmentVariableDto> Variables { get; init; } = [];
+    [JsonPropertyName("max")] public int Max { get; init; }
+    [JsonPropertyName("deploymentName")] public string? DeploymentName { get; init; }
+}
+
+public sealed record EnvironmentSetDto
+{
+    [JsonPropertyName("name")] public required string Name { get; init; }
+    [JsonPropertyName("value")] public string? Value { get; init; }
+    [JsonPropertyName("secret")] public bool? Secret { get; init; }
+}
+
+public sealed record EnvironmentChangeDto
+{
+    [JsonPropertyName("set")] public List<EnvironmentSetDto>? Set { get; init; }
+    [JsonPropertyName("remove")] public List<string>? Remove { get; init; }
+}
+
+public sealed record EnvironmentChangeResultDto
+{
+    [JsonPropertyName("changed")] public bool Changed { get; init; }
+    [JsonPropertyName("added")] public List<string> Added { get; init; } = [];
+    [JsonPropertyName("updated")] public List<string> Updated { get; init; } = [];
+    [JsonPropertyName("removed")] public List<string> Removed { get; init; } = [];
+    [JsonPropertyName("notFound")] public List<string> NotFound { get; init; } = [];
+    [JsonPropertyName("nowPlain")] public List<string> NowPlain { get; init; } = [];
+    [JsonPropertyName("nowSecret")] public List<string> NowSecret { get; init; } = [];
+    [JsonPropertyName("status")] public string? Status { get; init; }
+    [JsonPropertyName("message")] public string? Message { get; init; }
+}
+
+public sealed record RegistryInfoDto
+{
+    [JsonPropertyName("registry")] public string? Registry { get; init; }
+    [JsonPropertyName("userId")] public string? UserId { get; init; }
+    [JsonPropertyName("imagePrefix")] public string? ImagePrefix { get; init; }
 }
