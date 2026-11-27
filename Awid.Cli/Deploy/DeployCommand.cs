@@ -575,6 +575,14 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
     private static readonly System.Text.RegularExpressions.Regex BuildArgName = new(@"^[A-Za-z_][A-Za-z0-9_]{0,254}\z");
 
+    /// <summary>
+    /// True for a path that is rooted by the rules of ANY platform: <c>/x</c>, <c>\x</c> and <c>\\server\share</c>, or a drive (<c>C:\x</c>, <c>C:x</c>). awid.toml is a portable file, committed
+    /// from one operating system and read on another (a Windows developer's <c>C:\...</c> in a Linux CI job): <see cref="Path.IsPathRooted(string)"/> only knows the rules of the machine it runs on,
+    /// and on Linux would take <c>C:\Windows\win.ini</c> for an odd relative file name. A <c>dockerfile</c> that is rooted anywhere is never "inside the project folder".
+    /// </summary>
+    internal static bool IsRootedOnAnyPlatform(string path) =>
+        path.StartsWith('/') || path.StartsWith('\\') || (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':');
+
     /// <summary>Why the build inputs in awid.toml and on the command line cannot be used, or null. Nothing has been built or sent anywhere yet.</summary>
     private string? BuildInputProblem(AwidToml toml, IReadOnlyList<string> buildArgs, bool allowCredentialBuildArgs)
     {
@@ -583,7 +591,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             // Relative, inside the project folder, and there: the build context is the project folder, and a path that leaves it would build somebody else's file.
             var full = Path.GetFullPath(Path.Combine(Cwd, toml.Dockerfile));
             var root = Path.GetFullPath(Cwd).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (Path.IsPathRooted(toml.Dockerfile) || !full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            if (IsRootedOnAnyPlatform(toml.Dockerfile) || Path.IsPathRooted(toml.Dockerfile) || !full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
                 return $"awid.toml 'dockerfile' must be a path inside the project folder (got '{toml.Dockerfile}').";
             if (!File.Exists(full))
                 return $"The Dockerfile named in awid.toml ('{toml.Dockerfile}') does not exist. Create it, fix the path, or remove the 'dockerfile' line to use ./Dockerfile.";

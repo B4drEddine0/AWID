@@ -355,7 +355,10 @@ public sealed class DeployInitCliTests : IDisposable
         var exit = await InitAsync(["--name", "my-test-app", "--image", Image]);
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(AwidToml.Template("my-test-app", Image).TrimEnd(), Read("awid.toml").TrimEnd());
+        // The template is a raw string literal: its line endings are those of the SOURCE file as checked out (CRLF on a Windows runner with autocrlf). Every file init writes is LF by
+        // contract (see GeneratedFile), so the content is compared with the template's line endings normalised, and the written file is checked to hold no carriage return at all.
+        Assert.Equal(AwidToml.Template("my-test-app", Image).Replace("\r\n", "\n").TrimEnd(), Read("awid.toml").TrimEnd());
+        Assert.DoesNotContain('\r', Read("awid.toml"));
         Assert.False(Has("Dockerfile"));
         Assert.Contains("AWID could not recognise this project", _out.ToString());
     }

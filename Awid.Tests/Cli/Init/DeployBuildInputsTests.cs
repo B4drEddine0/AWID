@@ -210,6 +210,10 @@ public sealed class DeployBuildInputsTests : IAsyncDisposable
     [InlineData("a/../../Dockerfile")]
     [InlineData("/etc/passwd")]
     [InlineData("C:\\Windows\\win.ini")]
+    [InlineData("c:/Windows/win.ini")]
+    [InlineData("D:Dockerfile")]
+    [InlineData("\\Windows\\win.ini")]
+    [InlineData("\\\\server\\share\\Dockerfile")]
     public async Task A_dockerfile_outside_the_project_folder_is_refused(string path)
     {
         await StartAsync($"dockerfile = \"{path.Replace("\\", "\\\\")}\"\n");
