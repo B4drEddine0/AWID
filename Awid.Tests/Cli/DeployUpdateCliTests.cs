@@ -764,7 +764,9 @@ public sealed class DeployUpdateCliTests
     {
         await using var rig = await Rig.StartAsync();
 
-        var exit = await rig.RunAsync(ArgsFor(command), gatewayUrl: $"http://127.0.0.1:{ClosedPort()}");
+        // A refused loopback connection is normally immediate but can take tens of seconds on a loaded Windows runner (the OS retries); the test is about the error shown once it is refused,
+        // so the request timeout is far above that (a CLI timeout would show "did not answer in time" instead).
+        var exit = await rig.RunAsync(ArgsFor(command), Fast() with { RequestTimeout = TimeSpan.FromSeconds(120) }, gatewayUrl: $"http://127.0.0.1:{ClosedPort()}");
 
         Assert.Equal(ExitCodes.Error, exit);
         var err = rig.Err.ToString();

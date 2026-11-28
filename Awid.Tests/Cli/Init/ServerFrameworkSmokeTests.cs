@@ -17,7 +17,9 @@ public sealed class ServerFrameworkSmokeTests
     private static void Generate(ProjectFixture p, string image, string shell)
     {
         // Generated on the container's own filesystem (composer and bundler dislike a Windows bind mount), then copied out WITHOUT the installed dependencies: the image installs them itself.
-        var script = "mkdir -p /tmp/app && cd /tmp/app && (" + shell + ") && ( [ ! -f composer.json ] || rm -rf vendor ) && rm -rf node_modules && cp -a /tmp/app/. /work/";
+        var script = "owner=\"$(stat -c %u:%g /work)\" && mkdir -p /tmp/app && cd /tmp/app && (" + shell + ") && ( [ ! -f composer.json ] || rm -rf vendor ) && rm -rf node_modules && cp -a /tmp/app/. /work/"
+            // On a Linux host the container runs as root, so what it copied into the bind mount is root-owned and the test (a normal user) could not edit or delete it: hand it back to the mount's owner (read BEFORE the copy: cp -a also copies the root ownership of /tmp/app onto /work).
+            + " && chown -R \"$owner\" /work";
         var result = DockerSmoke.Run("run", "--rm", "-v", p.Dir + ":/work", image, "sh", "-c", script);
         Assert.True(result.Code == 0, "fixture generation failed:\n" + string.Join('\n', result.Output.Split('\n').TakeLast(30)));
     }
