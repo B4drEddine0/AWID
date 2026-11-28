@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Deployment } from "../api";
 import { useAuth } from "../auth";
+import { BuildVariablesSection } from "../components/BuildVariables";
+import { EnvironmentSection } from "../components/Environment";
 import { UpdateSection } from "../components/UpdateDeployment";
 import { Breakable, Card, ConfirmButton, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
 import { describeDeployError, describeLoadError, pollInterval, resolveUnconfirmedUpdate, resourcesText, statusInfo } from "../deploy";
@@ -82,7 +84,7 @@ function Logs({ id }: { id: string }) {
 }
 
 /** An update whose answer was lost: what the record looked like when it was sent, and when. The page then reads the record until it can say what became of it. */
-interface UnconfirmedUpdate { before: Deployment; sentAt: number; gaveUp: boolean }
+interface UnconfirmedUpdate { before: Deployment; sentAt: number; gaveUp: boolean; kind: "update" | "restart" }
 
 export function DeploymentPage() {
   const { id = "" } = useParams();
@@ -125,16 +127,39 @@ export function DeploymentPage() {
     });
     if (resolution === "applied") {
       setUnconfirmed(null);
-      setUpdateResult({ ok: true, text: "The update was applied: the new version is starting." });
+      setUpdateResult({ ok: true, text: unconfirmed.kind === "restart" ? "The restart was carried out: the new container is starting." : "The update was applied: the new version is starting." });
     } else if (resolution === "not-applied") {
       setUnconfirmed(null);
-      setUpdateResult({ ok: false, text: `The update did not take effect: the previous version is still the one deployed.${deployment.lastError ? ` ${deployment.lastError}` : ""} You can update again.` });
+      setUpdateResult({ ok: false, text: unconfirmed.kind === "restart"
+        ? `The restart did not take effect: the previous container is still the one running.${deployment.lastError ? ` ${deployment.lastError}` : ""} You can restart again.`
+        : `The update did not take effect: the previous version is still the one deployed.${deployment.lastError ? ` ${deployment.lastError}` : ""} You can update again.` });
     } else if (resolution === "unconfirmed" && !unconfirmed.gaveUp) {
       setUnconfirmed({ ...unconfirmed, gaveUp: true });
     }
     // Only a fresh reading of the deployment decides.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
+
+  // A restart is an update that changes nothing: the same answers, the same unknown outcome, and the same way of finding out what became of it (updatedAt moves when it succeeds).
+  async function restart() {
+    if (!deployment) return;
+    setActionError(null);
+    setUpdateResult(null);
+    try {
+      const restarted = await api.restartDeployment(id);
+      setUnconfirmed(null);
+      setUpdateResult({ ok: true, text: `"${restarted.name}" was restarted: the new container is starting.` });
+      await reload();
+    } catch (e) {
+      const info = describeDeployError(e, "restart");
+      if (info.ambiguous) {
+        setUnconfirmed({ before: deployment, sentAt: Date.now(), gaveUp: false, kind: "restart" });
+        await reload();
+        return;
+      }
+      setActionError([info.message, ...info.problems].join(" "));
+    }
+  }
 
   async function remove(name: string) {
     setActionError(null);
@@ -195,9 +220,10 @@ export function DeploymentPage() {
   const updating = deployment.status.toLowerCase() === "updating";
   // Why a new update cannot be started now: another is running (here or from the CLI), the last one's outcome is not known yet, or the deployment is going away.
   const updateBlocked = deleting || deleted ? "This deployment is being deleted."
-    : unconfirmed ? "The previous update has not been confirmed yet."
+    : unconfirmed ? `The previous ${unconfirmed.kind} has not been confirmed yet.`
     : updating ? "Another update is in progress."
     : null;
+  const restartBlocked = !user?.emailVerifiedAt ? "Verify your email address to restart deployments." : updateBlocked;
   const resources = resourcesText(deployment);
   const envNames = deployment.envVarNames ?? [];
 
@@ -211,19 +237,19 @@ export function DeploymentPage() {
       {updateResult && (updateResult.ok ? <SuccessBanner>{updateResult.text}</SuccessBanner> : <ErrorBanner message={updateResult.text} />)}
       {unconfirmed && !unconfirmed.gaveUp && (
         <WarningBanner>
-          <strong>The update was sent, but the platform did not confirm it.</strong> It may still be running, or it may already have finished. This page is checking the deployment
-          and will say what happened. <strong>Do not send the update again</strong> until it does.
+          <strong>The {unconfirmed.kind} was sent, but the platform did not confirm it.</strong> It may still be running, or it may already have finished. This page is checking the deployment
+          and will say what happened. <strong>Do not send the {unconfirmed.kind} again</strong> until it does.
         </WarningBanner>
       )}
       {unconfirmed?.gaveUp && (
         <WarningBanner>
-          <strong>The outcome of the update is still not confirmed.</strong> The deployment has not finished updating, or could not be read. The update was not repeated and may still be running or may
+          <strong>The outcome of the {unconfirmed.kind} is still not confirmed.</strong> The deployment has not finished updating, or could not be read. The {unconfirmed.kind} was not repeated and may still be running or may
           have finished; this page keeps checking. Do not send it again until the status is no longer Updating.
         </WarningBanner>
       )}
       {updating && !unconfirmed && (
         <WarningBanner>
-          <strong>An update is in progress.</strong> The new version is being applied; if it cannot start, the previous version is restored automatically. This page keeps checking.
+          <strong>An update is in progress.</strong> The new version is being applied; if it cannot start or does not become healthy, the previous version is restored automatically. This page keeps checking.
         </WarningBanner>
       )}
       {deleted && <SuccessBanner>The deployment was deleted. The platform has confirmed that it is gone.</SuccessBanner>}
@@ -277,6 +303,27 @@ export function DeploymentPage() {
       {!deleted && <Logs id={deployment.deploymentId} />}
 
       {!deleted && (
+        <EnvironmentSection
+          deploymentId={deployment.deploymentId}
+          deploymentName={deployment.name}
+          emailVerified={Boolean(user?.emailVerifiedAt)}
+          blockedReason={updateBlocked}
+          onApplied={(text) => {
+            setUnconfirmed(null);
+            setUpdateResult({ ok: true, text });
+            void reload();
+          }}
+          onUncertainOutcome={() => {
+            setUpdateResult(null);
+            setUnconfirmed({ before: deployment, sentAt: Date.now(), gaveUp: false, kind: "update" });
+            void reload();
+          }}
+        />
+      )}
+
+      {!deleted && deployment.imageRef && <BuildVariablesSection buildVariables={deployment.buildVariables} />}
+
+      {!deleted && (
         <UpdateSection
           deployment={deployment}
           userId={user?.id ?? ""}
@@ -289,10 +336,24 @@ export function DeploymentPage() {
           }}
           onUncertainOutcome={() => {
             setUpdateResult(null);
-            setUnconfirmed({ before: deployment, sentAt: Date.now(), gaveUp: false });
+            setUnconfirmed({ before: deployment, sentAt: Date.now(), gaveUp: false, kind: "update" });
             void reload();
           }}
         />
+      )}
+
+      {!deleted && (
+        <Card title="Restart this deployment">
+          <p className="section-note">
+            Replaces the running container with a new one from the same image and settings; your environment variables are kept and the address stays the same. The app is briefly unavailable,
+            and if the new container cannot start, the previous one is restored. Use it too when the app has stopped or keeps crashing; if the platform no longer holds the deployment at all, it says so and nothing is changed.
+          </p>
+          <div className="row">
+            {restartBlocked
+              ? <span className="small muted">{restartBlocked}</span>
+              : <ConfirmButton danger={false} label="Restart deployment" confirmLabel="Restart deployment" message={`"${deployment.name}" is restarted now and is briefly unavailable.`} onConfirm={() => restart()} />}
+          </div>
+        </Card>
       )}
 
       {!deleted && (

@@ -374,7 +374,8 @@ public sealed class GatewayDeployCompositionTests
             var entitlements = await core.GetEntitlementsAsync(betaId, CancellationToken.None);
             Assert.Equal(new DeployEntitlements { MaxDeployments = 2, MaxMemoryMb = 256, MaxCpuCores = 0.5, MaxDiskMb = 512 }, entitlements);
             Assert.Null(await core.GetEntitlementsAsync(plainId, CancellationToken.None));
-            Assert.Null(await core.GetEntitlementsAsync(Guid.NewGuid(), CancellationToken.None)); // an unknown user is "no entitlement", not an error
+            // An unknown user is not an entitlement decision (the Gateway answers 404, as it does when its internal API is off): a lookup error, never "no access".
+            Assert.Equal(HttpStatusCode.NotFound, (await Assert.ThrowsAsync<CoreApiException>(() => core.GetEntitlementsAsync(Guid.NewGuid(), CancellationToken.None))).StatusCode);
         }
 
         // End to end: the refusal the user sees comes from the Gateway's real answer.
@@ -441,15 +442,21 @@ public sealed class GatewayDeployCompositionTests
             Assert.DoesNotContain("maxDeployments", await raw.Content.ReadAsStringAsync());
         }
 
-        // The Deploy API's side: it cannot learn the entitlement, so it admits nobody (a user who does have beta access is still refused, nothing is started).
+        // The Deploy API's side: it cannot learn the entitlement, so it admits nobody (a user who does have beta access is still refused, nothing is started) - and it says WHY.
         await using (var scope = stack.DeployApi.App.Services.CreateAsyncScope())
         {
-            Assert.Null(await scope.ServiceProvider.GetRequiredService<CoreApiClient>().GetEntitlementsAsync(userId, CancellationToken.None));
+            var failure = await Assert.ThrowsAsync<CoreApiException>(() => scope.ServiceProvider.GetRequiredService<CoreApiClient>().GetEntitlementsAsync(userId, CancellationToken.None));
+            Assert.Equal(HttpStatusCode.Unauthorized, failure.StatusCode);
+            Assert.Contains("Deploy:DeployCoreServiceSecret", failure.Message);
         }
 
+        // What the USER sees: not "Beta access required" (they have it) but a platform problem, which is what the 2026-11-20 production incident looked like from the wrong side.
         using (var create = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("failclosed-app", userId)))
         {
-            Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, create.StatusCode);
+            var body = await JsonAsync(create);
+            Assert.Equal("Access could not be checked", body.GetProperty("title").GetString());
+            Assert.Contains("not of your account", body.GetProperty("detail").GetString());
         }
 
         Assert.Empty(stack.DeployApi.Repo.All);

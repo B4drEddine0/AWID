@@ -203,7 +203,8 @@ describe("LoginPage — Turnstile enabled", () => {
     await waitFor(() => screen.getByRole("alert"));
     expect(screen.getByRole("alert").textContent).toContain("Invalid email or password.");
     // Widget is re-mounted (key incremented) so Cloudflare render is called again.
-    expect(cfRender.mock.calls.length).toBeGreaterThan(1);
+    // The re-mount happens in an effect after the error is shown, so wait for it instead of asserting at once (this assertion was an unsynchronised race under load).
+    await waitFor(() => expect(cfRender.mock.calls.length).toBeGreaterThan(1));
   });
 });
 

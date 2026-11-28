@@ -112,6 +112,9 @@ public sealed class FakeGateway(Timeline timeline) : IAsyncDisposable
 
     public Func<GatewayRequest, GatewayReply>? Revoke { get; set; }
 
+    /// <summary>What GET /api/deploy/registry (the registry host and the caller's namespace, for 'awid deploy init') answers. Null = 404 (an older platform).</summary>
+    public Func<GatewayReply>? DeployRegistry { get; set; }
+
     /// <summary>
     /// What <c>/api/deploy/deployments*</c> answers; null (or a null result) falls back to the default: an empty list for GET on the collection, 201 for a POST, 404 for anything else.
     /// A reply with <see cref="GatewayReply.Abort"/> drops the connection without an answer.
@@ -184,6 +187,7 @@ public sealed class FakeGateway(Timeline timeline) : IAsyncDisposable
         if (request.Method == "GET" && path == "/api/registry") reply = Status?.Invoke() ?? new GatewayReply(404);
         else if (request.Method == "POST" && path == "/api/registry/credentials") reply = Issue?.Invoke(request) ?? Created();
         else if (request.Method == "DELETE" && path.StartsWith("/api/registry/credentials/", StringComparison.Ordinal)) reply = Revoke?.Invoke(request) ?? new GatewayReply(204);
+        else if (request.Method == "GET" && path == "/api/deploy/registry") reply = DeployRegistry?.Invoke() ?? new GatewayReply(404);
         else if (path.StartsWith("/api/deploy/deployments", StringComparison.Ordinal))
             reply = Deploy?.Invoke(request) ?? DefaultDeploy(request);
         else reply = new GatewayReply(404);

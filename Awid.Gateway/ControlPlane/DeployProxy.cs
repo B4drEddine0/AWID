@@ -90,7 +90,9 @@ public sealed class DeployProxy(
 
         // Rate limit: prevent rapid container creation (POST /api/deploy/deployments) and rapid updates (PUT /api/deploy/deployments/{id}), each with its own per-user budget.
         // After the CSRF, authentication and email checks, so that a request that would be refused anyway costs the user nothing; before anything is forwarded.
-        var isUpdate = HttpMethods.IsPut(method) && IsDeploymentItemPath(context.Request.Path);
+        var isRestart = HttpMethods.IsPost(method) && IsRestartPath(context.Request.Path);
+        var isEnvironmentChange = HttpMethods.IsPost(method) && IsEnvironmentPath(context.Request.Path);
+        var isUpdate = (HttpMethods.IsPut(method) && IsDeploymentItemPath(context.Request.Path)) || isRestart || isEnvironmentChange;   // a restart and an environment save replace the container too: the same budget, wait and answers
         if (HttpMethods.IsPost(method)
             && context.Request.Path.Equals(DeploymentCreationPath, StringComparison.OrdinalIgnoreCase))
         {
@@ -257,7 +259,7 @@ public sealed class DeployProxy(
                     {
                         title = "The update is taking longer than expected",
                         status = 504,
-                        detail = "The update was sent and is still being applied, or has just finished. Do not assume it failed and do not send it again yet: check the deployment's status.",
+                        detail = "The update (or restart) was sent and is still being applied, or has just finished. Do not assume it failed and do not send it again yet: check the deployment's status.",
                         outcome = "unknown",
                     }, options: null, contentType: "application/problem+json", CancellationToken.None);
                 }
@@ -278,7 +280,7 @@ public sealed class DeployProxy(
                     {
                         title = "The Deploy API could not be reached",
                         status = 503,
-                        detail = "The update may or may not have been applied. Check the deployment's status before sending it again.",
+                        detail = "The update (or restart) may or may not have been applied. Check the deployment's status before sending it again.",
                         outcome = "unknown",
                     }, options: null, contentType: "application/problem+json", CancellationToken.None);
                 }
@@ -286,7 +288,7 @@ public sealed class DeployProxy(
         }
         finally
         {
-            if (isUpdate) await RecordUpdateAuditAsync(context, upstreamPath, upstreamStatus, noAnswer, userId);
+            if (isUpdate) await RecordUpdateAuditAsync(context, upstreamPath, upstreamStatus, noAnswer, userId, isRestart);
         }
     }
 
@@ -299,6 +301,24 @@ public sealed class DeployProxy(
         return rest.Length > 0 && !rest.Contains('/');
     }
 
+    /// <summary>Only <c>POST /api/deploy/deployments/{id}/restart</c>: one non-empty id segment, then exactly <c>restart</c>.</summary>
+    public static bool IsRestartPath(PathString path)
+    {
+        var value = path.Value;
+        if (value is null || !value.StartsWith(DeploymentCreationPath + "/", StringComparison.OrdinalIgnoreCase)) return false;
+        var parts = value[(DeploymentCreationPath.Length + 1)..].TrimEnd('/').Split('/');
+        return parts.Length == 2 && parts[0].Length > 0 && parts[1].Equals("restart", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Only <c>/api/deploy/deployments/{id}/env</c> (the caller checks the method): one non-empty id segment, then exactly <c>env</c>. Saving an environment replaces the container, so it is an update.</summary>
+    public static bool IsEnvironmentPath(PathString path)
+    {
+        var value = path.Value;
+        if (value is null || !value.StartsWith(DeploymentCreationPath + "/", StringComparison.OrdinalIgnoreCase)) return false;
+        var parts = value[(DeploymentCreationPath.Length + 1)..].TrimEnd('/').Split('/');
+        return parts.Length == 2 && parts[0].Length > 0 && parts[1].Equals("env", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>The longest the Gateway waits for the Deploy API: a log tail streams, an update gets <see cref="GatewayOptions.DeployUpdateTimeout"/>, a create gets <see cref="GatewayOptions.DeployCreateTimeout"/>, everything else is quick.</summary>
     public static TimeSpan TimeoutFor(bool streaming, bool update, GatewayOptions options, bool create = false) =>
         streaming ? StreamingTimeout : update ? options.DeployUpdateTimeout : create ? options.DeployCreateTimeout : DefaultTimeout;
@@ -308,20 +328,20 @@ public sealed class DeployProxy(
     /// caller gone) → unconfirmed: the update may still be running, and "failed" would be a claim the Gateway cannot make. Requests refused on their face (400, 401, 403, 404, 413)
     /// are not audited: nothing was begun. Never throws, and uses its own short deadline: the request may already be over.
     /// </summary>
-    private async Task RecordUpdateAuditAsync(HttpContext context, string path, HttpStatusCode? status, string? noAnswer, string userId)
+    private async Task RecordUpdateAuditAsync(HttpContext context, string path, HttpStatusCode? status, string? noAnswer, string userId, bool restart = false)
     {
         string? type;
         string detail;
         if (status is null)
         {
-            type = Awid.ControlPlane.Services.AuditTypes.DeployUpdateUnconfirmed;
+            type = restart ? Awid.ControlPlane.Services.AuditTypes.DeployRestartUnconfirmed : Awid.ControlPlane.Services.AuditTypes.DeployUpdateUnconfirmed;
             detail = $"{path} {noAnswer ?? "no_answer"}";
         }
         else
         {
             var code = (int)status.Value;
-            type = code is >= 200 and < 300 ? Awid.ControlPlane.Services.AuditTypes.DeployUpdated
-                : code is 409 or 422 or >= 500 ? Awid.ControlPlane.Services.AuditTypes.DeployUpdateFailed
+            type = code is >= 200 and < 300 ? (restart ? Awid.ControlPlane.Services.AuditTypes.DeployRestarted : Awid.ControlPlane.Services.AuditTypes.DeployUpdated)
+                : code is 409 or 422 or >= 500 ? (restart ? Awid.ControlPlane.Services.AuditTypes.DeployRestartFailed : Awid.ControlPlane.Services.AuditTypes.DeployUpdateFailed)
                 : null;
             detail = $"{path} status={code}";
         }

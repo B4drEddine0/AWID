@@ -384,7 +384,7 @@ public sealed class DeployApiNetworkTests
     [Fact]
     public void The_package_version_has_one_source_and_the_sdk_image_is_pinned_by_a_sha256_digest()
     {
-        Assert.Equal("0.1.0", Read("deploy-vm/package/VERSION").Trim());
+        Assert.Equal("0.2.1", Read("deploy-vm/package/VERSION").Trim());
         var image = Read("deploy-vm/package/SDK_IMAGE").Trim();
         Assert.Matches(@"^mcr\.microsoft\.com/dotnet/sdk@sha256:[0-9a-f]{64}$", image);
         Assert.DoesNotMatch(@"sdk:\d", image);                                                      // never a floating tag
@@ -416,7 +416,7 @@ public sealed class DeployApiNetworkTests
             p.WaitForExit();
 
             Assert.True(p.ExitCode == 0, output);
-            Assert.True(File.Exists(Path.Combine(dir, "out", "awid-deploy-0.1.0-linux-x64.tar.gz")));
+            Assert.True(File.Exists(Path.Combine(dir, "out", "awid-deploy-0.2.1-linux-x64.tar.gz")));
         }
         finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }

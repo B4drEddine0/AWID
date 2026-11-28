@@ -92,7 +92,8 @@ jobs:
           echo "AWID_TEST_UFW_DIR=$ufwdir" >> "$GITHUB_ENV"
       - run: dotnet restore Awid.slnx
       - run: dotnet build Awid.slnx -c Release --no-restore
-      - run: dotnet test Awid.slnx -c Release --no-build --logger "trx;LogFileName=results.trx" --results-directory TestResults
+      - name: Run the tests (all but the Docker smoke tests, which run in the Docker smoke tests workflow)
+        run: dotnet test Awid.slnx -c Release --no-build --filter "Category!=DockerSmoke" --logger "trx;LogFileName=results.trx" --results-directory TestResults
       - name: Fail on any skipped test that is not explicitly allowed
         # Every test must run on this job. The only test allowed to be skipped HERE is the real-kernel firewall test, which needs a privileged container and runs (and is checked)
         # in the next step. Skipped tests are matched by name in the TRX, so any other skip (no database, jq, Caddy or ufw file, ...) fails the job.

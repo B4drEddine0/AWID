@@ -74,7 +74,9 @@ public sealed class DeployUpdateTests
     private static void AssertNew(Deployment row)
     {
         Assert.Equal(Image('b'), row.ImageRef);
-        Assert.Equal((9090, 384, 0.5, 1024, "/ready", "{\"MODE\":\"new\"}"), (row.Port, row.MemoryMb, row.CpuCores, row.DiskMb, row.HealthCheckPath, row.EnvVarsJson));
+        // The stored environment is the protected form: it is opened to compare, and it is not the clear text.
+        Assert.StartsWith("dp1:", row.EnvVarsJson);
+        Assert.Equal((9090, 384, 0.5, 1024, "/ready", "new"), (row.Port, row.MemoryMb, row.CpuCores, row.DiskMb, row.HealthCheckPath, TestEnvironment.Shared.Unprotect(row.EnvVarsJson)["MODE"]));
     }
 
     // ---- success ------------------------------------------------------------------------------------------------------------------
@@ -728,7 +730,7 @@ public sealed class DeployUpdateTests
         var row = Row(Id);
         row.Port = 8080; row.MemoryMb = 256; row.CpuCores = 0.25; row.DiskMb = 512; row.HealthCheckPath = "/health"; row.EnvVarsJson = "{\"MODE\":\"old\"}";
         repo.Seed(row);
-        var next = new DeploymentConfig(Image('b'), 9090, 384, 0.5, 1024, "/ready", "{\"MODE\":\"new\"}");
+        var next = new DeploymentConfig(Image('b'), 9090, 384, 0.5, 1024, "/ready", TestEnvironment.Stored(TestEnvironment.Shared, ("MODE", "new")));
         var begin = await repo.TryBeginUpdateAsync(Id, DeployApp.UserId, next, clock.GetUtcNow(), default);
         Assert.Equal(UpdateBeginOutcome.Started, begin.Outcome);
         tweak?.Invoke(row);

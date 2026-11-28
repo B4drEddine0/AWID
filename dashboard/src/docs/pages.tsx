@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { installCommand, installCommandUnix } from "../routes";
+import { CLI_VERSION } from "../cliVersion";
 import { Cmd, Note, Output, Ref } from "./blocks";
 
 // Every command, option, message and default here comes from the CLI (Awid.Cli/CliApp.cs), the gateway
@@ -9,9 +10,9 @@ import { Cmd, Note, Output, Ref } from "./blocks";
 export interface DocSection { id: string; title: string; body: ReactNode }
 export interface DocPage { slug: string; title: string; summary: string; sections: DocSection[] }
 
-const installVersion = "& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Version 0.1.4";
+const installVersion = `& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Version ${CLI_VERSION}`;
 const uninstall = "& ([scriptblock]::Create((irm https://awid.dev/install.ps1))) -Uninstall";
-const installVersionUnix = "curl -sSfL https://awid.dev/install.sh | sh -s -- -v 0.1.4";
+const installVersionUnix = `curl -sSfL https://awid.dev/install.sh | sh -s -- -v ${CLI_VERSION}`;
 
 export const docPages: DocPage[] = [
   {
@@ -120,7 +121,7 @@ export const docPages: DocPage[] = [
         body: (
           <>
             <Cmd>awid --version</Cmd>
-            <Output>{"awid 0.1.4 (protocol 1)"}</Output>
+            <Output>{`awid ${CLI_VERSION} (protocol 1)`}</Output>
             <p><code>awid status</code> also checks that the gateway is reachable and whether you are signed in:</p>
             <Cmd>awid status</Cmd>
           </>
@@ -133,7 +134,7 @@ export const docPages: DocPage[] = [
           <>
             <p>Each release is at <code>https://awid.dev/releases/v/&lt;version&gt;/</code>. Available archives: <code>awid-&lt;version&gt;-win-x64.zip</code>, <code>awid-&lt;version&gt;-osx-x64.tar.gz</code>, <code>awid-&lt;version&gt;-osx-arm64.tar.gz</code>, <code>awid-&lt;version&gt;-linux-x64.tar.gz</code> and <code>awid-&lt;version&gt;-linux-arm64.tar.gz</code>. A <code>.sha256</code> file is published next to each archive. Compare the checksum before you extract anything.</p>
             <p>On Windows:</p>
-            <Cmd>{"Get-FileHash .\\awid-0.1.4-win-x64.zip -Algorithm SHA256"}</Cmd>
+            <Cmd>{`Get-FileHash .\\awid-${CLI_VERSION}-win-x64.zip -Algorithm SHA256`}</Cmd>
             <p>On Linux and macOS, use <code>sha256sum</code> or <code>shasum -a 256</code>. If the checksum matches, extract the binary to any folder on your <code>PATH</code>. On macOS, also run <code>xattr -d com.apple.quarantine</code> on the extracted binary before running it.</p>
           </>
         ),
@@ -446,6 +447,156 @@ export const docPages: DocPage[] = [
         title: "Revoke a token",
         body: (
           <p>Choose <strong>Revoke</strong> next to the token. It stops working at once, and tunnels that use it are disconnected. Revoked and expired tokens stay listed as a record.</p>
+        ),
+      },
+    ],
+  },
+  {
+    slug: "deploy",
+    title: "Deploying containers",
+    summary: "Run a container image at a public HTTPS address with awid deploy: create, update, restart, read logs and delete.",
+    sections: [
+      {
+        id: "overview",
+        title: "What it does",
+        body: (
+          <>
+            <p>A deployment is one container, started from an image you built, with its own HTTPS address: <code>https://&lt;name&gt;.awid.tech</code>. AWID checks the container's health path, restarts it when it stops answering, and keeps its environment variables encrypted. You manage deployments with <code>awid deploy</code> after <Link to="/docs/login">signing in</Link>.</p>
+            <p>Tunnels (<code>awid http</code>) expose an app that runs on your machine. Deployments run the app on AWID, so it keeps running when your machine is off.</p>
+          </>
+        ),
+      },
+      {
+        id: "requirements",
+        title: "What you need",
+        body: (
+          <>
+            <ol className="doc-steps">
+              <li>An account you are signed in to with <code>awid login</code>.</li>
+              <li>Deploy access on the account. It is enabled per account during the public preview; without it, creating a deployment is refused with a message saying that access is required.</li>
+              <li>A container image that listens on one port and answers an HTTP health path with a success status. The defaults are port 8080 and <code>/health</code>.</li>
+              <li>Docker on your machine, to build and push an image with <code>awid deploy push</code>.</li>
+            </ol>
+            <p>The image reference must be pinned by digest and live under your own user ID in the platform's container registry. The server rejects tags, other registries and other users' namespaces:</p>
+            <Output label="Image reference">{`<registry>.azurecr.io/<your-user-id>/my-app@sha256:<64 hex digits>`}</Output>
+          </>
+        ),
+      },
+      {
+        id: "push",
+        title: "Build, push and deploy",
+        body: (
+          <>
+            <p>In your project folder, let AWID recognise the project and write what a first push needs, then push:</p>
+            <Cmd>{`awid login\nawid deploy init\nawid deploy push`}</Cmd>\n            <p><code>awid deploy init</code> reads your project files (it runs nothing from the project), says what it found, and creates <code>awid.toml</code>, a <code>Dockerfile</code> and a <code>.dockerignore</code>. It only ever creates files: nothing that exists is overwritten, and a Dockerfile you already have is used as it is. See <a href="#detection">Project detection</a>.</p>
+            <p><code>awid deploy push</code> builds the image for linux/amd64 from the Dockerfile in the folder, pushes it, and deploys it. The first push creates the deployment; every later push updates the same one (see <a href="#updates">Updates</a>).</p>
+            <p>The push uses a short-lived registry credential that the platform issues for it. <code>awid deploy registry status</code> shows your registry namespace and whether the platform issues credentials. Where it does not, <code>awid deploy push</code> uses your own <code>docker login</code> for the registry, and you need access to it.</p>
+            <p>If you already have an image in your registry namespace, create a deployment from it directly:</p>
+            <Cmd>{`awid deploy create --name my-app --image <registry>.azurecr.io/<your-user-id>/my-app@sha256:<digest>`}</Cmd>
+          </>
+        ),
+      },
+      {
+        id: "awid-toml",
+        title: "The awid.toml file",
+        body: (
+          <>
+            <p><code>awid deploy init</code> writes a commented <code>awid.toml</code>. It has no <code>[env]</code> section: runtime variables are managed with <code>awid deploy env</code> and in the dashboard (see <a href="#environment">Environment variables</a>). Its keys:</p>
+            <Output label="awid.toml">{`name = "my-app"\nimage = "<registry>.azurecr.io/<your-user-id>/my-app"\nport = 8080\nmemory = 256\ncpu = 0.25\ndisk = 512\nhealth_check_path = "/health"`}</Output>
+            <Ref head={["Key", "Meaning"]} rows={[
+              [<code>name</code>, "The deployment's name, 3 to 63 lowercase letters, digits and hyphens. It is part of the address and cannot be changed."],
+              [<code>image</code>, "The image repository without a tag or digest. A push adds the digest of what it just pushed."],
+              [<code>port</code>, "The port the container listens on. Default 8080."],
+              [<code>memory</code>, "Memory limit in MB. Default 256."],
+              [<code>cpu</code>, "CPU limit in cores. Default 0.25."],
+              [<code>disk</code>, "Disk limit in MB. Default 512."],
+              [<code>health_check_path</code>, "The path AWID requests to decide whether the container is healthy. Default /health."],
+              [<code>dockerfile</code>, "Optional. The Dockerfile to build when it is not ./Dockerfile. It must be inside the project folder."],
+              [<code>[build.args]</code>, "Optional build-time values (not secrets), passed to docker build as --build-arg, for example NEXT_PUBLIC_* and VITE_*. They are compiled into your app, so changing one needs a new push."],
+              [<code>build_secrets</code>, "Optional list of names. Each is read from your shell's environment and given to the build as a BuildKit secret that your Dockerfile mounts with the same id: it never enters the image or its history."],
+              [<code>[env]</code>, "Optional and still supported: the deployment's COMPLETE set of runtime variables. A push with one asks before it removes variables it does not list (see Updates)."],
+            ]} />
+          </>
+        ),
+      },
+      {
+        id: "detection",
+        title: "Project detection",
+        body: (
+          <>
+            <p>These projects get a generated Dockerfile that runs as a non-root user and listens on the port written in <code>awid.toml</code>:</p>
+            <Ref head={["Project", "What is generated"]} rows={[
+              ["Next.js", "Standalone output when the project has it, otherwise next start. NEXT_PUBLIC_* names become build arguments."],
+              ["Node.js servers (Express, Fastify, Koa, NestJS ...)", "A build stage, production dependencies only, run with node. npm, pnpm and yarn."],
+              ["Vite, Create React App, Vue CLI, Angular, static sites", "Built, then served by non-root nginx on port 8080, with single-page-app routing."],
+              ["ASP.NET Core, Blazor (server and WebAssembly)", "dotnet publish, run on the matching ASP.NET image as the image's non-root user. Blazor WebAssembly is served by nginx."],
+              ["FastAPI, Flask, Django", "Dependencies from requirements.txt (or a pyproject.toml with a [project] section) in a virtual environment; run with uvicorn (FastAPI) or gunicorn (Flask, Django) as a non-root user."],
+              ["Go", "A static binary (CGO disabled) in a Go image, run from distroless as the nonroot user."],
+              ["Spring Boot, Quarkus (Maven or Gradle)", "Built with a JDK (your wrapper when you have one), run on a JRE as a non-root user. Java declares 512 MB, the platform maximum."],
+              ["Laravel, Symfony", "composer install in a build stage; Apache (php:apache) as www-data on port 8080 with the document root at public/. Needs APP_KEY or APP_SECRET at run time."],
+              ["Ruby on Rails", "Gems in deployment mode, assets precompiled when the app has them, the Rails server as a non-root user. Needs SECRET_KEY_BASE at run time; migrations are not run for you."],
+            ]} />
+            <p>Nuxt, SvelteKit, Astro, Remix, Angular server rendering and projects of other kinds (plain Java, PHP, Python or Ruby without one of the frameworks above) are recognised and explained, but have no generator: bring your own Dockerfile and AWID uses it. When AWID cannot tell two technologies apart, or the folder is a monorepo or holds projects only in sub-folders, it says so and creates nothing.</p>
+            <p>The health path must answer with a success status or an update is rolled back. For an API without a home page, add a route such as <code>/health</code>: AWID never edits your code.</p>
+          </>
+        ),
+      },
+      {
+        id: "environment",
+        title: "Environment variables",
+        body: (
+          <>
+            <Cmd>{`awid deploy env list\nawid deploy env set DATABASE_URL\nawid deploy env set LOG_LEVEL=debug\nawid deploy env remove OLD_KEY`}</Cmd>
+            <p>Each variable is <strong>secret</strong> or <strong>plain</strong>. Secret values are never shown, by the CLI or the dashboard: they can only be replaced or removed. Names that look like credentials, and any name AWID is unsure about, default to secret; override with <code>--secret</code> or <code>--plain</code>. A secret becomes plain only when you enter its value again.</p>
+            <p>Values never travel on the command line: <code>env set NAME</code> asks at a hidden prompt, or use <code>--stdin</code>, <code>--from-env</code> or <code>--from-file .env.production</code>. <code>NAME=VALUE</code> is accepted only for a plain variable.</p>
+            <p><strong>Saving restarts the deployment once</strong>, however many variables change, and the new version has 45 seconds to pass its health check; if it does not, the previous version and its previous variables are restored. The CLI asks before it applies (<code>--yes</code> to skip), and the dashboard shows the same on the deployment's page.</p>
+            <Note>Values compiled into browser code at build time (<code>NEXT_PUBLIC_*</code>, <code>VITE_*</code>) are not runtime variables: put them under <code>[build.args]</code> in awid.toml and push again.</Note>
+          </>
+        ),
+      },
+      {
+        id: "commands",
+        title: "Commands",
+        body: (
+          <Ref head={["Command", "What it does"]} rows={[
+            [<code>awid deploy list</code>, "Lists your active deployments."],
+            [<code>awid deploy create --name &lt;name&gt; --image &lt;ref&gt;</code>, "Creates a deployment from an image that is already in your registry namespace."],
+            [<code>awid deploy status [&lt;id&gt;]</code>, "Shows a deployment's status. Without an id it uses the name in awid.toml."],
+            [<code>awid deploy logs &lt;id&gt; [--tail &lt;n&gt;]</code>, "Prints the last log lines (100 by default, at most 5000)."],
+            [<code>awid deploy restart [&lt;id&gt;]</code>, "Replaces the container with a new one from the same image and settings. Environment variables are kept."],
+            [<code>awid deploy delete &lt;id&gt;</code>, "Stops and removes the deployment. It prints Deployment deleted. only when the platform has confirmed it."],
+            [<code>awid deploy init</code>, "Recognises the project and writes awid.toml, a Dockerfile and a .dockerignore (--print shows them without writing, --tech chooses between candidates, --regenerate refreshes unedited generated files, --toml-only writes only awid.toml)."],
+            [<code>awid deploy env list|set|remove</code>, "Manages the runtime environment variables. Saving restarts the deployment once. See Environment variables."],
+            [<code>awid deploy push</code>, "Builds, pushes and deploys (or updates) from awid.toml."],
+            [<code>awid deploy registry status</code>, "Shows your registry namespace and any active push credential."],
+            [<code>awid deploy registry revoke</code>, "Revokes your active push credential now."],
+          ]} />
+        ),
+      },
+      {
+        id: "updates",
+        title: "Updates",
+        body: (
+          <>
+            <p>Pushing again updates the same deployment: its id, name and address stay the same. The container is replaced, so the app is briefly unavailable. If the new version cannot start, or does not answer its health path with a success status within 45 seconds, AWID restores the previous version and the command says so. While the new version is being checked it can already receive requests, so a version that fails its health check may answer some of them before the previous one returns.</p>
+            <p>An update can take a minute or more. If the answer is lost, <code>awid deploy push</code> checks the deployment's status instead of sending the update again; do not push again while the status is <code>updating</code>.</p>
+            <Note>An awid.toml without an <code>[env]</code> section leaves the deployment's variables as they are. One WITH an <code>[env]</code> section states the complete set: before the build, the push names exactly the variables it would remove and goes on only after you type yes, or with <code>--allow-env-removal</code> in a script. Nothing is removed silently. Variables set this way are all secret.</Note>
+          </>
+        ),
+      },
+      {
+        id: "status",
+        title: "Statuses",
+        body: (
+          <Ref head={["Status", "Meaning"]} rows={[
+            [<code>starting</code>, "The container is starting and has not passed its health check yet."],
+            [<code>running</code>, "Running normally."],
+            [<code>updating</code>, "An update is in progress. Do not push again until it ends."],
+            [<code>failed</code>, "Not working. See the last error and the logs. If an update failed, the previous version is restored or being restored."],
+            [<code>crashlooping</code>, "It keeps stopping and is no longer restarted automatically. Read the logs, then push a fixed version."],
+            [<code>stopped</code>, "Stopped."],
+            [<code>deleting</code>, "Being deleted; this finishes by itself."],
+          ]} />
         ),
       },
     ],

@@ -91,13 +91,22 @@ public sealed class FakeHealthProbe : HttpMessageHandler
     public HashSet<string> Unhealthy { get; } = [];
     public bool AllUnhealthy { get; set; }
     public List<string> Probed { get; } = [];
+    public List<string> Paths { get; } = [];
     public TimeSpan Latency { get; set; }
+
+    /// <summary>The first this many probes (of any address) are answered 503, whatever else is set: an application that needs a moment to come up.</summary>
+    public int FailFirst { get; set; }
+
+    /// <summary>Called with the probed URL, before the answer is chosen (a test uses it to change the world while a probe is in flight).</summary>
+    public Action<Uri>? OnProbe { get; set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        lock (Probed) Probed.Add(request.RequestUri!.Host);
+        int number;
+        lock (Probed) { Probed.Add(request.RequestUri!.Host); number = Probed.Count; Paths.Add(request.RequestUri.PathAndQuery); }
+        OnProbe?.Invoke(request.RequestUri!);
         if (Latency > TimeSpan.Zero) await Task.Delay(Latency, ct);
-        var down = AllUnhealthy || Unhealthy.Contains(request.RequestUri!.Host);
+        var down = AllUnhealthy || Unhealthy.Contains(request.RequestUri!.Host) || number <= FailFirst;
         return new HttpResponseMessage(down ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
     }
 }

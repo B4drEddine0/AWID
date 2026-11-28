@@ -6,9 +6,15 @@ namespace Awid.Cli.Deploy;
 /// Implements all <c>awid deploy</c> subcommands:
 /// <c>list</c>, <c>create</c>, <c>status</c>, <c>delete</c>, <c>logs</c>, <c>init</c>, <c>push</c>.
 /// </summary>
-public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettings settings,
-    string? workingDirectory = null, IDockerRunner? docker = null, Func<string, string?>? environment = null, string? temporaryRoot = null, PushTiming? timing = null)
+public sealed partial class DeployCommand(TextWriter output, TextWriter error, CliSettings settings,
+    string? workingDirectory = null, IDockerRunner? docker = null, Func<string, string?>? environment = null, string? temporaryRoot = null, PushTiming? timing = null,
+    TextReader? input = null, bool? interactive = null)
 {
+    // Prompts ("which project is this?") need a person: the input is the console unless a test supplies one, and a redirected or absent input is never prompted.
+    private readonly TextReader _input = input ?? Console.In;
+    private readonly bool _interactive = interactive ?? (input is not null || !Console.IsInputRedirected);
+    private readonly bool _customInput = input is not null;
+
     // The seams of 'awid deploy push': tests supply a fake docker, the process environment, a temp folder and the waiting times.
     private readonly IDockerRunner _docker = docker ?? new ProcessDockerRunner();
     private readonly Func<string, string?> _environment = environment ?? Environment.GetEnvironmentVariable;
@@ -34,13 +40,24 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
                                                   awid.toml in the current directory
           awid deploy logs <id>                   Print recent log output (last 100 lines)
                            [--tail <n>]           Number of lines to show (default 100, max 5000)
+          awid deploy restart [<id>]              Restart a deployment (a new container from the same image and settings).
+                                                  Without an id: the deployment named in awid.toml in the current directory.
+                                                  Also for one that stopped or keeps crashing. Its environment variables are kept.
           awid deploy delete <id>                 Stop and remove a deployment
-          awid deploy init [--name <name>]        Create an awid.toml in the current directory
-                           [--image <repo>]       Image repository base (e.g. myregistry.azurecr.io/<your-user-id>/my-app)
+          awid deploy env list|set|remove         Manage a deployment's runtime environment variables (see 'awid deploy env')
+          awid deploy init [--name <name>]        Recognise the project in the current directory and write awid.toml, plus a
+                                                  Dockerfile and .dockerignore unless it has them. Only creates files.
+                           [--image <repo>]       Image repository base (e.g. myregistry.azurecr.io/<your-user-id>/my-app); default: yours, when logged in
+                           [--tech <name>]        Choose a technology when AWID cannot decide
+                           [--print]              Show what would be written, write nothing
+                           [--regenerate]         Refresh generated files you have not edited
+                           [--toml-only]          Write only awid.toml
           awid deploy push [--tag <tag>]          Build, push, and deploy using awid.toml: creates the deployment the
                                                   first time, updates the SAME deployment (id and URL) afterwards
                            [--build-arg K=V]      Pass a Docker build argument (repeatable)
                            [--no-cache]           Disable Docker build cache
+                           [--build-secret NAME]  Give the build a BuildKit secret read from your environment (repeatable)
+                           [--allow-env-removal]  Allow an [env] section to remove variables it does not list (scripts)
           awid deploy registry status             Show your registry namespace, access and any active push credential
           awid deploy registry revoke             Revoke your active push credential now
 
@@ -64,12 +81,15 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
           * no deployment of that name yet: the first push creates it;
           * one exists: every later push updates THAT deployment in place. Its id, name and URL
             stay the same; the container is replaced with the new image and settings (a brief
-            interruption), and if the new version cannot start the previous one is restored;
+            interruption), and if the new version cannot start or does not pass its health check within 45 seconds the previous one is restored;
           * several have that name: nothing is pushed and nothing is created (delete the extra
             ones first).
         A deployment's name cannot be changed: to use another name, create a new deployment.
-        The new settings (port, memory, cpu, disk, health_check_path, env) come from awid.toml
-        and replace the old ones.
+        The new settings (port, memory, cpu, disk, health_check_path) come from awid.toml and
+        replace the old ones. Environment variables are different, because their values cannot be
+        read back: an awid.toml WITH an [env] section (or --env) states the deployment's complete
+        set, which replaces the old one (an empty [env] removes them all); an awid.toml WITHOUT
+        an [env] section leaves the deployment's variables exactly as they are.
 
         An update can take a minute or more (image pull, restart). If the platform does not answer
         in time or the connection drops, the update may still be running: 'awid deploy push' then
@@ -82,6 +102,9 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
         Docker login and credential helpers are not touched), and is revoked as soon as the push
         is done. Only one such credential can exist at a time; if an earlier push was interrupted,
         'awid deploy registry revoke' removes it.
+
+        Where the platform issues no registry credential ('awid deploy registry status' says so),
+        the push uses your own Docker login for the registry instead.
         """;
 
     public async Task<int> RunAsync(CommandLine command, CancellationToken ct)
@@ -106,7 +129,9 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
                 "status" => await StatusAsync(rest, ct),
                 "logs" => await LogsAsync(rest, ct),
                 "delete" => await DeleteAsync(rest, ct),
-                "init" => InitAsync(rest),
+                "restart" => await RestartAsync(rest, ct),
+                "init" => await InitAsync(rest, ct),
+                "env" => await EnvAsync(rest, ct),
                 "push" => await PushAsync(rest, ct),
                 "registry" => await RegistryAsync(rest, ct),
                 _ => Usage($"Unknown deploy subcommand '{subcommand}'. Run 'awid deploy --help'."),
@@ -152,6 +177,9 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
                 break;
             case "delete":
                 error.WriteLine("The deployment may or may not have been deleted. Check 'awid deploy status <id>'; asking again is safe, a delete can be repeated.");
+                break;
+            case "restart":
+                error.WriteLine("The deployment may or may not have been restarted, and it was not restarted again. Check 'awid deploy status <id>' until it no longer shows 'updating'.");
                 break;
             case "push":
                 error.WriteLine("The push was stopped; nothing was sent again. Check 'awid deploy status', then run 'awid deploy push' again: it looks the deployment up by name and updates it instead of creating another.");
@@ -462,40 +490,171 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
         }
     }
 
-    // ---- init -------------------------------------------------------------------------
+    // ---- restart ----------------------------------------------------------------------
 
-    private int InitAsync(CommandLine command)
+    private async Task<int> RestartAsync(CommandLine command, CancellationToken ct)
     {
-        var cwd = Cwd;
-        var tomlPath = Path.Combine(cwd, AwidToml.FileName);
+        // Like an update, a restart replaces the container (the image is already pulled, but the platform still starts and health-checks the new one): it gets the update's longer wait.
+        var client = BuildClient(command, _timing.UpdateRequestTimeout);
+        if (client is null) return ExitCodes.Error;
 
-        if (File.Exists(tomlPath))
+        try
         {
-            error.WriteLine($"awid.toml already exists in this directory: {tomlPath}");
-            error.WriteLine("Delete it and run 'awid deploy init' again to start fresh.");
+            string id;
+            if (command.Positionals.Count > 0)
+            {
+                id = command.Positionals[0];
+            }
+            else
+            {
+                // No id: the deployment named in awid.toml.
+                string name;
+                try
+                {
+                    var toml = AwidToml.TryLoad(Cwd);
+                    if (toml is null || string.IsNullOrEmpty(toml.Name))
+                        return Usage("Usage: awid deploy restart [<deployment-id>]\nWithout an id, run it in a folder with an awid.toml that has a 'name'.");
+                    name = toml.Name;
+                }
+                catch (FormatException ex)
+                {
+                    error.WriteLine($"Error reading awid.toml: {ex.Message}");
+                    return ExitCodes.Error;
+                }
+
+                var (single, all) = DeployApiClient.FindByName(await client.ListAsync(ct), name);
+                if (all.Count == 0)
+                {
+                    error.WriteLine($"No deployment named '{name}' (the name in awid.toml). Run 'awid deploy push' to create it, or 'awid deploy list' to see yours.");
+                    return ExitCodes.Error;
+                }
+
+                if (single is null)
+                {
+                    ReportAmbiguous(name, all);
+                    return ExitCodes.Error;
+                }
+
+                id = single.DeploymentId;
+            }
+
+            output.WriteLine($"Restarting deployment '{id}'...");
+            var restarted = await client.RestartAsync(id, ct);
+
+            // The platform must have answered for THE deployment we meant.
+            if (!string.Equals(restarted.DeploymentId, id, StringComparison.Ordinal))
+            {
+                error.WriteLine($"The platform answered for a different deployment ({restarted.Name}, {restarted.DeploymentId}) than the one that was restarted ({id}). Check 'awid deploy list'.");
+                return ExitCodes.Error;
+            }
+
+            PrintUpdated("Deployment restarted!", restarted);
+            output.WriteLine();
+            output.WriteLine($"The new container is starting. Run 'awid deploy logs {restarted.DeploymentId}' to tail the logs.");
+            return ExitCodes.Success;
+        }
+        catch (UpdateOutcomeUnknownException ex)
+        {
+            // Not sent again: the restart may be running, may have finished or may have been rolled back.
+            error.WriteLine($"No confirmation from the platform: {ex.Message}");
+            error.WriteLine("The restart was sent and may still be running. It will NOT be sent again. Check 'awid deploy status' until it no longer shows 'updating'.");
             return ExitCodes.Error;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            error.WriteLine("Interrupted. The restart was already sent and may still be running; it was not stopped and it will not be sent again.");
+            error.WriteLine("Check 'awid deploy status' before you restart again.");
+            return ExitCodes.Error;
+        }
+        catch (DeployException ex)
+        {
+            error.WriteLine($"Error: {ex.Message}");
+            return ExitCodes.Error;
+        }
+    }
 
-        var name = command.Get("name") ?? Path.GetFileName(cwd).ToLowerInvariant().Replace('_', '-');
-        // Sanitize to valid deployment name characters
-        name = new string(name.Select(c => char.IsLetterOrDigit(c) || c == '-' ? char.ToLower(c) : '-').ToArray());
-        if (name.Length < 3) name = "my-app";
+    private static readonly System.Text.RegularExpressions.Regex BuildArgName = new(@"^[A-Za-z_][A-Za-z0-9_]{0,254}\z");
 
-        // Upper case on purpose: the server only accepts lower-case repositories, so a placeholder that was never edited is rejected, not pushed somewhere by accident.
-        var image = command.Get("image") ?? $"YOUR_REGISTRY.azurecr.io/YOUR_USER_ID/{name}";
+    /// <summary>
+    /// True for a path that is rooted by the rules of ANY platform: <c>/x</c>, <c>\x</c> and <c>\\server\share</c>, or a drive (<c>C:\x</c>, <c>C:x</c>). awid.toml is a portable file, committed
+    /// from one operating system and read on another (a Windows developer's <c>C:\...</c> in a Linux CI job): <see cref="Path.IsPathRooted(string)"/> only knows the rules of the machine it runs on,
+    /// and on Linux would take <c>C:\Windows\win.ini</c> for an odd relative file name. A <c>dockerfile</c> that is rooted anywhere is never "inside the project folder".
+    /// </summary>
+    internal static bool IsRootedOnAnyPlatform(string path) =>
+        path.StartsWith('/') || path.StartsWith('\\') || (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':');
 
-        var template = AwidToml.Template(name, image);
-        File.WriteAllText(tomlPath, template);
+    /// <summary>Why the build inputs in awid.toml and on the command line cannot be used, or null. Nothing has been built or sent anywhere yet.</summary>
+    private string? BuildInputProblem(AwidToml toml, IReadOnlyList<string> buildArgs, bool allowCredentialBuildArgs)
+    {
+        if (toml.Dockerfile is not null)
+        {
+            // Relative, inside the project folder, and there: the build context is the project folder, and a path that leaves it would build somebody else's file.
+            var full = Path.GetFullPath(Path.Combine(Cwd, toml.Dockerfile));
+            var root = Path.GetFullPath(Cwd).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (IsRootedOnAnyPlatform(toml.Dockerfile) || Path.IsPathRooted(toml.Dockerfile) || !full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                return $"awid.toml 'dockerfile' must be a path inside the project folder (got '{toml.Dockerfile}').";
+            if (!File.Exists(full))
+                return $"The Dockerfile named in awid.toml ('{toml.Dockerfile}') does not exist. Create it, fix the path, or remove the 'dockerfile' line to use ./Dockerfile.";
+        }
 
-        output.WriteLine($"Created {AwidToml.FileName}");
-        output.WriteLine();
-        output.WriteLine($"  name  = \"{name}\"");
-        output.WriteLine($"  image = \"{image}\"");
-        output.WriteLine();
-        output.WriteLine("Edit awid.toml to configure your deployment, then run:");
-        output.WriteLine("  awid deploy push    # build, push, and deploy (the first push creates it; later pushes update it in place)");
-        output.WriteLine("  awid deploy status  # the deployment named in awid.toml");
-        return ExitCodes.Success;
+        foreach (var arg in buildArgs)
+        {
+            var name = arg.Contains('=') ? arg[..arg.IndexOf('=')] : arg;
+            if (!BuildArgName.IsMatch(name))
+                return $"Build argument name '{name}' is not valid (letters, digits and '_', not starting with a digit).";
+            if (allowCredentialBuildArgs || !Init.SecretNames.IsCredentialBuildArg(name)) continue;
+
+            var published = Init.SecretNames.IsPublicBuildPrefix(name)
+                ? $"'{name}' starts with a public prefix, so its value would be compiled into the code every visitor downloads. "
+                : "";
+            return $"Build argument '{name}' looks like a credential. {published}Build arguments are recorded in the image's history, so anyone who can pull the image can read the value.\n" +
+                   "  - If the app needs it WHEN IT RUNS: set it as a runtime variable (awid deploy env set), not as a build argument.\n" +
+                   "  - If only the BUILD needs it (a private package registry token): BuildKit secrets, which keep it out of the image, arrive in a later AWID version.\n" +
+                   "  - To pass it anyway, add --allow-secret-build-arg (not recommended).";
+        }
+        return null;
+    }
+
+    /// <summary>Why the build secrets cannot be used, or null. Names only: a value is never printed.</summary>
+    private string? BuildSecretProblem(AwidToml toml, IReadOnlyList<string> secrets, IReadOnlyList<string> buildArgs)
+    {
+        if (secrets.Count == 0) return null;
+        var argNames = buildArgs.Select(a => a.Contains('=') ? a[..a.IndexOf('=')] : a).ToHashSet(StringComparer.Ordinal);
+        string? dockerfileText = null;
+        try { dockerfileText = File.ReadAllText(Path.Combine(Cwd, toml.Dockerfile ?? "Dockerfile")); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
+        foreach (var name in secrets)
+        {
+            if (!BuildArgName.IsMatch(name)) return $"Build secret name '{name}' is not valid (letters, digits and '_', not starting with a digit).";
+            if (argNames.Contains(name)) return $"'{name}' is both a build argument and a build secret. A build argument is recorded in the image history: remove it from [build.args] / --build-arg.";
+            if (toml.Env.ContainsKey(name)) return $"'{name}' is both a build secret and an [env] variable. Keep it as one or the other.";
+            if (string.IsNullOrEmpty(_environment(name)))
+                return $"Build secret '{name}' is not set in this shell, so the build cannot read it. Set it in the environment of the command (for example from your CI's secret store) and run the push again. Nothing was built or sent.";
+            if (dockerfileText is not null && !dockerfileText.Contains($"id={name}", StringComparison.Ordinal))
+                return $"The Dockerfile never mounts the build secret '{name}'. Add 'RUN --mount=type=secret,id={name} ...' where the build needs it, or remove it from build_secrets. Nothing was built or sent.";
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Warns (never blocks) about files that look like credentials and that the build context would still contain: whatever a <c>COPY . .</c> in the Dockerfile copies ends up in
+    /// the image layers. The usual cure is a <c>.dockerignore</c> entry.
+    /// </summary>
+    private void WarnAboutSecretFilesInContext(AwidToml toml)
+    {
+        try
+        {
+            var ignore = Init.DockerIgnore.Load(Cwd, toml.Dockerfile ?? "Dockerfile");
+            var files = ignore.SecretFilesInContext(Cwd);
+            if (files.Count == 0) return;
+            error.WriteLine("Warning: these files look like credentials and are part of the Docker build context (a 'COPY . .' would put them in the image):");
+            foreach (var file in files) error.WriteLine($"    {file}");
+            error.WriteLine("  Add them to .dockerignore if the image does not need them.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A warning is never worth failing a push for.
+        }
     }
 
     // ---- push -------------------------------------------------------------------------
@@ -537,9 +696,44 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
 
         var tag = command.Get("tag") ?? "latest";
         var noCache = command.Has("no-cache");
-        var buildArgs = command.GetAll("build-arg");
+        var buildArgs = toml.BuildArgs.Select(kv => $"{kv.Key}={kv.Value}").Concat(command.GetAll("build-arg")).ToList();
+        if (BuildInputProblem(toml, buildArgs, command.Has("allow-secret-build-arg")) is { } buildProblem)
+        {
+            error.WriteLine(buildProblem);
+            return ExitCodes.Error;
+        }
 
         var imageWithTag = $"{toml.Image}:{tag}";
+
+        // Build SECRETS (a private package registry token, say): never a build argument, never in the image or its history. BuildKit reads each from THIS shell's environment while it builds.
+        var buildSecrets = toml.BuildSecrets.Concat(command.GetAll("build-secret")).Distinct(StringComparer.Ordinal).ToList();
+        if (BuildSecretProblem(toml, buildSecrets, buildArgs) is { } secretProblem)
+        {
+            error.WriteLine(secretProblem);
+            return ExitCodes.Error;
+        }
+
+        // The environment this push states, decided before anything is built: awid.toml's [env] with --env on top.
+        var envVars = new Dictionary<string, string>(toml.Env, StringComparer.Ordinal);
+        foreach (var envEntry in command.GetAll("env"))
+        {
+            var idx = envEntry.IndexOf('=');
+            if (idx <= 0)
+            {
+                // Do not echo the entry — it may contain the secret value.
+                error.WriteLine("--env values must be in KEY=VALUE format (the key name is missing).");
+                return ExitCodes.Error;
+            }
+
+            envVars[envEntry[..idx]] = envEntry[(idx + 1)..];
+        }
+
+        // Environment variables are sent only when the project says what they are: an awid.toml with an [env] section (even an empty one) or --env on the command line is the
+        // deployment's COMPLETE set, which replaces what it has. Without either, nothing is sent and the deployment keeps the variables it already has (a first push has none).
+        var sendEnvironment = toml.HasEnvSection || command.GetAll("env").Count > 0;
+        var approvedRemovals = new HashSet<string>(StringComparer.Ordinal);
+        if (command.GetAll("env").Count > 0)
+            error.WriteLine("Note: --env puts values on the command line (shell history, process list). Prefer 'awid deploy env set NAME', which asks for the value without echoing it.");
 
         var registryClient = BuildRegistryClient(command);
         if (registryClient is null) return ExitCodes.Error;
@@ -580,12 +774,23 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
             return ExitCodes.Error;
         }
 
+        // An [env] section would REMOVE the variables it does not list: said exactly, and only done with explicit consent. Before the build: a refusal should not cost one.
+        if (!EnvironmentRemovalAllowed(command, existing, envVars.Keys.ToList(), sendEnvironment, approvedRemovals)) return ExitCodes.Error;
+
         // ---- docker build (the user's own Docker environment, unchanged) --------------------------------------
         // --platform linux/amd64: AWID hosts are Linux x86_64; cross-compilation is intentional.
         output.WriteLine($"Building {imageWithTag} for linux/amd64...");
 
+        WarnAboutSecretFilesInContext(toml);
         var buildArgList = new List<string> { "build", "--platform", "linux/amd64" };
+        if (toml.Dockerfile is not null) { buildArgList.Add("-f"); buildArgList.Add(toml.Dockerfile); }
         if (noCache) buildArgList.Add("--no-cache");
+        foreach (var secretName in buildSecrets)
+        {
+            // id=NAME,env=NAME: docker reads the value from its own environment. The value is never on the command line.
+            buildArgList.Add("--secret");
+            buildArgList.Add($"id={secretName},env={secretName}");
+        }
         foreach (var arg in buildArgs)
         {
             // Each --build-arg is two tokens; ArgumentList handles quoting for values with spaces.
@@ -640,26 +845,18 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
         output.WriteLine();
 
         // ---- create deployment --------------------------------------------------
-        // Merge env from toml then CLI --env overrides
-        var envVars = new Dictionary<string, string>(toml.Env, StringComparer.Ordinal);
-        foreach (var envEntry in command.GetAll("env"))
-        {
-            var idx = envEntry.IndexOf('=');
-            if (idx <= 0)
-            {
-                // Do not echo the entry — it may contain the secret value.
-                error.WriteLine("--env values must be in KEY=VALUE format (the key name is missing).");
-                return ExitCodes.Error;
-            }
-
-            envVars[envEntry[..idx]] = envEntry[(idx + 1)..];
-        }
-
         // The decision is made HERE, from what exists now: the build and push took a while, and another push (or a delete) may have happened meanwhile.
         (found, existing) = await FindExistingAsync(client, toml.Name, ct);
         if (!found)
         {
             error.WriteLine($"The image was pushed ({imageRef}); run 'awid deploy push' again to deploy it.");
+            return ExitCodes.Error;
+        }
+
+        // Variables added (in the dashboard, or by another push) while this one was building are removed by an [env] section too: they need the same consent.
+        if (!EnvironmentRemovalAllowed(command, existing, envVars.Keys.ToList(), sendEnvironment, approvedRemovals))
+        {
+            error.WriteLine($"The image was pushed ({imageRef}); fix awid.toml or pass --allow-env-removal, then run 'awid deploy push' again.");
             return ExitCodes.Error;
         }
 
@@ -672,7 +869,13 @@ public sealed class DeployCommand(TextWriter output, TextWriter error, CliSettin
             CpuCores = toml.CpuCores,
             DiskMb = toml.DiskMb,
             HealthCheckPath = toml.HealthCheckPath,
-            EnvVars = envVars,
+            EnvVars = sendEnvironment ? envVars : null,
+            // Names only, so the dashboard can show what the image was built with: the values stay on this machine.
+            BuildVariables = new BuildVariablesDto
+            {
+                Args = [.. buildArgs.Select(a => a.Contains('=') ? a[..a.IndexOf('=')] : a).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                Secrets = [.. buildSecrets.Order(StringComparer.Ordinal)],
+            },
         };
 
         if (existing is not null)

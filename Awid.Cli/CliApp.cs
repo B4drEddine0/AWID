@@ -414,7 +414,8 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
 /// <summary>Minimal parser: positionals plus <c>--name value</c> and <c>--flag</c> options.</summary>
 public sealed class CommandLine
 {
-    private static readonly HashSet<string> Flags = ["https", "paste", "no-browser", "anonymous", "help"];
+    private static readonly HashSet<string> Flags =
+        ["https", "paste", "no-browser", "anonymous", "help", "no-cache", "yes", "print", "regenerate", "allow-secret-build-arg", "allow-env-removal", "secret", "plain", "stdin", "from-env", "toml-only", "dry-run"];
     // Multimap: options may appear more than once (e.g. --env KEY=VALUE --env KEY2=VALUE2)
     private readonly Dictionary<string, List<string?>> _options = new(StringComparer.Ordinal);
 

@@ -1,0 +1,32 @@
+[Unit]
+Description=AWID Deploy key ring backup (tar, GPG encryption to the key ring's own public key, local copy, off-host upload)
+Documentation=file:///usr/local/sbin/awid-db-backup.sh
+After=network-online.target
+Wants=network-online.target
+OnFailure=awid-keyring-backup-failed.service
+
+# The same script as the database backup (deploy-vm/awid-db-backup.sh) with AWID_BACKUP_KIND=keyring. It protects the Data Protection key ring that opens the tenants' environment
+# variables: without it a restored database holds environments nobody can read. The settings (the fingerprint of a SECOND public key, not the database backup's) are in
+# /etc/awid/keyring-backup.env; see deploy-vm/keyring-backup.env.example and docs/deploy-operations.md, section 4b.
+
+[Service]
+Type=oneshot
+Environment=AWID_BACKUP_KIND=keyring
+EnvironmentFile=/etc/awid/keyring-backup.env
+ExecStart=/usr/local/sbin/awid-db-backup.sh
+User=root
+# Sandbox. It reads the key ring directory (/var/lib is read-only here, which is all it needs), the instance metadata address and Azure Blob Storage over HTTPS, and it
+# writes only its own backup directory and its GPG home (which holds the PUBLIC key only: gpg keeps its trust database there). No Docker socket is needed.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/awid-keyring /etc/awid/backup-gpg-keyring
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+TimeoutStartSec=20min

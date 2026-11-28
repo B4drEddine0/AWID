@@ -29,14 +29,14 @@ Not covered by any of the above: real Docker 29, real ACR, real systemd, real XF
 * Durable orphan cleanup: Runtime `GET /deployments`, Deploy sweep (unknown deployments are logged, never auto-removed).
 * Crash/restart recovery: Runtime adopts running containers from labels; Deploy restarts DB-wanted stopped deployments (bounded, 503/409 not counted, delete re-asserted).
 * Image storage: per-image and total limits, conservative tenant-only garbage collector with retention, pull grace, in-flight-pull guard, never-forced removal.
-* `GET /diagnostics`; verified atomic database backup script and units (not installed); `docs/deploy-operations.md` (install order, upgrade, rollback, restore, DR, monitoring, Caddy/certificates, capacity sizing, gates).
+* `GET /diagnostics`; verified database backup script and units (installed and verified on the Deploy VM 2026-11-25); `docs/deploy-operations.md` (install order, upgrade, rollback, restore, DR, monitoring, Caddy/certificates, capacity sizing, gates).
 
 ## 3. Prioritised remaining risks
 
 **Blockers (admission cannot start until closed):** all gates G1–G10 below.
 
 **High**
-1. **R-ENV** — tenant environment variables are stored in **plain text** in the Deploy database (`EnvVarsJson`) and therefore in every backup. Needs a key-management decision (see section 5).
+1. **R-ENV** — tenant environment variables were stored in plain text in the Deploy database (`EnvVarsJson`) and therefore in every backup. **Mitigated in the repository (2026-11-25, not yet released or deployed):** they are encrypted at rest with a Data Protection key ring in a host directory (`/var/lib/awid-deploy/keys`), and old rows are rewritten at the first start. Open: the key ring's backup and custody (separate from the database dumps), whether to wrap it with a Key Vault key, and that dumps taken before the first start still hold clear text (see section 5 and `docs/deploy-operations.md`, "Environment variable protection").
 2. **R-SUPPLY** — images are digest-pinned and namespace-restricted per owner, but there is no signature verification and no vulnerability scanning; the Runtime pulls with one shared registry credential.
 3. **R-DR** — a restored backup resurrects deployments deleted after it was taken (the DB is the authority for "wanted"); no off-host backup exists; the Data Protection key ring is not backed up.
 4. **R-MON** — no monitoring stack: only journal signals and `/diagnostics`; no metrics, log shipping, external probe or disk alert.
@@ -70,7 +70,7 @@ Not covered by any of the above: real Docker 29, real ACR, real systemd, real XF
 1. **Image-storage numbers and cost:** `MaxImageSizeMb`, `MaxTotalImageStorageMb`, `ImageRetention` — they set the disk size you pay for. Alternatives: (a) small shared budget + aggressive GC (cheapest, more re-pulls), (b) budget = N × typical image, 24 h retention (default mechanism), (c) dedicated image disk.
 2. **Capacity limits** (tenants, memory, CPU, disk) after sizing the VM.
 3. **BusyBox digest** for the quota self-test (operator pre-pulls an official digest; none invented).
-4. **Env-var protection:** (a) encrypt `EnvVarsJson` with a key from systemd credentials/Key Vault (recommended; needs key backup/rotation design), (b) pass secrets via a secret store reference instead of values, (c) accept and document the risk (not recommended).
+4. **Env-var protection:** (a) encrypt `EnvVarsJson` with a key from systemd credentials/Key Vault (recommended; needs key backup/rotation design) -- **implemented in the repository on 2026-11-25 as option (a) with the key ring in a host directory and no Key Vault wrap; what remains to decide is the key ring's off-host backup and custody and whether to add the Key Vault wrap**, (b) pass secrets via a secret store reference instead of values, (c) accept and document the risk (not recommended).
 5. **Supply chain:** (a) ACR content trust/Notation signature verification before pull, (b) Defender/Trivy scan gate at push, (c) digest pinning only (current).
 6. **Token scopes** for CLI tokens (deploy-only scope vs unscoped).
 7. **Off-host backup target** and encryption/key custody; whether to automate the post-restore "mark deleted" reconciliation.

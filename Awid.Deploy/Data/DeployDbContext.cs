@@ -22,6 +22,13 @@ public sealed class DeployDbContext(DbContextOptions<DeployDbContext> options) :
 
             // Index for per-user queries (list, count-for-limit)
             e.HasIndex(d => new { d.UserId, d.StoppedAt });
+
+            // A user cannot have two ACTIVE deployments with one name (the name is the address). A deleted deployment (StoppedAt set) frees its name at once. The same
+            // rule is checked under the per-user lock in TryCreateAsync; this index is what holds for every other writer.
+            e.HasIndex(d => new { d.UserId, d.Name })
+                .IsUnique()
+                .HasFilter("stopped_at IS NULL")
+                .HasDatabaseName("ux_deployments_user_name_active");
         });
     }
 }

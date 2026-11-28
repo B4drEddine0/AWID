@@ -18,7 +18,14 @@ public interface IDeploymentRepository
     /// <summary>The rows for these deployment IDs (those that exist).</summary>
     Task<List<Deployment>> GetByIdsAsync(IReadOnlyCollection<string> deploymentIds, CancellationToken ct);
 
+    /// <summary>
+    /// Inserts the deployment unless the user is at the limit (false). Throws <see cref="DeploymentNameInUseException"/> when the user already has an ACTIVE deployment of that
+    /// name (a deleted one does not count): checked under the same per-user lock as the limit, and enforced by a unique index for anything that gets past it.
+    /// </summary>
     Task<bool> TryCreateAsync(Deployment deployment, int maxDeployments, CancellationToken ct);
+
+    /// <summary>The ACTIVE deployments (of any user) with this name, for the operator: normally none or one, because the Runtime Manager refuses a second tenant on a name.</summary>
+    Task<List<Deployment>> GetActiveByNameAsync(string name, CancellationToken ct);
     Task UpdateStatusAsync(string deploymentId, string status, string? lastError, CancellationToken ct);
 
     /// <summary>Records limits the Runtime Manager verifiably applied (they may be lower than requested); the record then says what is really running.</summary>
@@ -47,8 +54,17 @@ public interface IDeploymentRepository
     /// <paramref name="next"/> as the configuration (intent first, as for a delete: a restart or a recovery during the update starts what was asked for), sets
     /// the status to "updating" and returns the revision token. Refused (see <see cref="UpdateBeginOutcome"/>) for a deployment that does not exist or is
     /// not the user's, is no longer wanted, is still being created, or is already being updated. Of two concurrent calls exactly one starts.
+    /// <para>
+    /// <paramref name="keepEnvironment"/>: the configuration is replaced but the stored environment is NOT; <paramref name="next"/>'s <c>EnvVarsJson</c> is ignored and the row's own is kept,
+    /// read under the row lock (so an environment changed by an update that finished a moment ago is never overwritten with an older copy). <paramref name="next"/> null: a RESTART,
+    /// the whole current configuration is kept (the previous one saved for a rollback is then identical to the new one). <see cref="UpdateBeginResult.Next"/> says what the row holds now.
+    /// </para>
     /// </summary>
-    Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig next, DateTimeOffset at, CancellationToken ct);
+    /// <para>
+    /// <paramref name="environment"/> (with <paramref name="next"/> null): only the environment and its plain/secret flags change; everything else is kept from the row, read under the lock. Refused with
+    /// <see cref="UpdateBeginOutcome.EnvironmentChanged"/> when the row's environment is no longer the one the change was computed from.
+    /// </para>
+    Task<UpdateBeginResult> TryBeginUpdateAsync(string deploymentId, Guid userId, DeploymentConfig? next, DateTimeOffset at, CancellationToken ct, bool keepEnvironment = false, EnvironmentChange? environment = null);
 
     /// <summary>
     /// The update succeeded: the new configuration stays, the saved one is dropped, the status becomes <paramref name="status"/>, the error is cleared and

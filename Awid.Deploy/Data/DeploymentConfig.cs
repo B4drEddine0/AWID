@@ -4,7 +4,8 @@ namespace Awid.Deploy.Data;
 
 /// <summary>
 /// The part of a <see cref="Deployment"/> an update may change: what runs and how. The name (and so the public URL) is NOT part of it, which is how names stay immutable.
-/// Stored as JSON in <see cref="Deployment.PreviousConfigJson"/> while an update is in progress.
+/// Stored as JSON in <see cref="Deployment.PreviousConfigJson"/> while an update is in progress. <see cref="EnvVarsJson"/> is the STORED form of the environment
+/// (see <c>IEnvironmentProtector</c>: protected, or the legacy clear form): it is carried around as it is and opened only where a container is started.
 /// </summary>
 public sealed record DeploymentConfig(
     string ImageRef,
@@ -13,10 +14,12 @@ public sealed record DeploymentConfig(
     double CpuCores,
     int DiskMb,
     string HealthCheckPath,
-    string EnvVarsJson)
+    string EnvVarsJson,
+    string? EnvMetaJson = null,
+    string? BuildVarsJson = null)
 {
     public static DeploymentConfig From(Deployment d) =>
-        new(d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson);
+        new(d.ImageRef, d.Port, d.MemoryMb, d.CpuCores, d.DiskMb, d.HealthCheckPath, d.EnvVarsJson, d.EnvMetaJson, d.BuildVarsJson);
 
     public string ToJson() => JsonSerializer.Serialize(this);
 
@@ -45,9 +48,19 @@ public enum UpdateBeginOutcome
     StillCreating,
     /// <summary>Another update of this deployment has not finished.</summary>
     AlreadyUpdating,
+    /// <summary>An environment change was computed from an environment that is no longer the deployment's (another change finished in between). Nothing was recorded; the caller reads again and retries.</summary>
+    EnvironmentChanged,
 }
+
+/// <summary>
+/// A change of the environment ONLY: the rest of the configuration is whatever the row holds when the update begins. It was computed from <paramref name="ExpectedEnvVarsJson"/> and
+/// <paramref name="ExpectedEnvMetaJson"/> (what the caller read); the repository compares them with the row UNDER ITS LOCK and refuses when they differ, so two saves can never overwrite each other.
+/// </summary>
+public sealed record EnvironmentChange(string ExpectedEnvVarsJson, string? ExpectedEnvMetaJson, string NewEnvVarsJson, string? NewEnvMetaJson);
 
 /// <param name="Outcome">What happened.</param>
 /// <param name="Revision">The token of the begun update (only for <see cref="UpdateBeginOutcome.Started"/>).</param>
 /// <param name="Previous">The configuration that was saved for a rollback (only for <see cref="UpdateBeginOutcome.Started"/>).</param>
-public sealed record UpdateBeginResult(UpdateBeginOutcome Outcome, int Revision = 0, DeploymentConfig? Previous = null);
+/// <param name="Next">The configuration the row now holds and the Runtime Manager must run (only for <see cref="UpdateBeginOutcome.Started"/>). It can differ from what the caller asked for: a kept environment, or a
+/// restart, takes its values from the row as it is under the lock, not from what the caller read earlier.</param>
+public sealed record UpdateBeginResult(UpdateBeginOutcome Outcome, int Revision = 0, DeploymentConfig? Previous = null, DeploymentConfig? Next = null);

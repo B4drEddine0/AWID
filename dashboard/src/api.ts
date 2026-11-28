@@ -34,10 +34,34 @@ export interface Deployment {
    */
   imageRef?: string | null; port?: number | null; memoryMb?: number | null; cpuCores?: number | null; diskMb?: number | null;
   healthCheckPath?: string | null; envVarNames?: string[] | null;
+  /** The NAMES (never values) of the build-time variables the last CLI push reported; null/absent when it reported none. Not runtime variables. */
+  buildVariables?: BuildVariables | null;
 }
+export interface BuildVariables { args: string[]; secrets: string[] }
 export interface CreateDeployment {
   name: string; imageRef: string; port: number; memoryMb: number; cpuCores: number; diskMb: number;
-  healthCheckPath: string; envVars: Record<string, string>;
+  healthCheckPath: string;
+  /**
+   * The deployment's COMPLETE set of environment variables. Left OUT of an update, the deployment keeps the variables it has; an object replaces them all and `{}` removes them all.
+   * (A creation without it has none.)
+   */
+  envVars?: Record<string, string>;
+  /** Names only. Omitted: what the platform has recorded stays. The dashboard never sets it (only a CLI push knows what was built). */
+  buildVariables?: BuildVariables;
+}
+/**
+ * One runtime environment variable of a deployment. `value` is present ONLY for a plain variable (the owner chose to be able to see it); a secret's value is never sent by the platform,
+ * so nothing in the dashboard can show it.
+ */
+export interface EnvironmentVariable { name: string; secret: boolean; value?: string | null }
+export interface EnvironmentView { variables: EnvironmentVariable[]; max: number; deploymentName?: string }
+/**
+ * A change to a deployment's environment, applied as ONE update (one restart, health-checked, rolled back when it fails). `set` entries: `value` is required for a new variable, for a changed
+ * value, and when a secret is made plain; `secret` omitted keeps an existing variable's flag (a new one is secret).
+ */
+export interface EnvironmentChange { set?: { name: string; value?: string; secret?: boolean }[]; remove?: string[] }
+export interface EnvironmentChangeResult {
+  changed: boolean; added: string[]; updated: string[]; removed: string[]; notFound: string[]; nowPlain: string[]; nowSecret: string[]; status?: string; message?: string | null;
 }
 /** A push credential the platform has issued for this account (never the password: the API does not send it to the dashboard, and nothing here could show it). */
 export interface RegistryActiveCredential { credentialId: string; state: string; createdAt: string; expiresAt: string | null }
@@ -163,6 +187,12 @@ export const api = {
    * ("update") for the answers that leave the outcome unknown.
    */
   updateDeployment: (id: string, body: CreateDeployment) => request<Deployment>("PUT", `/deploy/deployments/${encodeURIComponent(id)}`, body),
+  /** The names, flags and plain values of a deployment's environment (404: the deployment is not yours, or this platform version has no environment API). */
+  deploymentEnvironment: (id: string) => request<EnvironmentView>("GET", `/deploy/deployments/${encodeURIComponent(id)}/env`),
+  /** Applies a change to the environment as ONE update. The same answers, and the same unknown outcome, as an update. */
+  changeDeploymentEnvironment: (id: string, change: EnvironmentChange) => request<EnvironmentChangeResult>("POST", `/deploy/deployments/${encodeURIComponent(id)}/env`, change),
+  /** Restarts a deployment: a new container from the same image and settings (environment variables kept). The same answers, and the same unknown outcome, as an update. */
+  restartDeployment: (id: string) => request<Deployment>("POST", `/deploy/deployments/${encodeURIComponent(id)}/restart`),
   /** "deleted" only for HTTP 204 (confirmed). HTTP 202 is "pending": recorded, not yet confirmed, never reported as deleted. */
   deleteDeployment: async (id: string): Promise<DeleteOutcome> => {
     const response = await apiFetch("DELETE", `/deploy/deployments/${encodeURIComponent(id)}`);

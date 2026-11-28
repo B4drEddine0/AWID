@@ -53,6 +53,14 @@ namespace Awid.Deploy.Data.Migrations
                     .HasColumnType("text")
                     .HasColumnName("env_vars_json");
 
+                b.Property<string>("EnvMetaJson")
+                    .HasColumnType("text")
+                    .HasColumnName("env_meta_json");
+
+                b.Property<string>("BuildVarsJson")
+                    .HasColumnType("text")
+                    .HasColumnName("build_vars_json");
+
                 b.Property<string>("HealthCheckPath")
                     .IsRequired()
                     .HasMaxLength(256)
@@ -130,6 +138,11 @@ namespace Awid.Deploy.Data.Migrations
 
                 b.HasKey("DeploymentId")
                     .HasName("pk_deployments");
+
+                b.HasIndex("UserId", "Name")
+                    .IsUnique()
+                    .HasDatabaseName("ux_deployments_user_name_active")
+                    .HasFilter("stopped_at IS NULL");
 
                 b.HasIndex("UserId", "StoppedAt")
                     .HasDatabaseName("ix_deployments_user_id_stopped_at");

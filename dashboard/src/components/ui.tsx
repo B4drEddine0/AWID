@@ -202,8 +202,10 @@ export function CommandBlock({ command, prompt = ">", label = "Copy command" }: 
  * A destructive action confirmed inline: the first press reveals what will happen and a confirm
  * button, focus moves to it, and Escape or Cancel backs out. No modal interrupts the page.
  */
-export function ConfirmButton({ label, confirmLabel = label, message, onConfirm, small = true }: {
+export function ConfirmButton({ label, confirmLabel = label, message, onConfirm, small = true, danger = true }: {
   label: string; confirmLabel?: string; message: string; onConfirm: () => Promise<void> | void; small?: boolean;
+  /** Red (the default, for deleting) or the ordinary look (for an action that is not destructive, such as a restart). */
+  danger?: boolean;
 }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -231,12 +233,12 @@ export function ConfirmButton({ label, confirmLabel = label, message, onConfirm,
   }
 
   if (!asking) {
-    return <button ref={triggerRef} type="button" className={`button button-danger${size}`} onClick={() => setAsking(true)}>{label}</button>;
+    return <button ref={triggerRef} type="button" className={`button${danger ? " button-danger" : ""}${size}`} onClick={() => setAsking(true)}>{label}</button>;
   }
   return (
     <span className="confirm" role="group" aria-label={label} onKeyDown={(e) => { if (e.key === "Escape") cancel(); }}>
       <span className="confirm-text">{message}</span>
-      <button ref={confirmRef} type="button" className={`button button-danger-solid${size}`} disabled={busy} onClick={run}>{busy ? "Working…" : confirmLabel}</button>
+      <button ref={confirmRef} type="button" className={`button ${danger ? "button-danger-solid" : "button-primary"}${size}`} disabled={busy} onClick={run}>{busy ? "Working…" : confirmLabel}</button>
       <button type="button" className={`button${size}`} disabled={busy} onClick={cancel}>Cancel</button>
     </span>
   );

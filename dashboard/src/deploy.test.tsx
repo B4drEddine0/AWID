@@ -42,6 +42,8 @@ function gateway(routes: Record<string, Handler>) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     const handler = all[key];
+    // A platform that predates the environment API (the Environment card says so quietly): these tests are about something else unless they route it.
+    if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/env$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
     if (!handler) throw new Error(`unexpected request: ${key}`);
     return handler(init);
   });

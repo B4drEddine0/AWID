@@ -525,8 +525,9 @@ public sealed class RegistryCredentialStoreTests
             await db.SaveChangesAsync();
         });
 
-        // ON DELETE RESTRICT reports "restrict_violation" (23001), not the generic foreign-key code.
-        Assert.Equal(PostgresErrorCodes.RestrictViolation, ((PostgresException)violation.InnerException!).SqlState);
+        // ON DELETE RESTRICT: the delete is refused. PostgreSQL 18 (the version the project runs on) reports "restrict_violation" (23001); PostgreSQL 16 reports the generic
+        // foreign-key code (23503) for the same refusal. Either way the row is protected, which is what this test is about.
+        Assert.Contains(((PostgresException)violation.InnerException!).SqlState, new[] { PostgresErrorCodes.RestrictViolation, PostgresErrorCodes.ForeignKeyViolation });
     }
 
     [PostgresFact]

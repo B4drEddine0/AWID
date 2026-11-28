@@ -92,7 +92,7 @@ public sealed class ReconciliationService(
     /// (503: the firewall verdict, capacity) is not the deployment's fault and is not counted. A delete that overtook the recovery is re-asserted afterwards,
     /// as for a new start. Returns true when a recovery was attempted (so the stale "stopped" status is not copied into the row).
     /// </summary>
-    private async Task<bool> TryRecoverAsync(IDeploymentRepository repo, IRuntimeClient runtime, DeletionConfirmer confirmer, Deployment row, CancellationToken ct)
+    private async Task<bool> TryRecoverAsync(IDeploymentRepository repo, IRuntimeClient runtime, DeletionConfirmer confirmer, IEnvironmentProtector protector, Deployment row, CancellationToken ct)
     {
         _recoveryAttempts.TryGetValue(row.DeploymentId, out var attempts);
         if (attempts >= options.Value.RecoveryMaxAttempts)
@@ -105,9 +105,10 @@ public sealed class ReconciliationService(
             return true;
         }
 
+        // The stored environment is opened only here, to start the container; if it cannot be (a lost key ring, damaged text) the deployment is NOT started without it.
         Dictionary<string, string> env;
-        try { env = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(row.EnvVarsJson) ?? []; }
-        catch (System.Text.Json.JsonException) { logger.LogError("ReconciliationService: the stored environment of {Id} cannot be read; not restarting it.", row.DeploymentId); return false; }
+        try { env = protector.Unprotect(row.EnvVarsJson); }
+        catch (EnvironmentProtectionException ex) { logger.LogError(ex, "ReconciliationService: the stored environment of {Id} cannot be read; not restarting it.", row.DeploymentId); return false; }
 
         var request = new Awid.Runtime.StartRequest
         {
@@ -241,7 +242,7 @@ public sealed class ReconciliationService(
                         // The database still wants it and the Runtime Manager reports it STOPPED (its container exists but is not running: a VM or Docker restart, a crash).
                         // Containers have no restart policy, so nobody else will start it. The Deploy API owns "what is wanted" and has everything needed in its row.
                         if (status.Status == DeploymentStatus.Stopped && options.Value.RecoveryMaxAttempts > 0
-                            && await TryRecoverAsync(repo, runtime, scope.ServiceProvider.GetRequiredService<DeletionConfirmer>(), deployment, ct))
+                            && await TryRecoverAsync(repo, runtime, scope.ServiceProvider.GetRequiredService<DeletionConfirmer>(), scope.ServiceProvider.GetRequiredService<IEnvironmentProtector>(), deployment, ct))
                         {
                             recovered++;
                             continue;

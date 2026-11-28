@@ -40,12 +40,15 @@ RestartSteps=5
 RestartMaxDelaySec=300s
 TimeoutStopSec=30s
 
-# Sandbox. The Deploy API writes nothing to disk (PostgreSQL over the network, the Runtime Manager over its socket, the Core API over HTTPS), so the file system is read-only for it.
+# Sandbox. The Deploy API writes ONE thing to disk: the key ring that protects the tenants' environment variables in the database (Deploy:KeyDirectory, below). Everything else
+# (PostgreSQL over the network, the Runtime Manager over its socket, the Core API over HTTPS) needs no disk, so the file system is read-only for it except that directory.
 # Deliberately NOT set: MemoryDenyWriteExecute (the .NET JIT needs writable+executable memory), SystemCallFilter and ProcSubset (not verified against this runtime on a real host).
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
+# The Data Protection key ring (docs/deploy-operations.md, "Environment variable protection"). Owner-only (0700, awid-deploy-api): created by awid-deploy.tmpfiles.conf.
+ReadWritePaths=/var/lib/awid-deploy/keys
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true

@@ -36,6 +36,10 @@ public static class SocketApiEndpoints
                 case ImageStorageException ex:
                     logger.LogWarning("Refusing to start deployment {DeploymentId}: {Reason}", deploymentId, ex.Message);
                     return Results.Problem(ex.Message, statusCode: 503);
+                case ReplacementUnhealthyException ex:
+                    // Only a replacement raises it, and then always with X-Awid-Rolled-Back (the previous version is restored, or its restoration is retried).
+                    logger.LogWarning("The new version of deployment {DeploymentId} did not become healthy: {Reason}", deploymentId, ex.Message);
+                    return Results.Problem(ex.Message, statusCode: 422);
                 case ImagePolicyException ex:
                     logger.LogWarning("Refusing to start deployment {DeploymentId}: {Reason}", deploymentId, ex.Message);
                     return Results.Problem(ex.Message, statusCode: 422);
