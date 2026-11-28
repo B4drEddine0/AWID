@@ -6,6 +6,7 @@ namespace Awid.Tests.Cli.Init;
 /// BuildKit secrets with the REAL docker, built the way 'awid deploy push' builds (--secret id=NAME,env=NAME): the value is usable during the build and is found nowhere afterwards - not in the
 /// image's history, not in any layer of the saved image, not in the build output. Runs only with AWID_DOCKER_SMOKE=1.
 /// </summary>
+[Trait("Category", "DockerSmoke")]
 public sealed class BuildSecretSmokeTests
 {
     private const string Token = "npm_REAL_BUILD_SECRET_8f3a91c2d7e4";

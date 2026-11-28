@@ -1,0 +1,71 @@
+name: Docker smoke tests
+
+# The generated Dockerfiles of `awid deploy init` (Next.js, Node, SPA, ASP.NET Core 8/9/10, FastAPI, Flask, Django, Go, Spring Boot, Quarkus, Laravel, Symfony, Rails) and BuildKit build
+# secrets, built for real and started under the AWID Runtime's restrictions: every capability dropped, no-new-privileges, the memory and CPU the generated awid.toml declares, 128 processes,
+# a non-root user, and a 2xx answer on the health path. They pull base images and build real projects (25 minutes or more cold), so they run in this separate workflow, not in the
+# main CI job (which excludes Category=DockerSmoke and keeps its no-unexpected-skips rule for every other test). Triggers: every pull request to main, by hand
+# (Actions > Docker smoke tests > Run workflow) and weekly (base images move).
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  smoke:
+    name: Docker smoke tests (generated images under Runtime restrictions)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore Awid.slnx
+      - run: dotnet build Awid.Tests/Awid.Tests.csproj -c Release --no-restore
+      - name: Run the Docker smoke tests, one at a time (they are memory-hungry, a JVM, composer and bundler in parallel exhaust a hosted runner)
+        env:
+          AWID_DOCKER_SMOKE: "1"
+        run: >
+          dotnet test Awid.Tests/Awid.Tests.csproj -c Release --no-build --filter "Category=DockerSmoke"
+          --logger "trx;LogFileName=smoke.trx" --results-directory TestResults -- xUnit.ParallelizeTestCollections=false
+      - name: Fail unless all 22 Docker smoke tests ran and passed
+        if: always()
+        run: |
+          python3 - TestResults/smoke.trx <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          EXPECTED = 22  # 20 test methods; two theories run 2 rows each
+          ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+          results = list(ET.parse(sys.argv[1]).getroot().iterfind(".//t:UnitTestResult", ns))
+          outcomes = {}
+          for r in results:
+              outcomes[r.get("outcome")] = outcomes.get(r.get("outcome"), 0) + 1
+          print(f"{len(results)} Docker smoke test results: {outcomes}")
+          bad = sorted({r.get("testName") for r in results if r.get("outcome") != "Passed"})
+          for name in bad:
+              print(f"::error title=Docker smoke test did not pass::{name}")
+          if len(results) != EXPECTED:
+              sys.exit(f"expected exactly {EXPECTED} Docker smoke test results, found {len(results)}")
+          if bad:
+              sys.exit(f"{len(bad)} Docker smoke test(s) were skipped or failed")
+          PY
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: docker-smoke-results
+          path: TestResults/smoke.trx
+          if-no-files-found: warn

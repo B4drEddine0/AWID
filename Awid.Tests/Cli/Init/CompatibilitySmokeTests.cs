@@ -3,6 +3,7 @@ using Awid.Cli.Deploy.Init.Detection;
 namespace Awid.Tests.Cli.Init;
 
 /// <summary>Real builds of the supported variants: .NET 8, 9 (10 is in the base smoke tests), the Node versions and the package managers. Same Runtime restrictions as the other smoke tests; AWID_DOCKER_SMOKE=1.</summary>
+[Trait("Category", "DockerSmoke")]
 public sealed class CompatibilitySmokeTests
 {
     private static void Generate(ProjectFixture p, string image, string shell)

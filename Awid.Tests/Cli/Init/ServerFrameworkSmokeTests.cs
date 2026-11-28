@@ -7,6 +7,7 @@ namespace Awid.Tests.Cli.Init;
 /// awid.toml declares, 128 processes, non-root, no VOLUME), each answering its health path with a 2xx. Runs only with AWID_DOCKER_SMOKE=1 (it pulls base images and builds real projects).
 /// Some fixtures are created by the framework's own generator inside a throw-away container (composer create-project, rails new).
 /// </summary>
+[Trait("Category", "DockerSmoke")]
 public sealed class ServerFrameworkSmokeTests
 {
     private static void Check(ProjectFixture p, string tech, string body, string? user = null, Dictionary<string, string>? env = null, int start = 120, string? path = null) =>

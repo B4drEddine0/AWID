@@ -35,6 +35,7 @@ internal static class DockerSmoke
 /// The generated images, built and started the way the AWID Runtime starts a deployment: every Linux capability dropped, no-new-privileges, 512 MB, one CPU, 128 processes, the
 /// root filesystem writable but the user not root. An image that only works on an ordinary Docker Desktop fails here.
 /// </summary>
+[Trait("Category", "DockerSmoke")]
 public sealed class GeneratedContainerSmokeTests
 {
     private static string Pkg(string dependencies, string scripts = "", string extra = "") =>
