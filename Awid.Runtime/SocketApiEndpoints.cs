@@ -198,6 +198,28 @@ public static class SocketApiEndpoints
             }
         });
 
+        // POST /deployments/{id}/stop  — stop WITHOUT deleting (see DeploymentService.SuspendAsync). 204 also when nothing was held (already stopped). 409: a delete or a start is
+        // under way. Never the DELETE above: a stopped deployment can be started again at once with POST /deployments.
+        app.MapPost("/deployments/{id}/stop", async (string id, CancellationToken ct) =>
+        {
+            if (!TenantNaming.IsValidDeploymentId(id)) return Results.BadRequest(new { error = "Invalid deployment ID" });
+
+            try
+            {
+                await deployments.SuspendAsync(id, ct);
+                return Results.NoContent();
+            }
+            catch (Exception ex) when (ex is DeploymentStoppingException or DeploymentNotReplaceableException)
+            {
+                return Results.Conflict(new { error = ex.Message });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Failed to stop deployment {DeploymentId}; a retry finishes it", id);
+                return Results.Problem("The deployment could not be stopped completely; retry the stop.", statusCode: 500);
+            }
+        });
+
         // GET /deployments/{id}/logs?tail=100  — recent container logs
         app.MapGet("/deployments/{id}/logs", async (string id, int? tail, CancellationToken ct) =>
         {

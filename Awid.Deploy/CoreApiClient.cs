@@ -41,7 +41,10 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
     /// <see cref="CoreApiException"/>, so that a platform problem is never presented to a user as a refusal of their account (a wrong service secret once
     /// showed as "Beta access required"). A transport failure throws <see cref="HttpRequestException"/> as before.
     /// </summary>
-    public async Task<DeployEntitlements?> GetEntitlementsAsync(Guid userId, CancellationToken ct)
+    public async Task<DeployEntitlements?> GetEntitlementsAsync(Guid userId, CancellationToken ct) => (await GetEntitlementsWithAccessAsync(userId, ct)).Entitlements;
+
+    /// <summary>The entitlements and where they come from (<c>access</c>: beta, subscription, preview, suspended or none). Throws like <see cref="GetEntitlementsAsync"/>.</summary>
+    public async Task<(DeployEntitlements? Entitlements, string? Access)> GetEntitlementsWithAccessAsync(Guid userId, CancellationToken ct)
     {
         var client = httpClientFactory.CreateClient("core-api");
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{options.Value.CoreUrl}/api/internal/users/{userId}/entitlements");
@@ -53,7 +56,7 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
             throw new CoreApiException(response.StatusCode);
 
         var body = await response.Content.ReadFromJsonAsync<EntitlementsResponse>(JsonOptions, ct);
-        return body?.Deploy;
+        return (body?.Deploy, body?.Access);
     }
 
     /// <summary>
@@ -80,7 +83,7 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
         response.EnsureSuccessStatusCode();
     }
 
-    private sealed record EntitlementsResponse(DeployEntitlements? Deploy);
+    private sealed record EntitlementsResponse(DeployEntitlements? Deploy, string? Access = null);
 }
 
 /// <summary>

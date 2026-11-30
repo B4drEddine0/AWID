@@ -62,6 +62,22 @@ public sealed class RuntimeClient(IHttpClientFactory httpClientFactory, IOptions
         return await response.Content.ReadFromJsonAsync<ContainerStatusResponse>(JsonOptions, ct);
     }
 
+    public async Task<RuntimeDiagnosticsResponse> GetDiagnosticsAsync(CancellationToken ct)
+    {
+        using var response = await SendAsync("diagnostics", options.Value.RuntimeRequestTimeout, ct, (client, token) => client.GetAsync("http://runtime/diagnostics", token));
+        if (!response.IsSuccessStatusCode) throw await FailureAsync("diagnostics", response, ct);
+        return (await response.Content.ReadFromJsonAsync<RuntimeDiagnosticsResponse>(JsonOptions, ct))!;
+    }
+
+    /// <summary>Stops a deployment without deleting it (see <see cref="IRuntimeClient.SuspendAsync"/>). Only 204 is a confirmation.</summary>
+    public async Task SuspendAsync(string deploymentId, CancellationToken ct)
+    {
+        using var response = await SendAsync("suspend", options.Value.RuntimeRequestTimeout, ct,
+            (client, token) => client.PostAsync($"http://runtime/deployments/{deploymentId}/stop", null, token));
+
+        if (!response.IsSuccessStatusCode) throw await FailureAsync("suspend", response, ct);
+    }
+
     /// <summary>
     /// Stops and removes a deployment. Returns normally only when the Runtime Manager CONFIRMED the teardown: 204, or 404 (nothing left).
     /// Anything else, including no answer at all, is a <see cref="RuntimeException"/>.

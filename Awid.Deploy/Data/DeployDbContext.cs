@@ -5,6 +5,7 @@ namespace Awid.Deploy.Data;
 public sealed class DeployDbContext(DbContextOptions<DeployDbContext> options) : DbContext(options)
 {
     public DbSet<Deployment> Deployments => Set<Deployment>();
+    public DbSet<DeploymentEvent> DeploymentEvents => Set<DeploymentEvent>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -19,6 +20,7 @@ public sealed class DeployDbContext(DbContextOptions<DeployDbContext> options) :
             e.Property(d => d.Status).HasMaxLength(32);
             e.Property(d => d.HealthCheckPath).HasMaxLength(256);
             e.Property(d => d.LastError).HasMaxLength(2048);
+            e.Property(d => d.StoppedBy).HasMaxLength(16);
 
             // Index for per-user queries (list, count-for-limit)
             e.HasIndex(d => new { d.UserId, d.StoppedAt });
@@ -29,6 +31,20 @@ public sealed class DeployDbContext(DbContextOptions<DeployDbContext> options) :
                 .IsUnique()
                 .HasFilter("stopped_at IS NULL")
                 .HasDatabaseName("ux_deployments_user_name_active");
+        });
+
+        model.Entity<DeploymentEvent>(e =>
+        {
+            e.ToTable("deployment_events");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DeploymentId).HasMaxLength(64);
+            e.Property(x => x.DeploymentName).HasMaxLength(63);
+            e.Property(x => x.Type).HasMaxLength(32);
+            e.Property(x => x.Actor).HasMaxLength(16);
+            e.Property(x => x.Message).HasMaxLength(1024);
+            e.HasIndex(x => new { x.DeploymentId, x.Id });
+            e.HasIndex(x => new { x.UserId, x.Id });
+            e.HasIndex(x => x.CreatedAt);
         });
     }
 }

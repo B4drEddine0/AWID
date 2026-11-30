@@ -58,7 +58,9 @@ public sealed class UsageReporter(
                 try
                 {
                     var lastReport = deployment.LastUsageReportedAt ?? deployment.CreatedAt;
-                    var computeMinutes = (long)Math.Round((now - lastReport).TotalMinutes);
+                    // A stopped deployment uses nothing from the moment it was stopped (a start counts again from its own time, see CompleteStartAsync).
+                    var until = deployment.StopRequestedAt is { } stoppedAt && deployment.StartRequestedAt is null && stoppedAt < now ? stoppedAt : now;
+                    var computeMinutes = (long)Math.Round((until - lastReport).TotalMinutes);
 
                     if (computeMinutes < 1)
                     {
@@ -71,7 +73,7 @@ public sealed class UsageReporter(
                     await coreApi.RecordUsageAsync(deployment.UserId, deployment.Name, DateOnly.FromDateTime(now.UtcDateTime), computeMinutes, 0, ct);
 
                     // Only stamp the timestamp after a confirmed successful report.
-                    await repo.UpdateLastUsageReportedAtAsync(deployment.DeploymentId, now, ct);
+                    await repo.UpdateLastUsageReportedAtAsync(deployment.DeploymentId, until, ct);
                     reported++;
                 }
                 catch (HttpRequestException ex)

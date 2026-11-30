@@ -48,6 +48,8 @@ public enum UpdateBeginOutcome
     StillCreating,
     /// <summary>Another update of this deployment has not finished.</summary>
     AlreadyUpdating,
+    /// <summary>The deployment is stopped (or being stopped or started): it must be started before it can be updated, restarted or given a new environment.</summary>
+    Stopped,
     /// <summary>An environment change was computed from an environment that is no longer the deployment's (another change finished in between). Nothing was recorded; the caller reads again and retries.</summary>
     EnvironmentChanged,
 }
@@ -64,3 +66,45 @@ public sealed record EnvironmentChange(string ExpectedEnvVarsJson, string? Expec
 /// <param name="Next">The configuration the row now holds and the Runtime Manager must run (only for <see cref="UpdateBeginOutcome.Started"/>). It can differ from what the caller asked for: a kept environment, or a
 /// restart, takes its values from the row as it is under the lock, not from what the caller read earlier.</param>
 public sealed record UpdateBeginResult(UpdateBeginOutcome Outcome, int Revision = 0, DeploymentConfig? Previous = null, DeploymentConfig? Next = null);
+
+/// <summary>Why a stop or a start was, or was not, begun (see <see cref="IDeploymentRepository.TryBeginStopAsync"/> and <see cref="IDeploymentRepository.TryBeginStartAsync"/>).</summary>
+public enum LifecycleBeginOutcome
+{
+    /// <summary>Recorded: the row says "stopping" (or "starting") and the caller now asks the Runtime Manager.</summary>
+    Started,
+    /// <summary>No such deployment, or another user's (indistinguishable on purpose).</summary>
+    NotFound,
+    /// <summary>The deployment is deleted or being deleted.</summary>
+    NotActive,
+    /// <summary>Its first start is still in progress.</summary>
+    StillCreating,
+    /// <summary>An update, restart, environment change or start of it is in progress.</summary>
+    Busy,
+    /// <summary>A stop of a deployment that is already stopped: nothing to do.</summary>
+    AlreadyStopped,
+    /// <summary>A start of a deployment that is not stopped (it runs, or is meant to).</summary>
+    NotStopped,
+    /// <summary>A start of a deployment whose stop has not been confirmed yet.</summary>
+    StillStopping,
+    /// <summary>An owner's start of a deployment an administrator stopped.</summary>
+    StoppedByAdmin,
+}
+
+/// <param name="Deployment">The row as it was read under the lock, before this transition (for <see cref="LifecycleBeginOutcome.Started"/> and the refusals that found it).</param>
+public sealed record LifecycleBeginResult(LifecycleBeginOutcome Outcome, Deployment? Deployment = null);
+
+/// <summary>What an administrator searches deployments by. Every filter is optional.</summary>
+public sealed record DeploymentSearch
+{
+    public Guid? UserId { get; init; }
+
+    /// <summary>A lower-case state: running, stopped, stopping, starting, failed, crashlooping, updating, deleting, deleted - or "active" (not deleted).</summary>
+    public string? State { get; init; }
+
+    /// <summary>Part of the name or of the id.</summary>
+    public string? Text { get; init; }
+
+    public bool IncludeDeleted { get; init; }
+    public int Offset { get; init; }
+    public int Limit { get; init; } = 50;
+}

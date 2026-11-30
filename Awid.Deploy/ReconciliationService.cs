@@ -19,6 +19,8 @@ namespace Awid.Deploy;
 ///         removed and confirmed by <see cref="DeletionRetryService"/>.</item>
 ///   <item>An update in progress ("updating") → never deleted, restarted or re-labelled. One that nobody runs any more (the Deploy API died in the middle) is first rolled
 ///         back by <see cref="DeploymentUpdater.RecoverInterruptedAsync"/>: the previous configuration is put back on the Runtime Manager and on the row.</item>
+///   <item>A STOPPED deployment (its owner or an administrator stopped it; <see cref="Deployment.StopRequestedAt"/>) → never recovered, never deleted for being absent: a stop that was
+///         not confirmed is finished, a start that nobody runs any more is resolved, and anything the Runtime Manager still holds for it is stopped (<see cref="DeploymentLifecycle.ReconcileAsync"/>).</item>
 ///   <item>Runtime unreachable → leave unchanged (Runtime may be starting).</item>
 /// </list>
 /// </summary>
@@ -101,6 +103,7 @@ public sealed class ReconciliationService(
             {
                 logger.LogError("ReconciliationService: deployment {Id} ({Name}) stopped again after {Attempts} recoveries; marking it crashlooping.", row.DeploymentId, row.Name, attempts);
                 await repo.UpdateStatusAsync(row.DeploymentId, DeploymentRepository.StatusCrashLooping, $"It stopped again after {attempts} automatic restarts.", ct);
+                await RecordSystemEventAsync(row, DeploymentEventTypes.CrashLooping, $"It stopped again after {attempts} automatic restarts and is no longer restarted automatically. Look at its logs, fix it and push a new version.");
             }
             return true;
         }
@@ -145,7 +148,15 @@ public sealed class ReconciliationService(
         }
 
         await repo.UpdateStatusAsync(row.DeploymentId, DeploymentRepository.StatusStarting, null, ct);
+        await RecordSystemEventAsync(row, DeploymentEventTypes.Recovered, "It had stopped unexpectedly and was started again automatically.");
         return true;
+    }
+
+    // The history writer is scoped (it uses the database): its own scope per write, disposed at once.
+    private async Task RecordSystemEventAsync(Deployment row, string type, string message)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<DeploymentHistory>().RecordAsync(row, type, DeploymentActors.System, message);
     }
 
     internal async Task ReconcileAsync(CancellationToken ct)
@@ -192,7 +203,7 @@ public sealed class ReconciliationService(
 
             logger.LogInformation("ReconciliationService: reconciling {Count} active deployments.", active.Count);
 
-            int orphaned = 0, updated = 0, inFlight = 0, recovered = 0, updating = 0;
+            int orphaned = 0, updated = 0, inFlight = 0, recovered = 0, updating = 0, stopped = 0;
             foreach (var deployment in active)
             {
                 ct.ThrowIfCancellationRequested();
@@ -203,6 +214,15 @@ public sealed class ReconciliationService(
                     if (deployment.UpdateStartedAt is not null)
                     {
                         updating++;
+                        continue;
+                    }
+
+                    // Stopped on purpose: it exists but must not run. Never recovered, never deleted for being absent from the Runtime Manager.
+                    if (deployment.StopRequestedAt is not null)
+                    {
+                        stopped++;
+                        var did = await scope.ServiceProvider.GetRequiredService<DeploymentLifecycle>().ReconcileAsync(deployment, ct);
+                        if (did is not null) logger.LogInformation("ReconciliationService: stopped deployment {Id}: {What}.", deployment.DeploymentId, did);
                         continue;
                     }
 
@@ -226,6 +246,8 @@ public sealed class ReconciliationService(
                         await repo.RequestDeletionAsync(deployment.DeploymentId, now,
                             neverStarted ? DeploymentRepository.StatusFailed : DeploymentRepository.StatusDeleting,
                             neverStarted ? "The start did not complete." : "The Runtime Manager has no record of this deployment.", ct);
+                        await scope.ServiceProvider.GetRequiredService<DeploymentHistory>().RecordAsync(deployment, DeploymentEventTypes.Failed, DeploymentActors.System,
+                            neverStarted ? "Its first start did not complete; it was removed." : "The runtime no longer had this deployment; it was removed.");
                         orphaned++;
                     }
                     else
@@ -262,8 +284,8 @@ public sealed class ReconciliationService(
             }
 
             logger.LogInformation(
-                "ReconciliationService: complete. {Updated} status updates, {Orphaned} orphaned deployments queued for cleanup, {InFlight} starts in flight, {Recovered} stopped deployments started again, {Updating} updates in progress left alone.",
-                updated, orphaned, inFlight, recovered, updating);
+                "ReconciliationService: complete. {Updated} status updates, {Orphaned} orphaned deployments queued for cleanup, {InFlight} starts in flight, {Recovered} stopped deployments started again, {Updating} updates in progress left alone, {Stopped} deliberately stopped.",
+                updated, orphaned, inFlight, recovered, updating, stopped);
         }
         catch (OperationCanceledException) { /* shutting down */ }
         catch (Exception ex)

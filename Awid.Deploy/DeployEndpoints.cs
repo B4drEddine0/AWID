@@ -26,12 +26,16 @@ public static class DeployEndpoints
         group.MapGet("/deployments/{id}/logs", GetDeploymentLogsAsync);
         group.MapPost("/deployments/{id}/restart", RestartDeploymentAsync);
         EnvironmentApi.Map(group);   // GET and POST /deployments/{id}/env: names and plain values, and one atomic, health-checked change
+        LifecycleEndpoints.Map(group);   // POST /deployments/{id}/stop|start (never a delete), GET /deployments/{id}/events and /events (the activity history)
         group.MapGet("/registry", GetRegistryAsync);
 
         // The operator's way to take a deployment down. Deliberately NOT under /api/deploy: the Gateway's user proxy only forwards that prefix, so no user request can reach it.
         // It also needs the service token (like everything here) AND the marker header only the Gateway's operator endpoint sets (see OperatorTakedown).
         app.MapDelete("/api/operator/deployments/{idOrName}", OperatorTakedownAsync)
             .AddEndpointFilter<GatewayTokenAuthFilter>();
+
+        // The administration dashboard's reads and actions (the Gateway's /api/admin endpoints, which authenticate and authorize the administrator, are the only caller).
+        AdminEndpoints.Map(app);
     }
 
     /// <summary>The PID limit every deployment is started with (not user-selectable).</summary>
@@ -46,6 +50,7 @@ public static class DeployEndpoints
         IDeploymentRepository repo,
         IEnvironmentProtector protector,
         IOptions<DeployOptions> options,
+        DeploymentHistory history,
         ILogger<CreateDeploymentRequest> logger,
         CancellationToken ct)
     {
@@ -173,6 +178,7 @@ public static class DeployEndpoints
 
             logger.LogInformation("User {UserId} created deployment {DeploymentId} ({Name}) → {Url}",
                 identity.UserId, deploymentId, body.Name, startResponse.PublicUrl);
+            await history.RecordAsync(record, DeploymentEventTypes.Created, DeploymentActors.Owner);
 
             return Results.Created($"/api/deploy/deployments/{deploymentId}", WithConfiguration(new DeploymentResponse
             {
@@ -187,6 +193,7 @@ public static class DeployEndpoints
         {
             logger.LogError(ex, "Runtime Manager failed to start deployment {DeploymentId} for user {UserId}", deploymentId, identity.UserId);
             await FailStartAsync(repo, confirmer, deploymentId, ex.Message, logger);
+            await history.RecordAsync(record, DeploymentEventTypes.CreateFailed, DeploymentActors.Owner, DeploymentLifecycle.StartProblem(ex));
 
             // A refusal the user can act on (an image that is not acceptable, no capacity) is said; everything else stays generic.
             return ex.StatusCode switch
@@ -204,6 +211,7 @@ public static class DeployEndpoints
             // The row is made terminal and the cleanup is durable, so nothing is left running behind a record that says it is gone.
             logger.LogError(ex, "Starting deployment {DeploymentId} for user {UserId} failed unexpectedly", deploymentId, identity.UserId);
             await FailStartAsync(repo, confirmer, deploymentId, "The start did not complete.", logger);
+            await history.RecordAsync(record, DeploymentEventTypes.CreateFailed, DeploymentActors.Owner, "The start did not complete.");
             if (ex is OperationCanceledException) throw;
             return Results.Problem("Failed to start deployment. Please try again.", statusCode: 500);
         }
@@ -272,13 +280,23 @@ public static class DeployEndpoints
     {
         try
         {
-            var entitlements = await coreApi.GetEntitlementsAsync(userId, ct);
+            var (entitlements, access) = await coreApi.GetEntitlementsWithAccessAsync(userId, ct);
             if (entitlements is not null) return (entitlements, null);
+
+            if (access == "suspended")
+            {
+                return (null, Results.Json(new ProblemDetails
+                {
+                    Title = "Account suspended",
+                    Detail = $"Your account is suspended, so deployments cannot be created, changed or started. {consequence} Your existing data is kept; contact support.",
+                    Status = 403,
+                }, statusCode: 403));
+            }
 
             return (null, Results.Json(new ProblemDetails
             {
                 Title = "Beta access required",
-                Detail = "Deploy is currently in private beta. Request access at awid.tech/deploy.",
+                Detail = "Your account has no AWID Deploy plan yet. Deploy is currently in private beta: request access at awid.tech/deploy, or see the plans at awid.tech/#pricing.",
                 Status = 403,
             }, statusCode: 403));
         }
@@ -315,6 +333,7 @@ public static class DeployEndpoints
         IEnvironmentProtector protector,
         IOptions<DeployOptions> options,
         IHostApplicationLifetime lifetime,
+        DeploymentHistory history,
         ILogger<CreateDeploymentRequest> logger,
         CancellationToken ct)
     {
@@ -393,6 +412,7 @@ public static class DeployEndpoints
 
         // From here on the update runs to its end whatever the caller does; only the shutdown of this process interrupts it.
         var outcome = await updater.UpdateAsync(identity.UserId, id, deployment.Name, next, lifetime.ApplicationStopping, keepEnvironment);
+        await RecordOutcomeAsync(history, deployment, outcome, "update", DeploymentActors.Owner);
 
         return await OutcomeResultAsync(outcome, id, deployment, identity.UserId, repo, protector, logger, "update");
     }
@@ -427,6 +447,7 @@ public static class DeployEndpoints
                     UpdateBeginOutcome.NotFound => Results.NotFound(),
                     UpdateBeginOutcome.NotActive => Results.Problem("This deployment has been deleted or is being deleted.", statusCode: 409, title: "Deployment deleted"),
                     UpdateBeginOutcome.StillCreating => Results.Problem("This deployment is still being created. Try again in a moment.", statusCode: 409, title: "Deployment still starting"),
+                    UpdateBeginOutcome.Stopped => Results.Problem($"This deployment is stopped. Start it first; then it can be {(verb == "update" ? "updated" : verb + "ed")}. Your deployment was not changed.", statusCode: 409, title: "Deployment stopped"),
                     _ => Results.Problem("Another update or restart of this deployment is still in progress. Check its status and try again.", statusCode: 409, title: "Update in progress"),
                 };
 
@@ -474,6 +495,7 @@ public static class DeployEndpoints
         DeploymentUpdater updater,
         IEnvironmentProtector protector,
         IHostApplicationLifetime lifetime,
+        DeploymentHistory history,
         ILogger<CreateDeploymentRequest> logger,
         CancellationToken ct)
     {
@@ -515,6 +537,7 @@ public static class DeployEndpoints
 
         // next = null: keep the whole configuration, as it is under the row lock when the restart begins.
         var outcome = await updater.UpdateAsync(identity.UserId, id, deployment.Name, next: null, lifetime.ApplicationStopping);
+        await RecordOutcomeAsync(history, deployment, outcome, "restart", DeploymentActors.Owner);
         return await OutcomeResultAsync(outcome, id, deployment, identity.UserId, repo, protector, logger, "restart");
     }
 
@@ -534,28 +557,21 @@ public static class DeployEndpoints
         var responses = new List<DeploymentResponse>(deployments.Count);
         foreach (var d in deployments)
         {
-            // Fetch live status from Runtime; fall back to persisted status if unavailable.
-            string status = d.Status;
-            try
+            // Fetch live status from Runtime; fall back to persisted status if unavailable. A stopped deployment (or one being stopped or started) is what its row says.
+            string? live = null;
+            if (d.StopRequestedAt is null && d.UpdateStartedAt is null)
             {
-                var runtimeStatus = await runtime.GetStatusAsync(d.DeploymentId, ct);
-                if (runtimeStatus is not null)
-                    status = runtimeStatus.Status.ToString().ToLowerInvariant();
+                try
+                {
+                    var runtimeStatus = await runtime.GetStatusAsync(d.DeploymentId, ct);
+                    if (runtimeStatus is not null)
+                        live = runtimeStatus.Status.ToString().ToLowerInvariant();
+                }
+                catch { /* use persisted status */ }
             }
-            catch { /* use persisted status */ }
 
-            // While an update runs, what the Runtime Manager reports (a container being replaced) is not the deployment's status.
-            if (d.UpdateStartedAt is not null) status = DeploymentRepository.StatusUpdating;
-
-            responses.Add(WithConfiguration(new DeploymentResponse
-            {
-                DeploymentId = d.DeploymentId,
-                Name = d.Name,
-                PublicUrl = d.PublicUrl,
-                Status = status,
-                CreatedAt = d.CreatedAt,
-                UpdatedAt = d.UpdatedAt,
-            }, d, protector, logger));
+            // While an update runs, what the Runtime Manager reports (a container being replaced) is not the deployment's status (DisplayState says "updating").
+            responses.Add(ResponseFor(d, Lifecycle.DisplayState(d, live), protector, logger));
         }
 
         return Results.Ok(responses);
@@ -583,7 +599,7 @@ public static class DeployEndpoints
 
         // A deployment that is no longer wanted (deleting, failed, stopped) is reported from the record: the Runtime Manager may still be tearing it down,
         // and a container that is about to be removed must not make a deleted deployment look alive.
-        if (deployment.StoppedAt is null)
+        if (deployment.StoppedAt is null && deployment.StopRequestedAt is null)
         try
         {
             var runtimeStatus = await runtime.GetStatusAsync(id, ct);
@@ -597,18 +613,9 @@ public static class DeployEndpoints
         catch { /* use persisted values */ }
 
         if (deployment.UpdateStartedAt is not null && deployment.StoppedAt is null) status = DeploymentRepository.StatusUpdating;
+        if (deployment.StopRequestedAt is not null && deployment.StoppedAt is null) status = Lifecycle.DisplayState(deployment);
 
-        return Results.Ok(WithConfiguration(new DeploymentResponse
-        {
-            DeploymentId = id,
-            Name = deployment.Name,
-            PublicUrl = deployment.PublicUrl,
-            Status = status,
-            CreatedAt = deployment.CreatedAt,
-            UpdatedAt = deployment.UpdatedAt,
-            RestartCount = restartCount,
-            LastError = lastError,
-        }, deployment, protector, logger));
+        return Results.Ok(ResponseFor(deployment, status, protector, logger) with { RestartCount = restartCount, LastError = lastError });
     }
 
     private static async Task<IResult> GetDeploymentLogsAsync(
@@ -647,6 +654,7 @@ public static class DeployEndpoints
         HttpContext http,
         IDeploymentRepository repo,
         DeletionConfirmer confirmer,
+        DeploymentHistory history,
         ILogger<DeploymentRepository> logger,
         CancellationToken ct)
     {
@@ -663,9 +671,11 @@ public static class DeployEndpoints
 
         // Record the intent first (idempotent; survives a crash between this write and the Runtime Manager call, because the retry loop picks it up).
         await repo.RequestDeletionAsync(id, DateTimeOffset.UtcNow, DeploymentRepository.StatusDeleting, null, ct);
+        if (deployment.StoppedAt is null) await history.RecordAsync(deployment, DeploymentEventTypes.DeleteRequested, DeploymentActors.Owner);
 
         if (await confirmer.TryConfirmAsync(id, ct))
         {
+            await history.RecordAsync(deployment, DeploymentEventTypes.Deleted, DeploymentActors.Owner);
             logger.LogInformation("User {UserId} deleted deployment {DeploymentId}", identity.UserId, id);
             return Results.NoContent();
         }
@@ -691,6 +701,7 @@ public static class DeployEndpoints
         DeletionConfirmer confirmer,
         IRuntimeClient runtime,
         TimeProvider time,
+        DeploymentHistory history,
         ILogger<DeploymentRepository> logger,
         CancellationToken ct)
     {
@@ -719,6 +730,7 @@ public static class DeployEndpoints
 
         var id = target.DeploymentId;
         await repo.RequestDeletionAsync(id, time.GetUtcNow(), DeploymentRepository.StatusDeleting, "Taken down by the operator.", ct);
+        if (target.StoppedAt is null) await history.RecordAsync(target, DeploymentEventTypes.TakenDown, DeploymentActors.Admin, "The deployment was taken down by the platform operator.");
 
         string status;
         if (!await confirmer.TryConfirmAsync(id, ct))
@@ -746,6 +758,38 @@ public static class DeployEndpoints
             "removed" => Results.Ok(body),
             "deleting" => Results.Json(body, statusCode: StatusCodes.Status202Accepted),
             _ => Results.Json(body, statusCode: StatusCodes.Status502BadGateway),
+        };
+    }
+
+    /// <summary>The response for a row (configuration included, never an environment value) with the status a person is shown.</summary>
+    internal static DeploymentResponse ResponseFor(Deployment d, string status, IEnvironmentProtector protector, ILogger logger) => WithConfiguration(new DeploymentResponse
+    {
+        DeploymentId = d.DeploymentId,
+        Name = d.Name,
+        PublicUrl = d.PublicUrl,
+        Status = status,
+        CreatedAt = d.CreatedAt,
+        UpdatedAt = d.UpdatedAt,
+        LastError = d.StopRequestedAt is not null ? d.LastError : null,
+        StoppedSince = d.StoppedAt is null ? d.StopRequestedAt : null,
+        StoppedBy = d.StoppedAt is null && d.StopRequestedAt is not null ? d.StoppedBy : null,
+    }, d, protector, logger);
+
+    /// <summary>The history entry for what an update, a restart or an environment change achieved. Refusals changed nothing and are not history.</summary>
+    internal static Task RecordOutcomeAsync(DeploymentHistory history, Deployment deployment, UpdateOutcome outcome, string verb, string actor)
+    {
+        var restart = verb == "restart";
+        var environment = verb == "environment";
+        var failure = outcome.Failure is RuntimeException { Detail: { Length: > 0 } detail } ? detail : null;
+        return outcome.Kind switch
+        {
+            UpdateKind.Updated => history.RecordAsync(deployment, restart ? DeploymentEventTypes.Restarted : environment ? DeploymentEventTypes.EnvironmentChanged : DeploymentEventTypes.Updated, actor),
+            UpdateKind.RolledBack => history.RecordAsync(deployment, DeploymentEventTypes.RolledBack, actor,
+                $"The {(restart ? "restart" : environment ? "environment change" : "update")} failed{(failure is null ? "" : $" ({failure})")}; the previous version was restored."),
+            UpdateKind.NothingChanged or UpdateKind.NotRestored or UpdateKind.Unresolved => history.RecordAsync(deployment, restart ? DeploymentEventTypes.RestartFailed : DeploymentEventTypes.UpdateFailed, actor,
+                outcome.Kind == UpdateKind.NothingChanged ? $"Refused by the runtime{(failure is null ? "" : $": {failure}")}; nothing was changed."
+                : "The previous version could not be restored yet; it is being retried automatically."),
+            _ => Task.CompletedTask,
         };
     }
 
@@ -837,4 +881,10 @@ public sealed record DeploymentResponse
 
     /// <summary>The names of the build-time variables the last CLI push reported; null when it reported none (an older CLI).</summary>
     public BuildVariablesDto? BuildVariables { get; init; }
+
+    /// <summary>When the deployment was stopped (it still exists: Start runs it again); null while it is meant to run.</summary>
+    public DateTimeOffset? StoppedSince { get; init; }
+
+    /// <summary>Who stopped it: <c>owner</c> or <c>admin</c> (an owner cannot start what an administrator stopped).</summary>
+    public string? StoppedBy { get; init; }
 }

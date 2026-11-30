@@ -44,6 +44,22 @@ public sealed class Deployment
 
     public string? LastError { get; set; }
 
+    // ---- Stop / start (NOT deletion) ------------------------------------------------------------
+    // A STOPPED deployment still exists: its row, name, configuration, environment, URL and history are kept and it keeps its limit slot; only its container is gone.
+    //   running --stop--> stopping --(Runtime confirmed)--> stopped --start--> starting --(Runtime started it)--> running
+    //                         \--(Runtime did not confirm)--> stopping (retried by the reconciliation and by a repeated stop)
+    //                                                         stopped/failed <--(the start failed: nothing is left running)-- starting
+    // StoppedAt (deletion) is never written by these transitions, and an update, restart or environment change is refused while StopRequestedAt is set.
+
+    /// <summary>Set while the deployment is MEANT to be stopped (its owner or an administrator stopped it); null while it is meant to run. Never set on a deleted row's behalf.</summary>
+    public DateTimeOffset? StopRequestedAt { get; set; }
+
+    /// <summary>Set while a start of a stopped deployment is in progress (<see cref="StopRequestedAt"/> is still set until the start succeeded).</summary>
+    public DateTimeOffset? StartRequestedAt { get; set; }
+
+    /// <summary>Who stopped it: <c>owner</c> or <c>admin</c>. An owner cannot start a deployment an administrator stopped.</summary>
+    public string? StoppedBy { get; set; }
+
     public int RestartCount { get; set; }
 
     // ---- Stored start parameters (needed for reconciliation restarts) ---------------------

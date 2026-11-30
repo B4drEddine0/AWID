@@ -395,6 +395,34 @@ public sealed class DeploymentService(
     }
 
     /// <summary>
+    /// STOPS a deployment WITHOUT deleting it (the user's "Stop"; the deployment itself, its configuration and its name live on in the Deploy API, which starts it again later with a
+    /// normal <see cref="StartAsync"/>). Deliberately NOT the delete (<see cref="StopAsync"/>): no Stopping tombstone, no "recently deleted" mark, so a later start of the same ID is
+    /// accepted at once. Under the deployment's lock: the container is stopped first (graceful, then killed; an exited container is never re-exposed by the reconciler or the health
+    /// checker), then the route is removed, then the container and its network go, which frees the deployment's capacity. Idempotent: a deployment that holds nothing here is already
+    /// stopped. A failure part-way leaves an exited container behind that nothing restarts; a retry finishes the job.
+    /// </summary>
+    /// <exception cref="DeploymentStoppingException">A delete of the deployment is under way.</exception>
+    /// <exception cref="DeploymentNotReplaceableException">Its start is still in flight.</exception>
+    public async Task SuspendAsync(string deploymentId, CancellationToken ct)
+    {
+        TenantNaming.RequireDeploymentId(deploymentId);
+
+        using var held = await locks.LockAsync(KeyedLocks.DeploymentKey(deploymentId), ct);
+
+        if (registry.IsStopping(deploymentId)) throw new DeploymentStoppingException(deploymentId);
+        if (registry.Get(deploymentId) is { Provisioning: true }) throw new DeploymentNotReplaceableException(deploymentId, "its start is still in progress");
+
+        // Out of the health checker's hands BEFORE anything is touched: a stopped deployment is never restarted by it.
+        registry.SetStatus(deploymentId, DeploymentStatus.Stopped, "Stopped by its owner.");
+
+        await containers.StopContainerAsync(deploymentId, ct);   // exited from here on: nothing re-exposes it
+        await caddy.RemoveRouteAsync(deploymentId, ct);
+        await containers.StopAsync(deploymentId, ct);             // container, Caddy's attachment and the network: its capacity is free again
+        registry.Remove(deploymentId);                            // NOT MarkDeleted: the deployment still exists and may be started again
+        logger.LogInformation("Deployment {DeploymentId} was stopped (not deleted)", deploymentId);
+    }
+
+    /// <summary>
     /// Restarts an unhealthy deployment from its stored request. Never blocks on a busy deployment, never touches one that is being
     /// deleted or still provisioning, and checks the firewall BEFORE counting an attempt: a closed gate is not a failed restart and can never lead to CrashLooping.
     /// </summary>

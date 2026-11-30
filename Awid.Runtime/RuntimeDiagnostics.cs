@@ -16,6 +16,13 @@ public sealed record RuntimeDiagnosticsResponse
     public required double ReservedCpuCores { get; init; }
     public required long ReservedDiskMb { get; init; }
     public required long TenantImageBytes { get; init; }
+
+    // The CONFIGURED tenant capacity (Runtime:Capacity:*; null when unset). Limits, not secrets: the administration dashboard compares the plans against them so that no plan is
+    // offered that the host could not hold for even one account at that plan's limits.
+    public int? CapacityMaxTenants { get; init; }
+    public long? CapacityMaxTotalMemoryMb { get; init; }
+    public double? CapacityMaxTotalCpuCores { get; init; }
+    public long? CapacityMaxTotalDiskMb { get; init; }
     public DateTimeOffset? LastReconcileAt { get; init; }
     public string? LastReconcile { get; init; }
     public IReadOnlyList<string> LastReconcileProblems { get; init; } = [];
@@ -45,6 +52,10 @@ public sealed class RuntimeDiagnostics(
             ReservedCpuCores = usage.Sum(u => u.CpuCores),
             ReservedDiskMb = usage.Sum(u => u.DiskMb),
             TenantImageBytes = await images.TotalBytesAsync(ct),
+            CapacityMaxTenants = options.Value.Capacity.MaxTenants,
+            CapacityMaxTotalMemoryMb = options.Value.Capacity.MaxTotalMemoryMb,
+            CapacityMaxTotalCpuCores = options.Value.Capacity.MaxTotalCpuCores,
+            CapacityMaxTotalDiskMb = options.Value.Capacity.MaxTotalDiskMb,
             LastReconcileAt = last?.At,
             LastReconcile = last?.Report.ToString(),
             LastReconcileProblems = last?.Report.Problems.Take(50).ToList() ?? [],

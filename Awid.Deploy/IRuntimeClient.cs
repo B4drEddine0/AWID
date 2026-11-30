@@ -20,8 +20,18 @@ public interface IRuntimeClient
     Task<StartResponse> ReplaceAsync(StartRequest request, CancellationToken ct);
     Task<ContainerStatusResponse?> GetStatusAsync(string deploymentId, CancellationToken ct);
     Task StopAsync(string deploymentId, CancellationToken ct);
+
+    /// <summary>
+    /// Stops a deployment WITHOUT deleting it (<c>POST /deployments/{id}/stop</c>): the container, its route and network go, nothing marks it deleted, and a later
+    /// <see cref="StartAsync"/> of the same request starts it again. Returns only when the Runtime Manager confirmed (204); anything else is a <see cref="RuntimeException"/>.
+    /// Never <see cref="StopAsync"/>, which is the DELETE.
+    /// </summary>
+    Task SuspendAsync(string deploymentId, CancellationToken ct);
     Task<string?> GetLogsAsync(string deploymentId, int tail, CancellationToken ct);
     Task<bool> IsAvailableAsync(CancellationToken ct);
+
+    /// <summary>The Runtime Manager's diagnostics (counts, reserved capacity, firewall verdict, last reconciliation; no configuration, no secrets). Throws <see cref="RuntimeException"/>.</summary>
+    Task<RuntimeDiagnosticsResponse> GetDiagnosticsAsync(CancellationToken ct);
 
     /// <summary>The IDs of every deployment the Runtime Manager holds anything for (containers, networks, routes). Throws <see cref="RuntimeException"/> when it cannot say.</summary>
     Task<IReadOnlyList<string>> ListDeploymentIdsAsync(CancellationToken ct);

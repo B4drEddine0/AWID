@@ -394,6 +394,8 @@ public static class DeploymentUpdateServices
     {
         services.AddSingleton<UpdateTracker>();
         services.AddScoped<DeploymentUpdater>();
+        services.AddScoped<DeploymentLifecycle>();   // stop and start without deleting (same tracker, same row lock)
+        services.AddScoped<DeploymentHistory>();     // the activity history; needs an IDeploymentEventStore
         return services;
     }
 }
