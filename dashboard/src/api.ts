@@ -1,7 +1,13 @@
 // Typed client for the gateway's control-plane API. Uses the same-origin session cookie and
 // always sends the CSRF header the API requires on state-changing requests.
 
-export interface User { id: string; email: string; displayName: string | null; createdAt: string; emailVerifiedAt: string | null }
+export interface User {
+  id: string; email: string; displayName: string | null; createdAt: string; emailVerifiedAt: string | null;
+  /** True for a platform administrator. It only decides whether the dashboard SHOWS the administration link: every /api/admin request is checked on the server. */
+  isAdmin?: boolean;
+  /** A message the administrators show every user (maintenance, incidents); absent when there is none. */
+  announcement?: string | null;
+}
 export interface Token {
   id: string; name: string; prefix: string; createdAt: string;
   expiresAt: string | null; lastUsedAt: string | null; revokedAt: string | null; active: boolean;
@@ -19,9 +25,15 @@ export interface DeviceRequest { userCode: string; clientName: string | null; cr
 export interface PublicConfig { turnstileEnabled: boolean; turnstileSiteKey: string }
 
 /** Where a user's Deploy access comes from ("none": no access, and the limits are all zero). */
-export type DeployAccess = "beta" | "subscription" | "preview" | "none";
+export type DeployAccess = "beta" | "subscription" | "preview" | "suspended" | "none";
 /** `GET /api/me/deploy`: what the account may deploy. The same decision the Deploy API enforces. */
-export interface DeployStatus { betaAccess: boolean; maxDeployments: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number; access: DeployAccess }
+export interface DeployStatus {
+  betaAccess: boolean; maxDeployments: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number; access: DeployAccess;
+  /** The plan id (free, starter, pro, business) or "beta"; absent without access. */
+  plan?: string | null; planName?: string | null;
+  /** Why the account is suspended (only when access is "suspended"). */
+  suspensionReason?: string | null;
+}
 /** A deployment as the Deploy API reports it (through the gateway at /api/deploy). The status is the lower-case runtime state. */
 export interface Deployment {
   deploymentId: string; name: string; publicUrl: string; status: string; createdAt: string;
@@ -36,7 +48,36 @@ export interface Deployment {
   healthCheckPath?: string | null; envVarNames?: string[] | null;
   /** The NAMES (never values) of the build-time variables the last CLI push reported; null/absent when it reported none. Not runtime variables. */
   buildVariables?: BuildVariables | null;
+  /** Set while the deployment is STOPPED (it still exists; Start runs it again). */
+  stoppedSince?: string | null;
+  /** Who stopped it: "owner" or "admin" (an owner cannot start what an administrator stopped). */
+  stoppedBy?: string | null;
 }
+
+/** One entry of a deployment's activity history. `severity` is how the dashboard shows it. Never holds a secret. */
+export interface DeploymentEvent {
+  id: number; deploymentId: string; deploymentName: string; type: string; actor: "owner" | "admin" | "system" | string;
+  message: string | null; createdAt: string; severity: "error" | "warning" | "success" | "info";
+}
+
+/** One plan as the platform defines and ENFORCES it (`GET /api/plans`, or the bundled plans.json). Prices are in the smallest unit (centimes for MAD). */
+export interface Plan {
+  id: string; name: string; audience: string; paid: boolean;
+  prices: Record<string, number>;
+  limits: { maxDeployments: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number };
+  support: string; logs: string; traffic: string; builds: string; customDomains: string;
+  /** False when the administrators do not offer the plan right now. */
+  available?: boolean;
+}
+export interface PlanCatalogView { plans: Plan[]; paymentsAvailable: boolean; currency: string }
+export interface BillingView {
+  access: DeployAccess; plan: string | null;
+  limits: { maxDeployments: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number } | null;
+  subscription: { plan: string; status: string; source: string; startsAt: string; endsAt: string; scheduledPlan: string | null } | null;
+  invoices: { number: string; status: string; plan: string; amountMinor: number; currency: string; periodStart: string; periodEnd: string; createdAt: string; paidAt: string | null }[];
+  catalog: { plans: (Omit<Plan, "prices" | "support" | "logs" | "traffic" | "builds" | "customDomains"> & { prices: { currency: string; amountMinor: number }[] })[]; paymentsAvailable: boolean; currency: string };
+}
+export interface PlanChangeResult { kind: "coming_soon" | "checkout" | "scheduled" | "unchanged" | "unavailable" | "invalid"; message: string; redirectUrl?: string | null }
 export interface BuildVariables { args: string[]; secrets: string[] }
 export interface CreateDeployment {
   name: string; imageRef: string; port: number; memoryMb: number; cpuCores: number; diskMb: number;
@@ -193,6 +234,19 @@ export const api = {
   changeDeploymentEnvironment: (id: string, change: EnvironmentChange) => request<EnvironmentChangeResult>("POST", `/deploy/deployments/${encodeURIComponent(id)}/env`, change),
   /** Restarts a deployment: a new container from the same image and settings (environment variables kept). The same answers, and the same unknown outcome, as an update. */
   restartDeployment: (id: string) => request<Deployment>("POST", `/deploy/deployments/${encodeURIComponent(id)}/restart`),
+  /** Stops a deployment WITHOUT deleting it ("stopping": recorded, the platform is completing it). Start runs it again with the same configuration. */
+  stopDeployment: async (id: string): Promise<{ deployment: Deployment | null; pending: boolean }> => {
+    const response = await apiFetch("POST", `/deploy/deployments/${encodeURIComponent(id)}/stop`);
+    const text = await response.text();
+    if (!response.ok) throw errorFrom(response.status, text);
+    return response.status === 202 ? { deployment: null, pending: true } : { deployment: JSON.parse(text) as Deployment, pending: false };
+  },
+  /** Starts a stopped deployment from its saved configuration and environment. A failed start leaves it stopped (status "failed"), with the reason. */
+  startDeployment: (id: string) => request<Deployment>("POST", `/deploy/deployments/${encodeURIComponent(id)}/start`),
+  /** The deployment's activity history, newest first. */
+  deploymentEvents: (id: string, before?: number) => request<DeploymentEvent[]>("GET", `/deploy/deployments/${encodeURIComponent(id)}/events${before ? `?before=${before}` : ""}`),
+  /** The account's NOTABLE events of the last 30 days (failures, updates, stops, starts, recoveries), newest first; `after`: only newer ones. The notifications are made of these. */
+  recentEvents: (after?: number) => request<DeploymentEvent[]>("GET", `/deploy/events${after ? `?after=${after}` : ""}`),
   /** "deleted" only for HTTP 204 (confirmed). HTTP 202 is "pending": recorded, not yet confirmed, never reported as deleted. */
   deleteDeployment: async (id: string): Promise<DeleteOutcome> => {
     const response = await apiFetch("DELETE", `/deploy/deployments/${encodeURIComponent(id)}`);
@@ -217,7 +271,57 @@ export const api = {
     }
   },
 
+  plans: () => request<PlanCatalogView>("GET", "/plans"),
+  billing: () => request<BillingView>("GET", "/billing"),
+  changePlan: (plan: string) => request<PlanChangeResult>("POST", "/billing/plan", { plan }),
+
   requestEmailVerification: () => request<void>("POST", "/account/email/verify/request"),
   confirmEmailVerification: (token: string) =>
     request<void>("POST", "/account/email/verify/confirm", { token }),
+};
+
+// ---- Administration (/api/admin): answered only for administrators; every change needs a reason and is audited on the server. ----------------------------------------------
+
+export interface AdminUserRow {
+  id: string; email: string; displayName: string | null; createdAt: string; emailVerifiedAt: string | null; status: string;
+  access: DeployAccess; plan: string | null; isAdmin: boolean;
+  deployments: { deployments: number; running: number; stopped: number; failed: number; memoryMb: number; cpuCores: number; diskMb: number } | null;
+}
+export interface AdminDeploymentView {
+  deploymentId: string; name: string; userId: string; state: string; publicUrl: string; imageRef: string; port: number; memoryMb: number; cpuCores: number; diskMb: number;
+  healthCheckPath: string; envVarCount: number | null; createdAt: string; updatedAt: string | null; stoppedSince: string | null; stoppedBy: string | null;
+  deletedAt: string | null; lastError: string | null; restartCount: number;
+}
+export interface AdminDeploymentRow { deployment: AdminDeploymentView; ownerEmail: string | null; ownerStatus: string | null; ownerPlan: string | null }
+export interface AdminAction { id: number; createdAt: string; adminEmail: string; action: string; changes?: string | null; reason: string | null; outcome: string; targetType?: string; targetId?: string }
+export interface AdminSetting { key: string; kind: "bool" | "text"; label: string; description: string; default: string; value: string }
+export type AdminOverview = any;
+export type AdminUserDetail = any;
+export type AdminDeploymentDetail = { detail: { deployment: AdminDeploymentView; runtime: any; events: (DeploymentEvent & { userId?: string })[] }; owner: { id: string; email: string } | null; adminActions: AdminAction[] };
+
+function query(params: Record<string, string | number | boolean | undefined | null>): string {
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "");
+  return entries.length === 0 ? "" : `?${entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join("&")}`;
+}
+
+export const adminApi = {
+  overview: () => request<AdminOverview>("GET", "/admin/overview"),
+  users: (p: { q?: string; status?: string; plan?: string; offset?: number; limit?: number }) => request<{ total: number; items: AdminUserRow[] }>("GET", `/admin/users${query(p)}`),
+  user: (id: string) => request<AdminUserDetail>("GET", `/admin/users/${encodeURIComponent(id)}`),
+  userAction: (id: string, action: "deactivate" | "reactivate" | "suspend" | "unsuspend" | "ban" | "unban", reason: string, stopDeployments?: boolean) =>
+    request<{ status: string; stoppedDeployments: { deploymentId: string; ok: boolean; problem: string | null }[] }>("POST", `/admin/users/${encodeURIComponent(id)}/${action}`, { reason, stopDeployments }),
+  changePlan: (id: string, plan: string, months: number, reason: string) => request<{ plan: string; capacityWarning: string | null }>("POST", `/admin/users/${encodeURIComponent(id)}/plan`, { plan, months, reason }),
+  deployments: (p: { userId?: string; state?: string; q?: string; plan?: string; includeDeleted?: boolean; offset?: number; limit?: number }) =>
+    request<{ total: number; items: AdminDeploymentRow[] }>("GET", `/admin/deployments${query(p)}`),
+  deployment: (id: string) => request<AdminDeploymentDetail>("GET", `/admin/deployments/${encodeURIComponent(id)}`),
+  deploymentAction: (id: string, action: "stop" | "start" | "restart", reason: string) => request<unknown>("POST", `/admin/deployments/${encodeURIComponent(id)}/${action}`, { reason }),
+  deleteDeployment: (id: string, confirmName: string, reason: string) => request<unknown>("POST", `/admin/deployments/${encodeURIComponent(id)}/delete`, { confirmName, reason }),
+  logs: (p: { source: "account" | "admin" | "deployment"; q?: string; type?: string; userId?: string; before?: number; limit?: number }) => request<Record<string, unknown>[]>("GET", `/admin/logs${query(p)}`),
+  settings: () => request<{
+    settings: AdminSetting[];
+    configuration: { freePreviewEnabled: boolean; registryEnabled: boolean; administrators: number };
+    capacity: { mode: string; maxTenants: number | null; maxMemoryMb: number | null; maxCpuCores: number | null; maxDiskMb: number | null; deployments: number; reservedMemoryMb: number; reservedCpuCores: number } | null;
+    planCapacity: { plan: string; fits: boolean; deployments: number; memoryMb: number; cpuCores: number; diskMb: number; verdict: string }[];
+  }>("GET", "/admin/settings"),
+  changeSetting: (key: string, value: string, reason: string) => request<{ key: string; value: string }>("PUT", `/admin/settings/${encodeURIComponent(key)}`, { value, reason }),
 };

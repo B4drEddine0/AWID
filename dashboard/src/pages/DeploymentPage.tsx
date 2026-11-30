@@ -4,9 +4,11 @@ import { api, ApiError, type Deployment } from "../api";
 import { useAuth } from "../auth";
 import { BuildVariablesSection } from "../components/BuildVariables";
 import { EnvironmentSection } from "../components/Environment";
+import { LifecycleCard } from "../components/Lifecycle";
+import { Timeline } from "../components/Timeline";
 import { UpdateSection } from "../components/UpdateDeployment";
 import { Breakable, Card, ConfirmButton, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
-import { describeDeployError, describeLoadError, pollInterval, resolveUnconfirmedUpdate, resourcesText, statusInfo } from "../deploy";
+import { describeDeployError, describeLoadError, displayStatus, failureHelp, isStopped, pollInterval, resolveUnconfirmedUpdate, resourcesText, statusInfo } from "../deploy";
 import { formatDate, formatRelative } from "../format";
 
 const tailChoices = [100, 500, 1000, 5000];
@@ -212,7 +214,10 @@ export function DeploymentPage() {
     );
   }
 
-  const info = statusInfo(deployment.status);
+  const shownStatus = displayStatus(deployment);
+  const info = statusInfo(shownStatus);
+  const stopped = isStopped(deployment);
+  const help = failureHelp(deployment);
   // The platform confirmed the teardown of a deletion requested from this page: its record then reads "stopped".
   const deleted = deleteRequested && deployment.status === "stopped";
   // Pending: the record says "deleting", or the delete was answered 202 (which holds even when the record keeps another status, such as "failed").
@@ -222,6 +227,12 @@ export function DeploymentPage() {
   const updateBlocked = deleting || deleted ? "This deployment is being deleted."
     : unconfirmed ? `The previous ${unconfirmed.kind} has not been confirmed yet.`
     : updating ? "Another update is in progress."
+    : stopped ? "This deployment is stopped. Start it first to change it."
+    : null;
+  // Stop and Start are refused while another change runs or the deployment is going away (a stopped deployment can always be started).
+  const lifecycleBlocked = deleting || deleted ? "Stop and start are not available while the deployment is deleted."
+    : unconfirmed ? `Stop and start are available again once the ${unconfirmed.kind} is confirmed.`
+    : updating ? "Stop and start are available again once the update has finished."
     : null;
   const restartBlocked = !user?.emailVerifiedAt ? "Verify your email address to restart deployments." : updateBlocked;
   const resources = resourcesText(deployment);
@@ -266,7 +277,7 @@ export function DeploymentPage() {
       >
         <dl className="details">
           <dt>Status</dt>
-          <dd><DeploymentStatus status={deployment.status} />{info.description && <span className="small muted"> {info.description}</span>}</dd>
+          <dd><DeploymentStatus status={shownStatus} />{info.description && <span className="small muted"> {info.description}</span>}</dd>
           <dt>Address</dt>
           <dd>
             <DeploymentAddress url={deployment.publicUrl} />
@@ -277,6 +288,12 @@ export function DeploymentPage() {
           {typeof deployment.restartCount === "number" && (<><dt>Restarts</dt><dd>{deployment.restartCount}</dd></>)}
           {deployment.lastError && (<><dt>Last error</dt><dd>{deployment.lastError}</dd></>)}
         </dl>
+        {help.length > 0 && (
+          <div className="guidance" role="note" aria-label="What to do">
+            <strong>What to do</strong>
+            <ul>{help.map((h) => <li key={h}>{h}</li>)}</ul>
+          </div>
+        )}
       </Card>
 
       {(deployment.imageRef || resources) && (
@@ -300,7 +317,18 @@ export function DeploymentPage() {
         </Card>
       )}
 
-      {!deleted && <Logs id={deployment.deploymentId} />}
+      {!deleted && !stopped && <Logs id={deployment.deploymentId} />}
+
+      {!deleted && <Timeline deploymentId={deployment.deploymentId} refreshKey={data} />}
+
+      {!deleted && (
+        <LifecycleCard
+          deployment={deployment}
+          emailVerified={Boolean(user?.emailVerifiedAt)}
+          blockedReason={lifecycleBlocked}
+          onChanged={() => void reload()}
+        />
+      )}
 
       {!deleted && (
         <EnvironmentSection
@@ -342,7 +370,7 @@ export function DeploymentPage() {
         />
       )}
 
-      {!deleted && (
+      {!deleted && !stopped && (
         <Card title="Restart this deployment">
           <p className="section-note">
             Replaces the running container with a new one from the same image and settings; your environment variables are kept and the address stays the same. The app is briefly unavailable,
@@ -359,7 +387,8 @@ export function DeploymentPage() {
       {!deleted && (
         <Card title="Delete this deployment">
           <p className="section-note">
-            The container is stopped and removed, and {deployment.publicUrl} stops answering. This cannot be undone. Your image stays in the registry, so you can deploy it again.
+            The deployment is removed for good: its container, configuration, environment variables and address. This cannot be undone (to pause it instead, use Stop). Your image stays
+            in the registry, so you can deploy it again.
           </p>
           <div className="row">
             {deleting

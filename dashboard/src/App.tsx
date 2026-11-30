@@ -19,6 +19,16 @@ const TokensPage = lazy(() => import("./pages/TokensPage").then((m) => ({ defaul
 const UsagePage = lazy(() => import("./pages/UsagePage").then((m) => ({ default: m.UsagePage })));
 const AccountPage = lazy(() => import("./pages/AccountPage").then((m) => ({ default: m.AccountPage })));
 const ActivatePage = lazy(() => import("./pages/ActivatePage").then((m) => ({ default: m.ActivatePage })));
+const BillingPage = lazy(() => import("./pages/BillingPage").then((m) => ({ default: m.BillingPage })));
+// The administration area is its own chunk: only administrators ever download it (and the server authorizes every request it makes).
+const AdminLayout = lazy(() => import("./admin/AdminLayout").then((m) => ({ default: m.AdminLayout })));
+const AdminOverviewPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminOverviewPage })));
+const AdminUsersPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminUsersPage })));
+const AdminUserPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminUserPage })));
+const AdminDeploymentsPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminDeploymentsPage })));
+const AdminDeploymentPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminDeploymentPage })));
+const AdminLogsPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminLogsPage })));
+const AdminSettingsPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminSettingsPage })));
 
 const pageFallback = <div className="centered"><Loading /></div>;
 
@@ -56,11 +66,22 @@ export function App() {
             <Route path="deploy/:id" element={<DeploymentPage />} />
             <Route path="tokens" element={<TokensPage />} />
             <Route path="usage" element={<UsagePage />} />
+            <Route path="billing" element={<BillingPage />} />
             <Route path="account" element={<AccountPage />} />
           </Route>
           {/* The gateway builds this URL for 'awid login' (verificationUriComplete); it must not move. */}
           <Route path="/activate" element={<ActivatePage />} />
         </Route>
+        <Route path="/admin" element={<RequireAuth><AdminLayout /></RequireAuth>}>
+          <Route index element={<AdminOverviewPage />} />
+          <Route path="users" element={<AdminUsersPage />} />
+          <Route path="users/:id" element={<AdminUserPage />} />
+          <Route path="deployments" element={<AdminDeploymentsPage />} />
+          <Route path="deployments/:id" element={<AdminDeploymentPage />} />
+          <Route path="logs" element={<AdminLogsPage />} />
+          <Route path="settings" element={<AdminSettingsPage />} />
+        </Route>
+        <Route path="/pricing" element={<Navigate to="/#pricing" replace />} />
         {legacyDashboardPaths.map((path) => (
           <Route key={path} path={`/${path}`} element={<LegacyRedirect to={`${dashboardPath}/${path}`} />} />
         ))}
