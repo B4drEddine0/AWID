@@ -462,7 +462,10 @@ public sealed class UpdateReplacementTests
         var dir = Directory.CreateTempSubdirectory("awid-swap-").FullName;
         var (source, args) = OperatingSystem.IsWindows()
             ? (Path.Combine(Environment.SystemDirectory, "PING.EXE"), new[] { "-n", "30", "127.0.0.1" })
-            : (File.Exists("/bin/sleep") ? "/bin/sleep" : "/usr/bin/sleep", new[] { "30" });
+            // Not a copy of sleep: on Ubuntu 26.04 coreutils is one multi-call binary that picks its tool from its own name, so a copy named "awid" does not sleep.
+            // A copy of /bin/sh (dash, bash) runs the same whatever its name.
+            : ("/bin/sh", new[] { "-c", "sleep 30" });
+        source = File.ResolveLinkTarget(source, returnFinalTarget: true)?.FullName ?? source;   // /bin/sh is usually a link; the copy and the size are the real file's
         var exe = Path.Combine(dir, OperatingSystem.IsWindows() ? "awid.exe" : "awid");
         var staged = Path.Combine(dir, "staged");
         File.Copy(source, exe);
@@ -472,6 +475,8 @@ public sealed class UpdateReplacementTests
         using var running = System.Diagnostics.Process.Start(start)!;
         try
         {
+            await Task.Delay(300);
+            Assert.False(running.HasExited, $"setup: the stand-in executable copied from {source} did not keep running (exit code {(running.HasExited ? running.ExitCode : 0)})");
             var platform = UpdatePlatform.Detect().Platform!;
             var updater = new Updater(new HttpClient(), Updater.OfficialReleases, platform, TextWriter.Null, (path, _) => Task.FromResult<string?>(File.ReadAllText(path)));
             await updater.ReplaceAsync(exe, staged, "0.3.0", CancellationToken.None);
