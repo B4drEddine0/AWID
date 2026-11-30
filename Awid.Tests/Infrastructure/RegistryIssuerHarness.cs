@@ -36,13 +36,17 @@ public sealed class RegistryIssuerHarness : IAsyncDisposable
 
     public ImdsTokenSource Tokens => Provider.GetRequiredService<ImdsTokenSource>();
 
-    /// <summary>Test-sized timings: nothing waits long, everything still has a bound.</summary>
+    /// <summary>
+    /// Test-sized timings: nothing waits long, everything still has a bound. The PER-REQUEST timeouts are generous on purpose: a test that counts requests (2 failures, then
+    /// success = exactly 3) must not depend on how fast a loaded CI machine answers on loopback. With 3 s, a full Linux run on 2 CPUs once took longer than that for one answer;
+    /// the client correctly timed it out and retried, and the fake had already recorded it (4 requests instead of 3). The tests ABOUT timeouts set their own short values.
+    /// </summary>
     public static RegistryAzureEndpoints TestEndpoints(Uri imds, Uri arm) => new()
     {
         ImdsBase = imds,
         ArmBase = arm,
-        RequestTimeout = TimeSpan.FromSeconds(3),
-        ImdsRequestTimeout = TimeSpan.FromSeconds(3),
+        RequestTimeout = TimeSpan.FromSeconds(30),
+        ImdsRequestTimeout = TimeSpan.FromSeconds(30),
         MaxAttempts = 3,
         ImdsAttempts = 4,
         RetryBackoff = TimeSpan.FromMilliseconds(5),
