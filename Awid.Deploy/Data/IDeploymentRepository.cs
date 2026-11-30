@@ -82,4 +82,29 @@ public interface IDeploymentRepository
 
     /// <summary>Updates that began before <paramref name="startedBefore"/> and were neither completed nor rolled back (the Deploy API died in the middle), oldest first. Only wanted deployments.</summary>
     Task<List<Deployment>> GetInterruptedUpdatesAsync(DateTimeOffset startedBefore, int limit, CancellationToken ct);
+
+    // ---- Stop / start (never deletion: StoppedAt is not written) -----------------------------------------------------------
+    // Each begin reads the row WITH its lock, so a stop, a start, an update and a delete of one deployment take turns.
+
+    /// <summary>Begins a stop. <paramref name="ownerId"/>: the row must be this user's (null: an administrator). <paramref name="by"/>: owner or admin.</summary>
+    Task<LifecycleBeginResult> TryBeginStopAsync(string deploymentId, Guid? ownerId, string by, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>The Runtime Manager confirmed the stop: "stopped". False when the row is no longer stopping (deleted, or started meanwhile).</summary>
+    Task<bool> CompleteStopAsync(string deploymentId, CancellationToken ct);
+
+    /// <summary>The Runtime Manager did not confirm the stop: the row stays "stopping" (it is still meant to be stopped) with the reason; the reconciliation retries.</summary>
+    Task MarkStopIncompleteAsync(string deploymentId, string reason, CancellationToken ct);
+
+    /// <summary>Begins a start of a STOPPED deployment. <paramref name="ownerId"/>: the row must be this user's and not stopped by an administrator (null: an administrator).</summary>
+    Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>The Runtime Manager started it: it is meant to run again ("starting"; the reconciliation copies its status from then on). Usage is counted from <paramref name="at"/>.</summary>
+    Task<bool> CompleteStartAsync(string deploymentId, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>The start failed: still stopped, status "failed" with the reason.</summary>
+    Task<bool> FailStartAsync(string deploymentId, string reason, CancellationToken ct);
+
+    // ---- Administration (reads only) -------------------------------------------------------------------------------------------
+
+    Task<(List<Deployment> Items, int Total)> SearchAsync(DeploymentSearch search, CancellationToken ct);
 }

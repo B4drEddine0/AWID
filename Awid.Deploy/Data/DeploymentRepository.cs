@@ -25,6 +25,9 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
     /// <summary>An in-place update is in progress (see <see cref="Deployment.UpdateStartedAt"/>).</summary>
     public const string StatusUpdating = "updating";
 
+    /// <summary>A stop was asked for and the Runtime Manager has not confirmed it yet (see <see cref="Deployment.StopRequestedAt"/>).</summary>
+    public const string StatusStopping = "stopping";
+
     // ---- Reads --------------------------------------------------------------------------
 
     // All reads use AsNoTracking: returned entities are read-only snapshots of the persisted
@@ -132,7 +135,7 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
     public async Task UpdateStatusAsync(string deploymentId, string status, string? lastError, CancellationToken ct)
     {
         await db.Deployments
-            .Where(d => d.DeploymentId == deploymentId && d.StoppedAt == null && d.UpdateStartedAt == null)
+            .Where(d => d.DeploymentId == deploymentId && d.StoppedAt == null && d.UpdateStartedAt == null && d.StopRequestedAt == null)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(d => d.Status, status)
                 .SetProperty(d => d.LastError, lastError), ct);
@@ -218,6 +221,7 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
         if (row.StoppedAt is not null) return new UpdateBeginResult(UpdateBeginOutcome.NotActive);
         if (row.CreationCompletedAt is null) return new UpdateBeginResult(UpdateBeginOutcome.StillCreating);
         if (row.UpdateStartedAt is not null) return new UpdateBeginResult(UpdateBeginOutcome.AlreadyUpdating);
+        if (row.StopRequestedAt is not null) return new UpdateBeginResult(UpdateBeginOutcome.Stopped);
 
         var previous = DeploymentConfig.From(row);
         if (environment is not null && (!string.Equals(environment.ExpectedEnvVarsJson, row.EnvVarsJson, StringComparison.Ordinal) || !string.Equals(environment.ExpectedEnvMetaJson, row.EnvMetaJson, StringComparison.Ordinal)))
@@ -309,6 +313,93 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
             .OrderBy(d => d.UpdateStartedAt)
             .Take(limit)
             .ToListAsync(ct);
+
+    // ---- Stop / start --------------------------------------------------------------------------------------------------------
+
+    public async Task<LifecycleBeginResult> TryBeginStopAsync(string deploymentId, Guid? ownerId, string by, DateTimeOffset at, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var row = await LockRowAsync(deploymentId, ct);
+        var refusal = Lifecycle.StopRefusal(row, ownerId);
+        if (refusal is not null) return new LifecycleBeginResult(refusal.Value, row);
+
+        // A stop that was not confirmed (still "stopping") is simply begun again: the Runtime Manager's stop is idempotent. Its time is kept; an administrator's stop stays one.
+        var stoppedBy = row!.StopRequestedAt is not null && row.StoppedBy == Lifecycle.ByAdmin ? Lifecycle.ByAdmin : by;
+        await db.Deployments
+            .Where(d => d.DeploymentId == deploymentId)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(d => d.StopRequestedAt, row.StopRequestedAt ?? at)
+                .SetProperty(d => d.StoppedBy, stoppedBy)
+                .SetProperty(d => d.Status, StatusStopping)
+                .SetProperty(d => d.LastError, (string?)null), ct);
+        await tx.CommitAsync(ct);
+        return new LifecycleBeginResult(LifecycleBeginOutcome.Started, row);
+    }
+
+    public async Task<bool> CompleteStopAsync(string deploymentId, CancellationToken ct) =>
+        await db.Deployments
+            .Where(d => d.DeploymentId == deploymentId && d.StoppedAt == null && d.StopRequestedAt != null && d.StartRequestedAt == null)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(d => d.Status, StatusStopped)
+                .SetProperty(d => d.LastError, (string?)null), ct) == 1;
+
+    public async Task MarkStopIncompleteAsync(string deploymentId, string reason, CancellationToken ct) =>
+        await db.Deployments
+            .Where(d => d.DeploymentId == deploymentId && d.StoppedAt == null && d.StopRequestedAt != null && d.StartRequestedAt == null)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(d => d.Status, StatusStopping)
+                .SetProperty(d => d.LastError, reason.Length > 2000 ? reason[..2000] : reason), ct);
+
+    public async Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var row = await LockRowAsync(deploymentId, ct);
+        var refusal = Lifecycle.StartRefusal(row, ownerId);
+        if (refusal is not null) return new LifecycleBeginResult(refusal.Value, row);
+
+        await db.Deployments
+            .Where(d => d.DeploymentId == deploymentId)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(d => d.StartRequestedAt, at)
+                .SetProperty(d => d.Status, StatusStarting)
+                .SetProperty(d => d.LastError, (string?)null), ct);
+        await tx.CommitAsync(ct);
+        return new LifecycleBeginResult(LifecycleBeginOutcome.Started, row);
+    }
+
+    public async Task<bool> CompleteStartAsync(string deploymentId, DateTimeOffset at, CancellationToken ct) =>
+        await db.Deployments
+            .Where(d => d.DeploymentId == deploymentId && d.StoppedAt == null && d.StartRequestedAt != null)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(d => d.StopRequestedAt, (DateTimeOffset?)null)
+                .SetProperty(d => d.StartRequestedAt, (DateTimeOffset?)null)
+                .SetProperty(d => d.StoppedBy, (string?)null)
+                .SetProperty(d => d.Status, StatusStarting)
+                .SetProperty(d => d.LastError, (string?)null)
+                .SetProperty(d => d.LastUsageReportedAt, at), ct) == 1;   // the time it was stopped is not usage
+
+    public async Task<bool> FailStartAsync(string deploymentId, string reason, CancellationToken ct) =>
+        await db.Deployments
+            .Where(d => d.DeploymentId == deploymentId && d.StoppedAt == null && d.StartRequestedAt != null)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(d => d.StartRequestedAt, (DateTimeOffset?)null)
+                .SetProperty(d => d.Status, StatusFailed)
+                .SetProperty(d => d.LastError, reason.Length > 2000 ? reason[..2000] : reason), ct) == 1;
+
+    // ---- Administration -------------------------------------------------------------------------------------------------------
+
+    public async Task<(List<Deployment> Items, int Total)> SearchAsync(DeploymentSearch search, CancellationToken ct)
+    {
+        var q = Lifecycle.Filter(db.Deployments.AsNoTracking(), search);
+        if (!string.IsNullOrWhiteSpace(search.Text))
+        {
+            var pattern = "%" + DeploymentEventStore.EscapeLike(search.Text.Trim()) + "%";
+            q = q.Where(d => EF.Functions.ILike(d.Name, pattern, "\\") || EF.Functions.ILike(d.DeploymentId, pattern, "\\"));
+        }
+        var total = await q.CountAsync(ct);
+        var items = await q.OrderByDescending(d => d.CreatedAt).Skip(Math.Max(0, search.Offset)).Take(Math.Clamp(search.Limit, 1, 200)).ToListAsync(ct);
+        return (items, total);
+    }
 
     /// <summary>Reads the row and holds a row lock on it until the surrounding transaction ends. Null when there is no such row.</summary>
     private async Task<Deployment?> LockRowAsync(string deploymentId, CancellationToken ct) =>

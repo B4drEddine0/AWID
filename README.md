@@ -240,7 +240,8 @@ awid logout
 awid status [--gateway <url>]          gateway health + whether the stored token is still valid
 awid config | config set gateway <url>
 awid version
-awid deploy list | status [<id>] | logs <id> [--tail <n>] | restart [<id>] | delete <id>
+awid update [--check | --version <version>]   update the CLI itself (verified; see docs/distribution.md, "Updating the CLI")
+awid deploy list | status [<id>] | logs <id> [--tail <n>] | restart [<id>] | stop [<id>] | start [<id>] | delete <id>
 awid deploy create --name <name> --image <registry>.azurecr.io/<your-user-id>/<app>@sha256:<digest>
 awid deploy init [--name <name>] [--tech <name>] [--print] | push [--tag <tag>] | env list|set|remove | registry status | registry revoke
 ```
@@ -249,7 +250,11 @@ awid deploy init [--name <name>] [--tech <name>] [--print] | push [--tag <tag>] 
 * Token resolution order: `--token`, `AWID_TOKEN` (for CI), then the stored credential (DPAPI-encrypted on Windows). No token at all, or `--anonymous`, requests a temporary anonymous tunnel.
 * Exit codes: `0` stopped with Ctrl+C, `1` error, `2` usage, `3` rejected by the gateway or ended by it (a temporary tunnel expired, or the operator stopped it).
 * The CLI refuses plain `http://` for any non-loopback gateway.
-* `awid deploy` manages container deployments (AWID Deploy). `awid deploy --help` lists every option; the website documents it at `/docs/deploy`. The image must be pinned by digest and live under your own user ID in the platform registry. `awid deploy push` builds, pushes and deploys from `awid.toml`; the first push creates the deployment, later ones update the same one in place (a brief interruption; the previous version is restored if the new one cannot start or is not healthy within 45 seconds). `awid deploy push` uses a short-lived registry credential the platform issues; where it issues none (`awid deploy registry status` says so), it uses your own `docker login`.
+* `awid update` installs the newest stable release from `https://awid.dev/releases`, `--check` only reports, `--version <v>` installs that release (also an older one). It needs no
+  account. Only the executable the installers put in place updates itself; a .NET tool install is updated with `dotnet tool update --global Awid.Cli`. The archive is verified
+  (SHA-256 against the manifest and the published `.sha256`, size, contents) before anything is run or replaced, and the previous version is kept as `awid.old` (`awid.exe.old`).
+  CLIs older than 0.2.0 have no `awid update`: run the installer once.
+* `awid deploy` manages container deployments (AWID Deploy). `awid deploy --help` lists every option; the website documents it at `/docs/deploy`. The image must be pinned by digest and live under your own user ID in the platform registry. `awid deploy push` builds, pushes and deploys from `awid.toml`; `awid deploy stop` stops a deployment without deleting it (its configuration, environment variables and address are kept) and `awid deploy start` runs it again; `delete` removes it for good. The first push creates the deployment, later ones update the same one in place (a brief interruption; the previous version is restored if the new one cannot start or is not healthy within 45 seconds). `awid deploy push` uses a short-lived registry credential the platform issues; where it issues none (`awid deploy registry status` says so), it uses your own `docker login`.
 
 ## Gateway configuration
 

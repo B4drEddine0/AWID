@@ -228,6 +228,8 @@ public static class GatewayApplication
             app.MapInternalApi();
             app.MapOperatorBetaApi();
             app.MapOperatorDeployApi();   // operator token; 404 until the Deploy integration is configured
+            Admin.AdminEndpoints.MapAdminApi(app);   // /api/admin: administrators only (Gateway:Admin:UserIds), dashboard session, CSRF, audited; 404 for everybody else
+            Billing.BillingEndpoints.MapBillingApi(app);   // /api/plans (public), /api/billing (signed in); no payment provider integrated yet
             Registry.RegistryEndpoints.MapRegistryApi(app);   // answers 404 until Gateway:Registry:Enabled
             Registry.RegistryOperatorEndpoints.MapOperatorRegistryApi(app);   // operator token; 404 until the registry is enabled
         }

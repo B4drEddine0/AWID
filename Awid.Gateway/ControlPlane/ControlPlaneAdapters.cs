@@ -136,6 +136,18 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, ILogger<Retenti
             {
                 logger.LogWarning(ex, "Retention purge failed");
             }
+
+            // Paid subscriptions whose period is over are marked expired (access already ends at their end date; this keeps the statuses truthful).
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var expired = await scope.ServiceProvider.GetRequiredService<Billing.BillingService>().ExpireAsync(stoppingToken);
+                if (expired > 0) logger.LogInformation("{Count} subscription(s) expired", expired);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Subscription expiry failed");
+            }
         }
         while (await WaitAsync(timer, stoppingToken));
     }

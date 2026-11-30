@@ -69,6 +69,11 @@ public static class ControlPlaneSetup
         services.AddSingleton<ISubdomainClaimPolicy, DbSubdomainClaimPolicy>();
         services.AddSingleton<UsageAggregator>();
         services.AddScoped<DeployEntitlementResolver>();   // the one decision behind /api/me/deploy and /api/internal/users/{id}/entitlements
+        services.AddScoped<Admin.PlatformSettings>();      // the administrators' runtime switches (registrations, new deployments, the Free plan, plan availability)
+        services.AddScoped<Admin.AdminAudit>();            // the append-only administrators' audit trail
+        services.AddScoped<Admin.DeployAdminClient>();     // the Deploy API's administrator routes
+        services.TryAddSingleton<Billing.IPaymentProvider, Billing.NoPaymentProvider>();   // no payment provider is integrated: checkouts are "coming soon"
+        services.AddScoped<Billing.BillingService>();
         services.AddSingleton<IUsageSink>(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService<RetentionWorker>();

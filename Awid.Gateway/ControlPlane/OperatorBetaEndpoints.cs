@@ -18,7 +18,7 @@ public sealed record GrantSubscriptionRequest(string? UserId, string? Product, s
 public static class OperatorBetaEndpoints
 {
     private static readonly string[] AllowedProducts = ["deploy"];
-    private static readonly string[] AllowedPlans = ["starter", "pro"];
+    private static readonly string[] AllowedPlans = [.. PlanCatalog.All.Select(p => p.Id)];
 
     public static void MapOperatorBetaApi(this WebApplication app)
     {
@@ -160,6 +160,7 @@ public static class OperatorBetaEndpoints
             StartsAt = startsAt,
             EndsAt = endsAt.Value,
             ExternalRef = body.ExternalRef?.Trim(),
+            CreatedAt = DateTimeOffset.UtcNow,   // an operator's grant: active, source "admin" (the defaults)
         };
         db.Subscriptions.Add(sub);
         await db.SaveChangesAsync(ct);

@@ -87,8 +87,9 @@ public sealed class DeployEntitlementResolverTests
         var pro = Decide(subscription: Pro);
         var starter = Decide(subscription: Starter);
 
-        Assert.Equal((DeployAccessSource.Subscription, new DeployLimits(5, 512, 1.0, 2048)), (pro.Source, pro.Limits));
-        Assert.Equal((DeployAccessSource.Subscription, new DeployLimits(2, 256, 0.5, 512)), (starter.Source, starter.Limits));
+        // The launch plans (PlanCatalog): Starter 3 x 512 MB / 0.5 CPU / 1 GB, Pro 6 x 512 MB / 1 CPU / 2 GB - both at least what these plans granted before.
+        Assert.Equal((DeployAccessSource.Subscription, new DeployLimits(6, 512, 1.0, 2048)), (pro.Source, pro.Limits));
+        Assert.Equal((DeployAccessSource.Subscription, new DeployLimits(3, 512, 0.5, 1024)), (starter.Source, starter.Limits));
         Assert.Equal("subscription", pro.Access);
     }
 

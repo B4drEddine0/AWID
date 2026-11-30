@@ -1,0 +1,58 @@
+/*
+ * The pricing table: on the public site (dark art direction, .nx variables) and in the dashboard (design tokens, light and dark). The structure is shared; only colours differ.
+ */
+
+.pricing { display: flex; flex-direction: column; gap: 28px; }
+.pricing-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.pricing-card {
+  position: relative; display: flex; flex-direction: column; gap: 10px; padding: 24px 20px; border-radius: 8px; border: 1px solid var(--pricing-line); background: var(--pricing-surface);
+}
+.pricing-card h3 { margin: 0; font-size: 1.25rem; }
+.pricing-featured { border-color: var(--pricing-accent); box-shadow: 0 0 0 1px var(--pricing-accent) inset; }
+.pricing-current { outline: 2px solid var(--pricing-accent); outline-offset: 2px; }
+.pricing-tag {
+  position: absolute; top: -11px; left: 20px; padding: 2px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  background: var(--pricing-accent); color: var(--pricing-on-accent);
+}
+.pricing-audience { margin: 0; color: var(--pricing-muted); font-size: 0.92rem; min-height: 2.8em; }
+.pricing-price { margin: 4px 0; }
+.pricing-amount { font-size: 2.1rem; font-weight: 700; letter-spacing: -0.02em; }
+.pricing-period { color: var(--pricing-muted); }
+.pricing-features { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 0.92rem; flex: 1; }
+.pricing-features li { padding-left: 22px; position: relative; }
+.pricing-features li::before { content: ""; position: absolute; left: 2px; top: 0.45em; width: 10px; height: 6px; border-left: 2px solid var(--pricing-accent); border-bottom: 2px solid var(--pricing-accent); transform: rotate(-45deg); }
+.pricing-action { margin-top: 8px; }
+.pricing-action > * { width: 100%; }
+.pricing-badge { display: inline-flex; justify-content: center; padding: 9px 12px; border-radius: 4px; border: 1px dashed var(--pricing-line); color: var(--pricing-muted); font-size: 0.9rem; }
+.pricing-notes { border-top: 1px solid var(--pricing-line); padding-top: 20px; }
+.pricing-notes h3 { margin: 0 0 12px; font-size: 1.05rem; }
+.pricing-notes dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; margin: 0; font-size: 0.92rem; }
+.pricing-notes dt { font-weight: 600; }
+.pricing-notes dd { margin: 0; color: var(--pricing-muted); }
+
+/* The public site: always dark (landing.css). */
+.pricing-site {
+  --pricing-surface: var(--nx-raise, #1a1320); --pricing-line: var(--nx-line-strong, rgb(169 141 184 / 0.34)); --pricing-accent: var(--nx-apricot, #e07a4f);
+  --pricing-on-accent: var(--nx-ink, #0c0911); --pricing-muted: var(--nx-sand-2, #b8a79a);
+}
+
+/* The dashboard: its own tokens, so it follows the light and dark themes. */
+.pricing-dashboard {
+  --pricing-surface: var(--surface-2); --pricing-line: var(--border); --pricing-accent: var(--accent); --pricing-on-accent: var(--accent-text); --pricing-muted: var(--text-secondary);
+}
+
+@media (max-width: 1100px) { .pricing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 620px) {
+  .pricing-grid { grid-template-columns: 1fr; }
+  .pricing-notes dl { grid-template-columns: 1fr; gap: 2px; }
+  .pricing-notes dd { margin-bottom: 10px; }
+  .pricing-audience { min-height: 0; }
+}
+
+/* The landing page's section around it. */
+.nx-pricing { padding-block: clamp(64px, 9vw, 120px); border-top: 1px solid var(--nx-line); }
+.nx-pricing-head { display: flex; flex-direction: column; gap: 12px; margin-bottom: 36px; max-width: 70ch; }
+.nx-pricing-head h2 { margin: 0; font-size: clamp(1.8rem, 3.4vw, 2.6rem); line-height: 1.15; }
+.nx-pricing-head p { margin: 0; color: var(--nx-sand-2); font-size: 1.05rem; }
+.nx-pricing .nx-kicker { justify-content: flex-start; }
+.nx-pricing .nx-kicker::after { display: none; }

@@ -121,6 +121,23 @@ public sealed class ImdsTokenSourceTests
         Assert.Equal(3, h.Azure.ImdsRequests.Count);   // (ImdsCalls counts only the fake's own answers; an intercepted reply bypasses it)
     }
 
+    /// <summary>
+    /// The mechanism behind a request count one higher than the failures scripted: an answer slower than the per-attempt timeout is a timeout (retried), and the fake still records
+    /// the request it answered late. Pinned here so the counting tests above can rely on the harness's generous per-request timeout instead.
+    /// </summary>
+    [Fact]
+    public async Task An_answer_slower_than_the_per_attempt_timeout_is_retried_and_the_late_request_still_counts()
+    {
+        await using var h = await RegistryIssuerHarness.CreateAsync(e => e with { ImdsRequestTimeout = TimeSpan.FromMilliseconds(200) });
+        var first = 1;
+        h.Azure.Intercept = _ => Interlocked.Decrement(ref first) >= 0 ? new FakeReply(503, Delay: TimeSpan.FromSeconds(1)) : null;
+
+        var token = await h.Tokens.GetTokenAsync(default);
+
+        Assert.Equal(h.Azure.AccessToken, token);
+        Assert.Equal(2, h.Azure.ImdsRequests.Count);
+    }
+
     [Fact]
     public async Task A_persistently_failing_imds_is_reported_as_unavailable_after_the_configured_attempts()
     {

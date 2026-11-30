@@ -34,7 +34,7 @@ public sealed record PasswordResetRequestBody(string? Email);
 public sealed record PasswordResetConfirmBody(string? Token, string? NewPassword);
 public sealed record EmailVerifyConfirmBody(string? Token);
 
-public sealed record UserDto(Guid Id, string Email, string? DisplayName, DateTimeOffset CreatedAt, DateTimeOffset? EmailVerifiedAt);
+public sealed record UserDto(Guid Id, string Email, string? DisplayName, DateTimeOffset CreatedAt, DateTimeOffset? EmailVerifiedAt, bool IsAdmin = false, string? Announcement = null);
 public sealed record TokenDto(Guid Id, string Name, string Prefix, DateTimeOffset CreatedAt, DateTimeOffset? ExpiresAt, DateTimeOffset? LastUsedAt, DateTimeOffset? RevokedAt, bool Active);
 public sealed record CreatedTokenDto(TokenDto Token, string Secret);
 public sealed record SubdomainDto(Guid Id, string Subdomain, string PublicUrl, bool Online);
@@ -53,7 +53,10 @@ public sealed record DeployStatusDto(
     int MaxMemoryMb,
     double MaxCpuCores,
     int MaxDiskMb,
-    string Access = "none");
+    string Access = "none",
+    string? Plan = null,
+    string? PlanName = null,
+    string? SuspensionReason = null);
 
 public static class ApiEndpoints
 {
@@ -116,7 +119,7 @@ public static class ApiEndpoints
         return await next(context);
     }
 
-    private static async ValueTask<object?> RequireCsrfHeader(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    internal static async ValueTask<object?> RequireCsrfHeader(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var request = context.HttpContext.Request;
         if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method)
@@ -158,8 +161,13 @@ public static class ApiEndpoints
 
     // ---- Accounts ----------------------------------------------------------------------------
 
-    private static async Task<IResult> RegisterAsync(RegisterRequest body, HttpContext context, AccountService accounts, TurnstileService turnstile, EmailVerificationService verifyService, CancellationToken ct)
+    private static async Task<IResult> RegisterAsync(RegisterRequest body, HttpContext context, AccountService accounts, TurnstileService turnstile, EmailVerificationService verifyService, Admin.PlatformSettings settings, CancellationToken ct)
     {
+        if (!await settings.GetBoolAsync(Admin.PlatformSettings.RegistrationsOpen, ct))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "New registrations are paused. Please try again later.");
+        }
+
         switch (await turnstile.ValidateAsync(body.TurnstileToken, Ip(context), ct))
         {
             case TurnstileResult.Failed:
@@ -225,10 +233,13 @@ public static class ApiEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> MeAsync(HttpContext context, AwidDbContext db, CancellationToken ct)
+    private static async Task<IResult> MeAsync(HttpContext context, AwidDbContext db, Microsoft.Extensions.Options.IOptions<GatewayOptions> options, Admin.PlatformSettings settings, CancellationToken ct)
     {
         var user = await db.Users.FindAsync([context.User.GetUserId()], ct);
-        return user is null ? Results.Unauthorized() : Results.Ok(ToDto(user));
+        if (user is null) return Results.Unauthorized();
+        // isAdmin only decides whether the dashboard SHOWS the administration link; every /api/admin endpoint checks the role itself, on the server.
+        var announcement = await settings.GetTextAsync(Admin.PlatformSettings.Announcement, ct);
+        return Results.Ok(ToDto(user) with { IsAdmin = options.Value.Admin.IsAdmin(user.Id), Announcement = announcement.Length == 0 ? null : announcement });
     }
 
     /// <summary>
@@ -242,13 +253,22 @@ public static class ApiEndpoints
             ?? new DeployEntitlementResult(DeployAccessSource.None, null);
 
         var limits = entitlement.Limits;
+        string? suspension = null;
+        if (entitlement.Source == DeployAccessSource.Suspended)
+        {
+            var db = context.RequestServices.GetRequiredService<AwidDbContext>();
+            suspension = await db.Users.Where(u => u.Id == context.User.GetUserId()).Select(u => u.SuspensionReason).FirstOrDefaultAsync(ct) ?? "Your account is suspended.";
+        }
         return Results.Ok(new DeployStatusDto(
             BetaAccess: entitlement.Source == DeployAccessSource.Beta,
             MaxDeployments: limits?.MaxDeployments ?? 0,
             MaxMemoryMb: limits?.MaxMemoryMb ?? 0,
             MaxCpuCores: limits?.MaxCpuCores ?? 0,
             MaxDiskMb: limits?.MaxDiskMb ?? 0,
-            Access: entitlement.Access));
+            Access: entitlement.Access,
+            Plan: entitlement.Plan,
+            PlanName: entitlement.Plan == "beta" ? "Beta" : PlanCatalog.Find(entitlement.Plan)?.Name,
+            SuspensionReason: suspension));
     }
 
     private static async Task<IResult> ChangePasswordAsync(ChangePasswordRequest body, HttpContext context, AccountService accounts, CancellationToken ct)

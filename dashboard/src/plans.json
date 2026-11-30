@@ -1,0 +1,57 @@
+{
+  "currency": "MAD",
+  "plans": [
+    {
+      "id": "free",
+      "name": "Free",
+      "audience": "Learning, experiments and small personal apps",
+      "paid": false,
+      "prices": { "MAD": 0 },
+      "limits": { "maxDeployments": 2, "maxMemoryMb": 256, "maxCpuCores": 0.5, "maxDiskMb": 512 },
+      "support": "Documentation and community",
+      "logs": "Live logs of the running version (up to the last 5,000 lines); older output is not kept.",
+      "traffic": "Fair use, not metered; abusive traffic is suspended.",
+      "builds": "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.",
+      "customDomains": "Not available yet: every deployment gets https://<name>.awid.tech."
+    },
+    {
+      "id": "starter",
+      "name": "Starter",
+      "audience": "Personal projects and small applications",
+      "paid": true,
+      "prices": { "MAD": 4900 },
+      "limits": { "maxDeployments": 3, "maxMemoryMb": 512, "maxCpuCores": 0.5, "maxDiskMb": 1024 },
+      "support": "Email support, best effort",
+      "logs": "Live logs of the running version (up to the last 5,000 lines); older output is not kept.",
+      "traffic": "Fair use, not metered.",
+      "builds": "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.",
+      "customDomains": "Not available yet: every deployment gets https://<name>.awid.tech."
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "audience": "Serious projects and small businesses",
+      "paid": true,
+      "prices": { "MAD": 14900 },
+      "limits": { "maxDeployments": 6, "maxMemoryMb": 512, "maxCpuCores": 1.0, "maxDiskMb": 2048 },
+      "support": "Email support, answer within 2 business days",
+      "logs": "Live logs of the running version (up to the last 5,000 lines); older output is not kept.",
+      "traffic": "Fair use, not metered.",
+      "builds": "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.",
+      "customDomains": "Not available yet: every deployment gets https://<name>.awid.tech."
+    },
+    {
+      "id": "business",
+      "name": "Business",
+      "audience": "Growing applications and professional workloads",
+      "paid": true,
+      "prices": { "MAD": 39900 },
+      "limits": { "maxDeployments": 15, "maxMemoryMb": 512, "maxCpuCores": 1.0, "maxDiskMb": 2048 },
+      "support": "Priority email support, answer within 1 business day",
+      "logs": "Live logs of the running version (up to the last 5,000 lines); older output is not kept.",
+      "traffic": "Fair use, not metered.",
+      "builds": "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.",
+      "customDomains": "Not available yet: every deployment gets https://<name>.awid.tech."
+    }
+  ]
+}

@@ -426,7 +426,8 @@ awid deploy push [--env prod]        Build, push, and deploy (first push creates
 awid deploy status [<id>]            Show deployment status (no id: the deployment named in awid.toml)
 awid deploy logs <name> [--follow]   Stream application logs
 awid deploy list                     List all deployments
-awid deploy stop <name>              Stop a running deployment
+awid deploy stop [<id>]              Stop a deployment WITHOUT deleting it (see "Stop and start" below)
+awid deploy start [<id>]             Start a stopped deployment from its saved configuration
 awid deploy delete <name>            Delete deployment and image
 awid deploy restart [<id>]           Restart a deployment: a new container from the same image, limits and environment
 awid deploy env set KEY=VALUE        Set environment variable
@@ -2262,3 +2263,35 @@ Key files referenced in this document:
 | **deploy-\<name\>** | Per-deployment Docker bridge network; Caddy is attached to each; tenants are isolated by being on separate bridges |
 | **infra-net** | Internal Docker network for Deploy infrastructure (API, PostgreSQL, Registry) |
 | **ICC** | Inter-Container Communication — a Docker bridge network setting |
+
+## Stop and start (non-destructive)
+
+A deployment can be **stopped without being deleted** and **started again** from its saved configuration. Delete stays separate and is the only way to remove a deployment.
+
+* **Runtime Manager** - `POST /deployments/{id}/stop` (`DeploymentService.SuspendAsync`). Under the deployment's lock: the registry entry is marked `Stopped` first (the health
+  checker never restarts it), the container is stopped (an exited container is never re-exposed by the reconciler), the route is removed, then the container and its network
+  go (its capacity is free again). It is deliberately **not** the delete: no `Stopping` tombstone and no "recently deleted" mark, so `POST /deployments` with the same id starts it
+  again at once. Idempotent (204 also when nothing is held); 409 during a delete or while a start is in flight.
+* **Deploy API** - `POST /api/deploy/deployments/{id}/stop|start` (`DeploymentLifecycle`). The intent lives in the row: `stop_requested_at` (meant to be stopped),
+  `start_requested_at` (a start in flight), `stopped_by` (`owner` or `admin`). Each begin reads the row with `FOR UPDATE`, so a stop, a start, an update, a restart, an
+  environment change and a delete of one deployment take turns; the loser is refused with a reason (409). `stopped_at` (which marks a DELETION) is never written by these
+  transitions, and a stopped deployment keeps its limit slot, name, URL, configuration and encrypted environment.
+  * running -> **stopping** -> (Runtime confirmed) **stopped**; a stop the Runtime Manager did not confirm stays `stopping` (202) and is completed by the reconciliation or by
+    a repeated stop.
+  * stopped -> **starting** -> (Runtime started it) meant to run again; the start uses the owner's **current** plan limits and the stored environment. A failed start leaves
+    it stopped with status `failed` and a reason the owner can act on; a start that got no answer is stopped again so nothing runs behind a record that says "stopped".
+  * An update, restart or environment change of a stopped deployment is refused (409 "Deployment stopped"). An owner cannot start what an administrator stopped (403).
+* **Reconciliation** - a stopped row is never recovered and never deleted for being absent from the Runtime Manager. A stop that was not confirmed is finished, a start that
+  nobody runs any more (the Deploy API died) is resolved (completed if the Runtime Manager holds it, otherwise failed and still stopped), and anything the Runtime Manager still
+  holds for a stopped deployment is stopped.
+* **Usage** - compute minutes stop at the stop time and count again from the start.
+* **Gateway** - forwards both through the `/api/deploy` proxy; a start uses the per-user update budget (a stop is never throttled); both are audited for the user
+  (`deploy.stopped`, `deploy.stop_pending`, `deploy.started`, `deploy.start_failed`).
+
+## Activity history
+
+`deployment_events` (Deploy database, append-only: a trigger refuses `UPDATE` and `DELETE`) records what happened to each deployment in words: created, updated, rolled back,
+restarted, environment changed, stop requested, stopped, start requested, started, start failed, recovered automatically, crash-looping, deleted, taken down - with who
+(`owner`, `admin`, `system`) and when; never a secret. Owners read it at `GET /api/deploy/deployments/{id}/events` (the dashboard's Activity card) and their notable events at
+`GET /api/deploy/events` (the dashboard's notifications: failures, successful updates, stops, starts and recoveries of the last 30 days). Administrators search it through
+`/api/operator/admin/events`.

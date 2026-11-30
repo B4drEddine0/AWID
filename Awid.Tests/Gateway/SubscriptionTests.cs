@@ -63,8 +63,8 @@ public sealed class SubscriptionTests
         using var deployResponse = await user.Http.GetAsync("/api/me/deploy");
         var deploy = JsonDocument.Parse(await deployResponse.Content.ReadAsStringAsync()).RootElement;
         // betaAccess=false (subscription, not beta), but limits are set
-        Assert.Equal(2, deploy.GetProperty("maxDeployments").GetInt32());
-        Assert.Equal(256, deploy.GetProperty("maxMemoryMb").GetInt32());
+        Assert.Equal(3, deploy.GetProperty("maxDeployments").GetInt32());   // the Starter plan (PlanCatalog)
+        Assert.Equal(512, deploy.GetProperty("maxMemoryMb").GetInt32());
     }
 
     [PostgresFact]
@@ -89,7 +89,7 @@ public sealed class SubscriptionTests
 
         using var deployResponse = await user.Http.GetAsync("/api/me/deploy");
         var deploy = JsonDocument.Parse(await deployResponse.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal(5, deploy.GetProperty("maxDeployments").GetInt32());
+        Assert.Equal(6, deploy.GetProperty("maxDeployments").GetInt32());   // the Pro plan (PlanCatalog)
         Assert.Equal(512, deploy.GetProperty("maxMemoryMb").GetInt32());
         Assert.Equal(2048, deploy.GetProperty("maxDiskMb").GetInt32());
     }

@@ -27,6 +27,12 @@ The first CLI release with **AWID Deploy**. Tunnels, `awid login` and the tunnel
   `[env]` section names the variables it would remove and needs a typed yes or `--allow-env-removal`.
 * **Build-time variable names** (build arguments and build secrets) are reported with a push, names only, and shown in the dashboard apart from the runtime environment; the platform never receives a build-time value. Needs Deploy API with the build-variable column (additive migration).
 * **`awid deploy restart`** replaces the container with a new one from the same image and settings.
+* **`awid update`** updates the CLI itself from `https://awid.dev/releases`: `awid update` installs the newest stable release, `--check` only says whether
+  one is available, `--version <v>` installs that release (also an older one). No account is needed. The archive must match the release manifest's SHA-256 and size AND the
+  published `.sha256` file and contain exactly the executable; nothing downloaded runs before that. The new executable replaces the old one in the same folder by renaming (also
+  while `awid` is running on Windows); the previous version is kept as `awid.old` / `awid.exe.old` and restored if the new one does not report the right version. A .NET tool
+  install, a package manager's copy and a development build are told how to update instead. Earlier CLIs (0.1.x) update once more with the installer.
+* **`awid deploy stop`** stops a deployment WITHOUT deleting it (it stops answering and uses no resources; its configuration, environment variables, address and history are kept) and **`awid deploy start`** runs it again from that configuration. Without an id, both use the deployment named in `awid.toml`. A stop or start whose answer was lost is never repeated; an older platform without them is said plainly. Needs the Deploy API with the stop/start endpoints.
 * **`awid deploy registry status` / `revoke`**: the short-lived registry credential the platform issues for a push.
   Where the platform issues none, `awid deploy push` uses your own Docker login.
 * Clear messages for a delete that is still pending, an update whose outcome is not yet known (the CLI waits and

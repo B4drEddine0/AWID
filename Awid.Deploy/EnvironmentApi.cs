@@ -248,6 +248,7 @@ public static partial class EnvironmentApi
         if (outcome.Kind == UpdateKind.Refused && outcome.Begin == UpdateBeginOutcome.EnvironmentChanged)
             return Results.Problem("The environment changed while you were editing it (another save finished first). Nothing was changed. Read it again and repeat your change.", statusCode: 409, title: "Environment changed");
 
+        await DeployEndpoints.RecordOutcomeAsync(http.RequestServices.GetRequiredService<DeploymentHistory>(), deployment, outcome, "environment", DeploymentActors.Owner);
         if (outcome.Kind != UpdateKind.Updated)
             return await DeployEndpoints.OutcomeResultAsync(outcome, id, deployment, identity.UserId, repo, protector, logger, "update");
 

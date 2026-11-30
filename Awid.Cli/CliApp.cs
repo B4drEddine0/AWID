@@ -32,6 +32,9 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
           awid config                     Show effective configuration
           awid config set gateway <url>
           awid version
+          awid update                     Install the newest AWID CLI release (verified, previous version kept)
+          awid update --check             Only check whether a newer release is available
+          awid update --version <version> Install a specific release
           awid --help
 
         Options for 'http':
@@ -82,6 +85,8 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
             "status" => await StatusAsync(parsed, cancellationToken),
             "config" => Config(parsed),
             "version" or "--version" => Version(),
+            // Needs no account and no Deploy API: it only reads the public release source.
+            "update" => await Update.UpdateCommand.ForThisProcess(output, error, TunnelClientOptions.ClientVersion).RunAsync(parsed, cancellationToken),
             _ => Usage($"Unknown command '{args[0]}'."),
         };
     }
@@ -415,7 +420,7 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
 public sealed class CommandLine
 {
     private static readonly HashSet<string> Flags =
-        ["https", "paste", "no-browser", "anonymous", "help", "no-cache", "yes", "print", "regenerate", "allow-secret-build-arg", "allow-env-removal", "secret", "plain", "stdin", "from-env", "toml-only", "dry-run"];
+        ["https", "paste", "no-browser", "anonymous", "help", "no-cache", "yes", "print", "regenerate", "allow-secret-build-arg", "allow-env-removal", "secret", "plain", "stdin", "from-env", "toml-only", "dry-run", "check"];
     // Multimap: options may appear more than once (e.g. --env KEY=VALUE --env KEY2=VALUE2)
     private readonly Dictionary<string, List<string?>> _options = new(StringComparer.Ordinal);
 

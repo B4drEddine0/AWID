@@ -34,6 +34,7 @@ builder.Services.AddDbContext<DeployDbContext>(db => db
 
 builder.Services.AddScoped<DeploymentRepository>();
 builder.Services.AddScoped<IDeploymentRepository>(sp => sp.GetRequiredService<DeploymentRepository>());
+builder.Services.AddScoped<IDeploymentEventStore, DeploymentEventStore>();
 builder.Services.AddHostedService<ReconciliationService>();
 builder.Services.AddHostedService<DeletionRetryService>();
 builder.Services.AddHostedService<UsageReporter>();

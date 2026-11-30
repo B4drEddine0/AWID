@@ -78,7 +78,7 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
         lock (_sync)
         {
             OnWrite?.Invoke("status");
-            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.StoppedAt == null && x.UpdateStartedAt == null);
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.StoppedAt == null && x.UpdateStartedAt == null && x.StopRequestedAt == null);
             if (d is not null) { d.Status = status; d.LastError = lastError; }
             return Task.CompletedTask;
         }
@@ -94,6 +94,7 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
             if (d.StoppedAt is not null) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.NotActive));
             if (d.CreationCompletedAt is null) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.StillCreating));
             if (d.UpdateStartedAt is not null) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.AlreadyUpdating));
+            if (d.StopRequestedAt is not null) return Task.FromResult(new UpdateBeginResult(UpdateBeginOutcome.Stopped));
 
             var previous = DeploymentConfig.From(d);
             if (environment is not null && (environment.ExpectedEnvVarsJson != d.EnvVarsJson || environment.ExpectedEnvMetaJson != d.EnvMetaJson))
@@ -200,7 +201,99 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
             return Task.CompletedTask;
         }
     }
+
+    private static Deployment Snapshot(Deployment d) => System.Text.Json.JsonSerializer.Deserialize<Deployment>(System.Text.Json.JsonSerializer.Serialize(d))!;
+
+    public Task<LifecycleBeginResult> TryBeginStopAsync(string deploymentId, Guid? ownerId, string by, DateTimeOffset at, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("begin-stop");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId);
+            var before = d is null ? null : Snapshot(d);
+            if (Lifecycle.StopRefusal(d, ownerId) is { } refusal) return Task.FromResult(new LifecycleBeginResult(refusal, before));
+            d!.StoppedBy = d.StopRequestedAt is not null && d.StoppedBy == Lifecycle.ByAdmin ? Lifecycle.ByAdmin : by;
+            d.StopRequestedAt ??= at;
+            d.Status = DeploymentRepository.StatusStopping;
+            d.LastError = null;
+            return Task.FromResult(new LifecycleBeginResult(LifecycleBeginOutcome.Started, before));
+        }
+    }
+
+    public Task<bool> CompleteStopAsync(string deploymentId, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("complete-stop");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.StoppedAt == null && x.StopRequestedAt != null && x.StartRequestedAt == null);
+            if (d is null) return Task.FromResult(false);
+            d.Status = DeploymentRepository.StatusStopped; d.LastError = null;
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task MarkStopIncompleteAsync(string deploymentId, string reason, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.StoppedAt == null && x.StopRequestedAt != null && x.StartRequestedAt == null);
+            if (d is not null) { d.Status = DeploymentRepository.StatusStopping; d.LastError = reason; }
+            return Task.CompletedTask;
+        }
+    }
+
+    public Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("begin-start");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId);
+            var before = d is null ? null : Snapshot(d);
+            if (Lifecycle.StartRefusal(d, ownerId) is { } refusal) return Task.FromResult(new LifecycleBeginResult(refusal, before));
+            d!.StartRequestedAt = at; d.Status = DeploymentRepository.StatusStarting; d.LastError = null;
+            return Task.FromResult(new LifecycleBeginResult(LifecycleBeginOutcome.Started, before));
+        }
+    }
+
+    public Task<bool> CompleteStartAsync(string deploymentId, DateTimeOffset at, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            OnWrite?.Invoke("complete-start");
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.StoppedAt == null && x.StartRequestedAt != null);
+            if (d is null) return Task.FromResult(false);
+            d.StopRequestedAt = null; d.StartRequestedAt = null; d.StoppedBy = null; d.Status = DeploymentRepository.StatusStarting; d.LastError = null; d.LastUsageReportedAt = at;
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<bool> FailStartAsync(string deploymentId, string reason, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId && x.StoppedAt == null && x.StartRequestedAt != null);
+            if (d is null) return Task.FromResult(false);
+            d.StartRequestedAt = null; d.Status = DeploymentRepository.StatusFailed; d.LastError = reason;
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task<(List<Deployment> Items, int Total)> SearchAsync(DeploymentSearch search, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            var q = Lifecycle.Filter(_all.AsQueryable(), search);
+            if (!string.IsNullOrWhiteSpace(search.Text))
+            {
+                var t = search.Text.Trim();
+                q = q.Where(d => d.Name.Contains(t, StringComparison.OrdinalIgnoreCase) || d.DeploymentId.Contains(t, StringComparison.OrdinalIgnoreCase));
+            }
+            var list = q.ToList();
+            return Task.FromResult((list.OrderByDescending(d => d.CreatedAt).Skip(Math.Max(0, search.Offset)).Take(Math.Clamp(search.Limit, 1, 200)).ToList(), list.Count));
+        }
+    }
 }
+
 
 /// <summary>A scriptable Runtime Manager as the Deploy API sees it.</summary>
 internal sealed class FakeRuntimeClient : IRuntimeClient
@@ -277,6 +370,21 @@ internal sealed class FakeRuntimeClient : IRuntimeClient
         return StopBehavior is null ? Task.CompletedTask : StopBehavior(deploymentId, ct);
     }
 
+    public RuntimeDiagnosticsResponse? Diagnostics { get; set; }
+
+    public Task<RuntimeDiagnosticsResponse> GetDiagnosticsAsync(CancellationToken ct) =>
+        Diagnostics is null ? Task.FromException<RuntimeDiagnosticsResponse>(new RuntimeException("diagnostics unavailable")) : Task.FromResult(Diagnostics);
+
+    /// <summary>Every non-destructive stop (POST .../stop), and what it does (default: succeed). Never the delete: see <see cref="StopCalls"/>.</summary>
+    public List<string> SuspendCalls { get; } = [];
+    public Func<string, CancellationToken, Task>? SuspendBehavior { get; set; }
+
+    public Task SuspendAsync(string deploymentId, CancellationToken ct)
+    {
+        lock (_sync) SuspendCalls.Add(deploymentId);
+        return SuspendBehavior is null ? Task.CompletedTask : SuspendBehavior(deploymentId, ct);
+    }
+
     /// <summary>The (deployment, tail) of every log request, and what the Runtime Manager answers (null = no such container).</summary>
     public List<(string DeploymentId, int Tail)> LogCalls { get; } = [];
     public string? Logs { get; set; }
@@ -299,6 +407,7 @@ internal sealed class DeployApp : IAsyncDisposable
     public HttpClient Client { get; }
     public FakeDeploymentRepository Repo { get; } = new();
     public FakeRuntimeClient Runtime { get; } = new();
+    public InMemoryDeploymentEventStore Events { get; } = new();
     public FakeClock Clock { get; } = new();
     public DeployOptions Options { get; }
 
@@ -322,6 +431,7 @@ internal sealed class DeployApp : IAsyncDisposable
         builder.Services.AddSingleton<IDeploymentRepository>(Repo);
         builder.Services.AddSingleton<IEnvironmentProtector>(Protector);
         builder.Services.AddSingleton<IRuntimeClient>(Runtime);
+        builder.Services.AddSingleton<IDeploymentEventStore>(Events);
         builder.Services.AddSingleton<TimeProvider>(Clock);
         builder.Services.AddScoped<DeletionConfirmer>();
         builder.Services.AddDeploymentUpdates();
@@ -442,6 +552,8 @@ internal static class DeployTestData
         services.AddSingleton(Microsoft.Extensions.Options.Options.Create(options ?? new DeployOptions()));
         services.AddScoped<DeletionConfirmer>();
         services.AddDeploymentUpdates();
+        services.AddSingleton<IDeploymentEventStore>(new InMemoryDeploymentEventStore());
+        services.AddLogging();
         services.AddSingleton<ILogger<DeletionConfirmer>>(NullLogger<DeletionConfirmer>.Instance);
         services.AddSingleton<ILogger<DeploymentUpdater>>(NullLogger<DeploymentUpdater>.Instance);
         var provider = services.BuildServiceProvider();

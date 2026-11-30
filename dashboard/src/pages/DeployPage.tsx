@@ -3,9 +3,11 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, type Deployment } from "../api";
 import { useAuth } from "../auth";
 import { DeploymentForm } from "../components/DeploymentForm";
+import { Onboarding } from "../components/Onboarding";
+import { PlanUsage } from "../components/PlanUsage";
 import { RegistryCard } from "../components/RegistryCard";
 import { Card, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
-import { cpuCoresText, describeLoadError, pollInterval, resourcesText, statusInfo } from "../deploy";
+import { cpuCoresText, describeLoadError, displayStatus, pollInterval, resourcesText, statusInfo } from "../deploy";
 import { formatDate } from "../format";
 import { activeCredentialOf, credentialPollMs } from "../registry";
 
@@ -58,7 +60,7 @@ export function DeploymentTable({ deployments }: { deployments: Deployment[] }) 
           {deployments.map((d) => (
             <tr key={d.deploymentId}>
               <td className="cell-primary"><Link to={`/dashboard/deploy/${encodeURIComponent(d.deploymentId)}`}>{d.name}</Link></td>
-              <td data-label="Status"><DeploymentStatus status={d.status} /></td>
+              <td data-label="Status"><DeploymentStatus status={displayStatus(d)} /></td>
               <td data-label="Address">
                 <DeploymentAddress url={d.publicUrl} />
               </td>
@@ -92,7 +94,8 @@ export function DeployPage() {
   usePolling(reload, pollInterval(changing ? "starting" : undefined));
 
   const limits = data?.status;
-  const noAccess = limits?.access === "none";
+  const suspended = limits?.access === "suspended";
+  const noAccess = limits?.access === "none" || suspended;
 
   return (
     <>
@@ -108,15 +111,28 @@ export function DeployPage() {
           {/* A refresh that fails once the page has loaded must not replace it: what the user typed into the form below would be lost. */}
           {error && <RefreshWarning message={error} onRetry={reload} />}
 
-          {noAccess && (deployments.length === 0 ? (
+          {suspended && (
+            <WarningBanner>
+              <strong>Your account is suspended.</strong> {limits.suspensionReason ?? ""} New deployments, updates, restarts and starts are refused; your deployments and their data are
+              kept. Contact support to resolve it.
+            </WarningBanner>
+          )}
+
+          {noAccess && !suspended && (deployments.length === 0 ? (
             <Card>
-              <Empty title="Deploy is not enabled for your account yet">It will appear here as soon as it is.</Empty>
+              <Empty title="Deploy is not enabled for your account yet">
+                Choose a plan to start deploying: <Link to="/dashboard/billing">see the plans</Link>. During the launch, plans are activated by the AWID team.
+              </Empty>
             </Card>
           ) : (
             <WarningBanner>
               Deploy is not enabled for your account, so you cannot create new deployments. Your existing deployments are listed below, and you can still open, review and delete them.
             </WarningBanner>
           ))}
+
+          {!noAccess && <PlanUsage status={limits} deployments={deployments} />}
+
+          {!noAccess && deployments.length === 0 && <Onboarding />}
 
           {(!noAccess || deployments.length > 0) && (
             <Card title={noAccess ? `Your deployments (${deployments.length})` : `Your deployments (${deployments.length} of ${limits.maxDeployments})`}>
@@ -126,7 +142,7 @@ export function DeployPage() {
                 </p>
               )}
               {deployments.length === 0
-                ? <Empty title="No deployments yet">Create one below, from an image you have pushed with the AWID CLI.</Empty>
+                ? <Empty title="No deployments yet">Follow the steps above, or create one below from an image you have pushed with the AWID CLI.</Empty>
                 : <DeploymentTable deployments={deployments} />}
             </Card>
           )}

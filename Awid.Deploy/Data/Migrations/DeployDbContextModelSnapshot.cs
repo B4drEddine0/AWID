@@ -3,6 +3,7 @@ using System;
 using Awid.Deploy.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 #nullable disable
@@ -22,133 +23,207 @@ namespace Awid.Deploy.Data.Migrations
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
             modelBuilder.Entity("Awid.Deploy.Data.Deployment", b =>
-            {
-                b.Property<string>("DeploymentId")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)")
-                    .HasColumnName("deployment_id");
+                {
+                    b.Property<string>("DeploymentId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("deployment_id");
 
-                b.Property<double>("CpuCores")
-                    .HasColumnType("double precision")
-                    .HasColumnName("cpu_cores");
+                    b.Property<string>("BuildVarsJson")
+                        .HasColumnType("text")
+                        .HasColumnName("build_vars_json");
 
-                b.Property<DateTimeOffset>("CreatedAt")
-                    .HasColumnType("timestamp with time zone")
-                    .HasColumnName("created_at");
+                    b.Property<double>("CpuCores")
+                        .HasColumnType("double precision")
+                        .HasColumnName("cpu_cores");
 
-                b.Property<DateTimeOffset?>("CreationCompletedAt")
-                    .HasColumnType("timestamp with time zone")
-                    .HasColumnName("creation_completed_at");
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
 
-                b.Property<DateTimeOffset?>("DeleteConfirmedAt")
-                    .HasColumnType("timestamp with time zone")
-                    .HasColumnName("delete_confirmed_at");
+                    b.Property<DateTimeOffset?>("CreationCompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("creation_completed_at");
 
-                b.Property<int>("DiskMb")
-                    .HasColumnType("integer")
-                    .HasColumnName("disk_mb");
+                    b.Property<DateTimeOffset?>("DeleteConfirmedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delete_confirmed_at");
 
-                b.Property<string>("EnvVarsJson")
-                    .IsRequired()
-                    .HasColumnType("text")
-                    .HasColumnName("env_vars_json");
+                    b.Property<int>("DiskMb")
+                        .HasColumnType("integer")
+                        .HasColumnName("disk_mb");
 
-                b.Property<string>("EnvMetaJson")
-                    .HasColumnType("text")
-                    .HasColumnName("env_meta_json");
+                    b.Property<string>("EnvMetaJson")
+                        .HasColumnType("text")
+                        .HasColumnName("env_meta_json");
 
-                b.Property<string>("BuildVarsJson")
-                    .HasColumnType("text")
-                    .HasColumnName("build_vars_json");
+                    b.Property<string>("EnvVarsJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("env_vars_json");
 
-                b.Property<string>("HealthCheckPath")
-                    .IsRequired()
-                    .HasMaxLength(256)
-                    .HasColumnType("character varying(256)")
-                    .HasColumnName("health_check_path");
+                    b.Property<string>("HealthCheckPath")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("health_check_path");
 
-                b.Property<string>("ImageRef")
-                    .IsRequired()
-                    .HasMaxLength(1024)
-                    .HasColumnType("character varying(1024)")
-                    .HasColumnName("image_ref");
+                    b.Property<string>("ImageRef")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasColumnName("image_ref");
 
-                b.Property<string>("LastError")
-                    .HasMaxLength(2048)
-                    .HasColumnType("character varying(2048)")
-                    .HasColumnName("last_error");
+                    b.Property<string>("LastError")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)")
+                        .HasColumnName("last_error");
 
-                b.Property<DateTimeOffset?>("LastUsageReportedAt")
-                    .HasColumnType("timestamp with time zone")
-                    .HasColumnName("last_usage_reported_at");
+                    b.Property<DateTimeOffset?>("LastUsageReportedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_usage_reported_at");
 
-                b.Property<int>("MemoryMb")
-                    .HasColumnType("integer")
-                    .HasColumnName("memory_mb");
+                    b.Property<int>("MemoryMb")
+                        .HasColumnType("integer")
+                        .HasColumnName("memory_mb");
 
-                b.Property<string>("Name")
-                    .IsRequired()
-                    .HasMaxLength(63)
-                    .HasColumnType("character varying(63)")
-                    .HasColumnName("name");
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(63)
+                        .HasColumnType("character varying(63)")
+                        .HasColumnName("name");
 
-                b.Property<int>("Port")
-                    .HasColumnType("integer")
-                    .HasColumnName("port");
+                    b.Property<int>("Port")
+                        .HasColumnType("integer")
+                        .HasColumnName("port");
 
-                b.Property<string>("PreviousConfigJson")
-                    .HasColumnType("text")
-                    .HasColumnName("previous_config_json");
+                    b.Property<string>("PreviousConfigJson")
+                        .HasColumnType("text")
+                        .HasColumnName("previous_config_json");
 
-                b.Property<string>("PublicUrl")
-                    .IsRequired()
-                    .HasMaxLength(512)
-                    .HasColumnType("character varying(512)")
-                    .HasColumnName("public_url");
+                    b.Property<string>("PublicUrl")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("public_url");
 
-                b.Property<int>("RestartCount")
-                    .HasColumnType("integer")
-                    .HasColumnName("restart_count");
+                    b.Property<int>("RestartCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("restart_count");
 
-                b.Property<int>("Revision")
-                    .HasColumnType("integer")
-                    .HasColumnName("revision");
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
 
-                b.Property<string>("Status")
-                    .IsRequired()
-                    .HasMaxLength(32)
-                    .HasColumnType("character varying(32)")
-                    .HasColumnName("status");
+                    b.Property<DateTimeOffset?>("StartRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("start_requested_at");
 
-                b.Property<DateTimeOffset?>("StoppedAt")
-                    .HasColumnType("timestamp with time zone")
-                    .HasColumnName("stopped_at");
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("status");
 
-                b.Property<DateTimeOffset?>("UpdateStartedAt")
-                    .HasColumnType("timestamp with time zone")
-                    .HasColumnName("update_started_at");
+                    b.Property<DateTimeOffset?>("StopRequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("stop_requested_at");
 
-                b.Property<DateTimeOffset?>("UpdatedAt")
-                    .HasColumnType("timestamp with time zone")
-                    .HasColumnName("updated_at");
+                    b.Property<DateTimeOffset?>("StoppedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("stopped_at");
 
-                b.Property<Guid>("UserId")
-                    .HasColumnType("uuid")
-                    .HasColumnName("user_id");
+                    b.Property<string>("StoppedBy")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("stopped_by");
 
-                b.HasKey("DeploymentId")
-                    .HasName("pk_deployments");
+                    b.Property<DateTimeOffset?>("UpdateStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("update_started_at");
 
-                b.HasIndex("UserId", "Name")
-                    .IsUnique()
-                    .HasDatabaseName("ux_deployments_user_name_active")
-                    .HasFilter("stopped_at IS NULL");
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
 
-                b.HasIndex("UserId", "StoppedAt")
-                    .HasDatabaseName("ix_deployments_user_id_stopped_at");
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
 
-                b.ToTable("deployments");
-            });
+                    b.HasKey("DeploymentId")
+                        .HasName("pk_deployments");
+
+                    b.HasIndex("UserId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("ux_deployments_user_name_active")
+                        .HasFilter("stopped_at IS NULL");
+
+                    b.HasIndex("UserId", "StoppedAt")
+                        .HasDatabaseName("ix_deployments_user_id_stopped_at");
+
+                    b.ToTable("deployments", (string)null);
+                });
+
+            modelBuilder.Entity("Awid.Deploy.Data.DeploymentEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("actor");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DeploymentId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("deployment_id");
+
+                    b.Property<string>("DeploymentName")
+                        .IsRequired()
+                        .HasMaxLength(63)
+                        .HasColumnType("character varying(63)")
+                        .HasColumnName("deployment_name");
+
+                    b.Property<string>("Message")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)")
+                        .HasColumnName("message");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("type");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_deployment_events");
+
+                    b.HasIndex("CreatedAt")
+                        .HasDatabaseName("ix_deployment_events_created_at");
+
+                    b.HasIndex("DeploymentId", "Id")
+                        .HasDatabaseName("ix_deployment_events_deployment_id_id");
+
+                    b.HasIndex("UserId", "Id")
+                        .HasDatabaseName("ix_deployment_events_user_id_id");
+
+                    b.ToTable("deployment_events", (string)null);
+                });
 #pragma warning restore 612, 618
         }
     }

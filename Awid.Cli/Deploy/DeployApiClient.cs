@@ -66,6 +66,49 @@ public sealed class DeployApiClient(HttpClient http)
     }
 
     /// <summary>
+    /// Stops a deployment WITHOUT deleting it (<c>POST .../stop</c>). Returns the deployment as it now is (200: stopped), or null with <paramref name="pending"/> when the platform recorded
+    /// the stop but has not confirmed it yet (202: it completes by itself). A definite refusal is a <see cref="DeployException"/>; no usable answer is <see cref="UpdateOutcomeUnknownException"/>
+    /// (stopping again is safe: a stop can be repeated). 404 and 405 mean the platform has no stop yet (an older version) or the deployment is not there: the caller looked it up first.
+    /// </summary>
+    public async Task<(DeploymentDto? Deployment, bool Pending)> StopAsync(string deploymentId, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/deploy/deployments/{deploymentId}/stop");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        HttpResponseMessage response;
+        try { response = await http.SendAsync(request, ct); }
+        catch (HttpRequestException ex) { throw new UpdateOutcomeUnknownException($"The connection to the platform failed ({ex.Message})."); }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new UpdateOutcomeUnknownException("The platform did not answer in time."); }
+
+        using (response)
+        {
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+                throw new LifecycleNotSupportedException();
+            if (response.StatusCode == HttpStatusCode.Accepted) return (null, true);
+            var text = await response.Content.ReadAsStringAsync(ct);
+            if (response.IsSuccessStatusCode)
+            {
+                try { return (JsonSerializer.Deserialize<DeploymentDto>(text, JsonOptions) ?? throw new JsonException("empty"), false); }
+                catch (JsonException) { throw new UpdateOutcomeUnknownException("The platform answered, but the answer could not be read."); }
+            }
+            if (UnknownOutcome(response.StatusCode, text) is { } reason) throw new UpdateOutcomeUnknownException(reason);
+            await EnsureSuccessAsync(response, ct);
+            throw new DeployException($"Server returned {(int)response.StatusCode}: {text}");
+        }
+    }
+
+    /// <summary>
+    /// Starts a STOPPED deployment from its saved configuration (<c>POST .../start</c>). The answers are those of <see cref="RestartAsync"/>: a definite refusal (not stopped, still stopping,
+    /// stopped by an administrator, the start failed and it is still stopped) is a <see cref="DeployException"/> with the platform's words; no usable answer is
+    /// <see cref="UpdateOutcomeUnknownException"/> and the start must NOT be sent again in the meantime.
+    /// </summary>
+    public async Task<DeploymentDto> StartAsync(string deploymentId, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/deploy/deployments/{deploymentId}/start");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        return await SendChangeAsync(request, ct, notSupported: true);
+    }
+
+    /// <summary>
     /// The environment of a deployment: every variable's name and whether it is secret, and the VALUE of the plain ones only (the platform never returns a secret's value). Null: no such
     /// deployment, or this platform version has no environment API (see <see cref="EnvironmentNotSupportedException"/> for the latter).
     /// </summary>
@@ -104,9 +147,10 @@ public sealed class DeployApiClient(HttpClient http)
     }
 
     /// <summary>What an update and a restart share: send it once, read a 200 as the deployment, turn a definite refusal into a <see cref="DeployException"/> and a missing answer into <see cref="UpdateOutcomeUnknownException"/>.</summary>
-    private Task<DeploymentDto> SendChangeAsync(HttpRequestMessage request, CancellationToken ct) => SendChangeAsync<DeploymentDto>(request, ct);
+    private Task<DeploymentDto> SendChangeAsync(HttpRequestMessage request, CancellationToken ct, bool notSupported = false) => SendChangeAsync<DeploymentDto>(request, ct, notSupported);
 
-    private async Task<T> SendChangeAsync<T>(HttpRequestMessage request, CancellationToken ct)
+    /// <param name="notSupported">A 404 or 405 means the platform has no such operation (an older version): <see cref="LifecycleNotSupportedException"/>.</param>
+    private async Task<T> SendChangeAsync<T>(HttpRequestMessage request, CancellationToken ct, bool notSupported = false)
     {
         HttpResponseMessage response;
         try
@@ -124,6 +168,9 @@ public sealed class DeployApiClient(HttpClient http)
 
         using (response)
         {
+            if (notSupported && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+                throw new LifecycleNotSupportedException();
+
             var text = await response.Content.ReadAsStringAsync(ct);
 
             if (response.IsSuccessStatusCode)
@@ -301,6 +348,9 @@ public sealed class DeployApiClient(HttpClient http)
 
 public sealed class DeployException(string message) : Exception(message);
 
+/// <summary>The platform answered 404/405 to a stop or a start: it predates them (or the deployment is gone; the command looked it up just before).</summary>
+public sealed class LifecycleNotSupportedException() : Exception("This AWID platform does not support stopping and starting deployments yet.");
+
 /// <summary>The platform gave no usable answer to an update: it may be running, may have been applied or may have been rolled back. See <see cref="DeployApiClient.UpdateAsync"/>.</summary>
 public sealed class UpdateOutcomeUnknownException(string reason) : Exception(reason);
 
@@ -380,6 +430,14 @@ public sealed record DeploymentDto
 
     [JsonPropertyName("buildVariables")]
     public BuildVariablesDto? BuildVariables { get; init; }
+
+    /// <summary>Set while the deployment is stopped (it still exists; 'awid deploy start' runs it again). Absent from older platforms.</summary>
+    [JsonPropertyName("stoppedSince")]
+    public DateTimeOffset? StoppedSince { get; init; }
+
+    /// <summary>"owner" or "admin": who stopped it. An owner cannot start what an administrator stopped.</summary>
+    [JsonPropertyName("stoppedBy")]
+    public string? StoppedBy { get; init; }
 }
 
 public sealed record EnvironmentVariableDto

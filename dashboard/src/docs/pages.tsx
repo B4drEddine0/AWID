@@ -144,7 +144,10 @@ export const docPages: DocPage[] = [
         title: "Upgrade, pin a version or uninstall",
         body: (
           <>
-            <p>Running the install command again upgrades to the latest release. Stop any running <code>awid</code> first (Ctrl+C): Windows does not allow replacing a running executable.</p>
+            <p>The CLI updates itself:</p>
+            <Cmd>{"awid update"}</Cmd>
+            <p><code>awid update --check</code> only says whether a newer release is available; <code>{`awid update --version ${CLI_VERSION}`}</code> installs that release, also an older one. No account is needed. The release is downloaded from <code>awid.dev</code>, checked against its published SHA-256 checksum and size, and only then installed; the previous version is kept next to it as <code>awid.old</code> (<code>awid.exe.old</code> on Windows) and is put back automatically if the new one does not start. If the CLI was installed as a .NET tool, update it with <code>dotnet tool update --global Awid.Cli</code> instead.</p>
+            <p>Running the install command again also upgrades to the latest release (and is the way to update a CLI too old to have <code>awid update</code>). Stop any running <code>awid</code> first (Ctrl+C): the installer cannot replace a running executable on Windows.</p>
             <p>To install a specific version (Windows):</p>
             <Cmd>{installVersion}</Cmd>
             <p>To install a specific version (macOS and Linux):</p>
@@ -564,6 +567,8 @@ export const docPages: DocPage[] = [
             [<code>awid deploy status [&lt;id&gt;]</code>, "Shows a deployment's status. Without an id it uses the name in awid.toml."],
             [<code>awid deploy logs &lt;id&gt; [--tail &lt;n&gt;]</code>, "Prints the last log lines (100 by default, at most 5000)."],
             [<code>awid deploy restart [&lt;id&gt;]</code>, "Replaces the container with a new one from the same image and settings. Environment variables are kept."],
+            [<code>awid deploy stop [&lt;id&gt;]</code>, "Stops the deployment without deleting it: it stops answering and uses no resources; its configuration, environment variables and address are kept."],
+            [<code>awid deploy start [&lt;id&gt;]</code>, "Starts a stopped deployment again from its saved configuration. If the start fails it stays stopped, and the error says why."],
             [<code>awid deploy delete &lt;id&gt;</code>, "Stops and removes the deployment. It prints Deployment deleted. only when the platform has confirmed it."],
             [<code>awid deploy init</code>, "Recognises the project and writes awid.toml, a Dockerfile and a .dockerignore (--print shows them without writing, --tech chooses between candidates, --regenerate refreshes unedited generated files, --toml-only writes only awid.toml)."],
             [<code>awid deploy env list|set|remove</code>, "Manages the runtime environment variables. Saving restarts the deployment once. See Environment variables."],
@@ -594,9 +599,20 @@ export const docPages: DocPage[] = [
             [<code>updating</code>, "An update is in progress. Do not push again until it ends."],
             [<code>failed</code>, "Not working. See the last error and the logs. If an update failed, the previous version is restored or being restored."],
             [<code>crashlooping</code>, "It keeps stopping and is no longer restarted automatically. Read the logs, then push a fixed version."],
-            [<code>stopped</code>, "Stopped."],
+            [<code>stopping</code>, "Being stopped (not deleted); this finishes by itself."],
+            [<code>stopped</code>, "Stopped by you (or by an administrator). It still exists and uses no resources; Start runs it again."],
             [<code>deleting</code>, "Being deleted; this finishes by itself."],
           ]} />
+        ),
+      },
+      {
+        id: "stop-start",
+        title: "Stopping and starting",
+        body: (
+          <>
+            <p>With <code>awid deploy stop</code> / <code>awid deploy start</code>, or on a deployment's page in the dashboard, <strong>Stop</strong> stops the app without deleting it: its address stops answering and it uses no resources, but its configuration, environment variables, address and history are kept. <strong>Start</strong> runs it again from that saved configuration. A stopped deployment keeps its place in your plan; delete it to free the place.</p>
+            <p>While a deployment is stopped it cannot be updated, restarted or given new environment variables: start it first. If a start fails, the deployment stays stopped and its page says why and what to do. Delete is separate and is the only way to remove a deployment for good.</p>
+          </>
         ),
       },
     ],

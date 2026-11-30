@@ -49,7 +49,7 @@ describe("public landing page", () => {
   it("is public and offers sign-in to visitors", async () => {
     mockApi(false);
     renderAt("/");
-    expect(await screen.findByRole("heading", { level: 1, name: /Your localhost, on a public HTTPS address/ })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: /Your localhost, on a public HTTPS address/ }, { timeout: 4000 })).toBeTruthy();   // a lazy chunk: slower on a busy machine
     expect(where()).toBe("/");
     const header = screen.getByRole("navigation", { name: "Site" });
     expect(within(header).getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login");

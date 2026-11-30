@@ -5,8 +5,10 @@ import { CopyButton } from "../components/ui";
 import { dashboardPath, docsUrl, installCommand } from "../routes";
 import { Experience } from "./experience/Experience";
 import { Horizon } from "./Horizon";
+import { PricingTable } from "./Pricing";
 import { Steps } from "./Steps";
 import "../styles/landing.css";
+import "../styles/pricing.css";
 
 // The landing page is a presentation, not a brochure: one live demo, then one way to start.
 // Its own art direction (landing.css), separate from the dashboard and docs. Every statement here
@@ -29,6 +31,7 @@ function Header() {
         <Link to="/" className="nx-brand">AWID</Link>
         <nav aria-label="Site" className="nx-nav">
           <Link to={docsUrl}>Docs</Link>
+          <a href="#pricing">Pricing</a>
           {loading ? null : user ? (
             <Link to={dashboardPath} className="nx-button nx-button-small nx-button-primary">Open dashboard<Icon name="arrowRight" /></Link>
           ) : (
@@ -57,6 +60,20 @@ export function LandingPage() {
         </>} />
         <Steps />
 
+        <section id="pricing" className="nx-pricing" aria-labelledby="pricing-title">
+          <div className="nx-wrap">
+            <div className="nx-pricing-head">
+              <p className="nx-kicker">AWID Deploy pricing</p>
+              <h2 id="pricing-title">Run your apps on AWID, priced in dirhams</h2>
+              <p>
+                Launch prices for Morocco. Every limit below is enforced by the platform, and every deployment's resources are reserved for it: no surprise bills, and nothing is ever
+                stopped or deleted because you reached a limit. Paid plans open as capacity is added. Tunnels stay free.
+              </p>
+            </div>
+            <PricingTable variant="site" signedIn={Boolean(user)} />
+          </div>
+        </section>
+
         <section className="nx-final" aria-labelledby="final-title">
           <Horizon />
           <div className="nx-wrap nx-final-inner">
@@ -83,6 +100,7 @@ export function LandingPage() {
           <nav aria-label="Footer" className="nx-footer-links">
             <Link to={docsUrl}>Documentation</Link>
             <Link to="/docs/limits">Limits</Link>
+            <a href="#pricing">Pricing</a>
             <Link to="/docs/security">Security</Link>
             <Link to={user ? dashboardPath : "/login"}>{user ? "Dashboard" : "Sign in"}</Link>
           </nav>

@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import { useAuth } from "../auth";
 import { api } from "../api";
 import { Icon, type IconName } from "./Icon";
+import { Notifications } from "./Notifications";
 import { ThemeToggle } from "./ui";
 
 const links: { to: string; label: string; icon: IconName; end?: boolean }[] = [
@@ -12,6 +13,7 @@ const links: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: "/dashboard/deploy", label: "Deploy", icon: "deploy" },
   { to: "/dashboard/tokens", label: "Access tokens", icon: "key" },
   { to: "/dashboard/usage", label: "Usage", icon: "usage" },
+  { to: "/dashboard/billing", label: "Plans and billing", icon: "shield" },
   { to: "/dashboard/account", label: "Account", icon: "account" },
 ];
 
@@ -51,6 +53,7 @@ function VerificationBanner() {
 export function pageTitle(pathname: string): string {
   if (pathname === "/activate") return "Authorize the CLI · AWID";
   if (pathname.startsWith("/dashboard/deploy/")) return "Deployment · AWID";
+  if (pathname === "/dashboard/billing") return "Plans and billing · AWID";
   const link = links.find((l) => l.to === pathname);
   return link ? `${link.label} · AWID` : "AWID";
 }
@@ -124,9 +127,18 @@ export function Layout() {
                   </NavLink>
                 </li>
               ))}
+              {user?.isAdmin && (
+                <li>
+                  <NavLink to="/admin" className="nav-link">
+                    <Icon name="shield" />
+                    Administration
+                  </NavLink>
+                </li>
+              )}
             </ul>
           </nav>
           <div className="sidebar-footer">
+            <Notifications />
             <span className="sidebar-account">
               <span className="small">Signed in as</span>
               <span className="sidebar-email" title={user?.email}>{user?.email}</span>
@@ -150,6 +162,11 @@ export function Layout() {
       </aside>
       <main id="main" ref={main} className="content" tabIndex={-1}>
         {user && !user.emailVerifiedAt && <VerificationBanner />}
+        {user?.announcement && (
+          <div className="banner banner-warning announcement" role="status" aria-label="Announcement">
+            <span className="banner-body"><Icon name="info" /><span>{user.announcement}</span></span>
+          </div>
+        )}
         <Outlet />
       </main>
     </div>

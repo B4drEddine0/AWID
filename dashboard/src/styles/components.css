@@ -349,3 +349,52 @@ p.banner { margin: 0; }
 textarea[aria-invalid="true"] { border-color: var(--danger); }
 textarea { resize: vertical; }
 .breakable { overflow-wrap: break-word; word-break: normal; }
+
+/* ---- Deployment activity (timeline), notifications, plan meter, guidance, onboarding, admin ---------------------------------------- */
+.timeline { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: flex; flex-direction: column; }
+.timeline-item { position: relative; display: flex; gap: var(--space-3); padding: 0 0 var(--space-3) 0; }
+.timeline-item:not(:last-child)::before { content: ""; position: absolute; left: 5px; top: 14px; bottom: 0; width: 2px; background: var(--border); }
+.timeline-dot { flex: none; width: 12px; height: 12px; margin-top: 5px; border-radius: 50%; background: var(--text-muted); }
+.timeline-success .timeline-dot { background: var(--success); }
+.timeline-warning .timeline-dot { background: var(--warning); }
+.timeline-error .timeline-dot { background: var(--danger); }
+.timeline-body { min-width: 0; }
+.timeline-body p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.timeline-title { font-weight: 600; }
+
+.notifications { position: relative; }
+.notifications-button { position: relative; }
+.notifications-count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 0.75rem; display: inline-flex; align-items: center; justify-content: center; }
+.notifications-panel {
+  position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 20; width: min(380px, calc(100vw - 32px)); max-height: 420px; overflow: auto;
+  padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--overlay-shadow);
+}
+.notifications-panel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.notification { padding-left: var(--space-2); border-left: 3px solid var(--border); overflow-wrap: anywhere; }
+.notification-error { border-left-color: var(--danger); }
+.notification-success { border-left-color: var(--success); }
+.notification-warning { border-left-color: var(--warning); }
+
+.meter { width: 100%; max-width: 320px; height: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; margin-bottom: 4px; }
+.meter-fill { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.meter-full { background: var(--danger); }
+
+.guidance { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--warning-border); background: var(--warning-surface); border-radius: var(--radius-sm); }
+.guidance ul { margin: var(--space-2) 0 0; padding-left: 1.2em; }
+
+.onboarding { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: var(--space-3); }
+.onboarding li > .command, .onboarding li > div { margin-top: var(--space-2); }
+
+.announcement { margin-bottom: var(--space-4); }
+
+.admin-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-end; margin-bottom: var(--space-3); }
+.admin-filters label { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-sm, 0.875rem); }
+.admin-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); }
+.admin-stat { padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.admin-stat strong { display: block; font-size: 1.6rem; line-height: 1.2; }
+.admin-dialog { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--warning-border); background: var(--warning-surface); border-radius: var(--radius-sm); }
+.admin-dialog textarea, .admin-dialog input { width: 100%; }
+.admin-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; background: var(--danger-surface); border: 1px solid var(--danger-border); }
+.admin-shell .sidebar { border-right-color: var(--danger-border); }
+.admin-shell .brand::after { content: " admin"; font-size: 0.7em; color: var(--danger); margin-left: 4px; }
+.log-table td { vertical-align: top; overflow-wrap: anywhere; }

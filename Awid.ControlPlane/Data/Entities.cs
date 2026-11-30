@@ -15,7 +15,23 @@ public sealed class User
 
     public DateTimeOffset? EmailVerifiedAt { get; set; }
 
+    /// <summary>Set when the account is DEACTIVATED (by an administrator, or as part of a ban): it cannot sign in and its sessions and tokens stop working.</summary>
     public DateTimeOffset? DisabledAt { get; set; }
+
+    /// <summary>
+    /// Set while the account is SUSPENDED by an administrator: it can still sign in and see its data, but it cannot create, update, restart or start deployments (its Deploy access is
+    /// "suspended"). Null otherwise.
+    /// </summary>
+    public DateTimeOffset? SuspendedAt { get; set; }
+
+    /// <summary>Why it was suspended (shown to the user). Never a secret.</summary>
+    public string? SuspensionReason { get; set; }
+
+    /// <summary>Set while the account is BANNED: deactivated (<see cref="DisabledAt"/>) for abuse; only an administrator's unban lifts it.</summary>
+    public DateTimeOffset? BannedAt { get; set; }
+
+    /// <summary>Why it was banned (for administrators).</summary>
+    public string? BanReason { get; set; }
 }
 
 /// <summary>A signed-in dashboard session. The cookie holds only the id; revoking the row signs the browser out.</summary>
@@ -207,6 +223,147 @@ public sealed class Subscription
 
     /// <summary>Operator note (e.g. "stripe sub_xxx"). Not displayed to users.</summary>
     public string? ExternalRef { get; set; }
+
+    // ---- Billing readiness (no payment provider is integrated yet: see Awid.Gateway.Billing) -------------------------------------------
+
+    /// <summary>
+    /// One of <see cref="SubscriptionStatuses"/>. Only <c>active</c> and <c>past_due</c> grant access (and only between <see cref="StartsAt"/> and <see cref="EndsAt"/>). A
+    /// <c>pending</c> subscription is one whose payment has NOT been verified: it never grants anything. Rows that existed before this column are <c>active</c>.
+    /// </summary>
+    public string Status { get; set; } = SubscriptionStatuses.Active;
+
+    /// <summary>Where it comes from: <c>admin</c> (granted by an administrator, no payment) or <c>payment</c> (a verified payment through a provider).</summary>
+    public string Source { get; set; } = SubscriptionSources.Admin;
+
+    /// <summary>The payment provider's name (e.g. a Moroccan provider chosen later); null for an administrator's grant.</summary>
+    public string? Provider { get; set; }
+
+    /// <summary>The provider's own id of this subscription (never a card number or any payment detail).</summary>
+    public string? ProviderSubscriptionRef { get; set; }
+
+    /// <summary>The price per period in the smallest unit of <see cref="Currency"/> (centimes for MAD). 0 for a grant.</summary>
+    public long AmountMinor { get; set; }
+
+    /// <summary>ISO 4217 code: MAD at launch.</summary>
+    public string Currency { get; set; } = "MAD";
+
+    /// <summary>A plan the subscription moves to at <see cref="EndsAt"/> (a downgrade takes effect at the end of the paid period). Null: none scheduled.</summary>
+    public string? ScheduledPlan { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public DateTimeOffset? UpdatedAt { get; set; }
+}
+
+public static class SubscriptionStatuses
+{
+    /// <summary>Created for a checkout whose payment has not been verified. Grants nothing.</summary>
+    public const string Pending = "pending";
+    public const string Active = "active";
+    /// <summary>A renewal payment failed; access continues until <see cref="Subscription.EndsAt"/> while the provider retries.</summary>
+    public const string PastDue = "past_due";
+    public const string Cancelled = "cancelled";
+    public const string Expired = "expired";
+
+    public static readonly string[] All = [Pending, Active, PastDue, Cancelled, Expired];
+
+    /// <summary>The statuses that grant access (inside the subscription's period).</summary>
+    public static readonly string[] Granting = [Active, PastDue];
+}
+
+public static class SubscriptionSources
+{
+    public const string Admin = "admin";
+    public const string Payment = "payment";
+}
+
+/// <summary>An invoice for a subscription period. Amounts in the smallest currency unit. Created by the billing service when a provider is integrated; none exist before that.</summary>
+public sealed class Invoice
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public Guid? SubscriptionId { get; set; }
+
+    /// <summary>Human-readable, unique number (e.g. AWID-2026-000123).</summary>
+    public required string Number { get; set; }
+
+    /// <summary><c>draft</c>, <c>open</c>, <c>paid</c>, <c>void</c> or <c>uncollectible</c>.</summary>
+    public required string Status { get; set; }
+
+    public required string Plan { get; set; }
+    public long AmountMinor { get; set; }
+    public string Currency { get; set; } = "MAD";
+    public DateTimeOffset PeriodStart { get; set; }
+    public DateTimeOffset PeriodEnd { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? PaidAt { get; set; }
+    public string? Provider { get; set; }
+    public string? ProviderRef { get; set; }
+}
+
+/// <summary>One payment attempt as the provider reported it (verified server-side). Never holds card numbers or other payment details: only the provider's reference.</summary>
+public sealed class Payment
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+    public Guid? InvoiceId { get; set; }
+    public required string Provider { get; set; }
+
+    /// <summary>The provider's unique id of the payment: a webhook delivered twice is recognised by it.</summary>
+    public required string ProviderRef { get; set; }
+
+    /// <summary><c>pending</c>, <c>succeeded</c>, <c>failed</c> or <c>refunded</c>.</summary>
+    public required string Status { get; set; }
+
+    public long AmountMinor { get; set; }
+    public string Currency { get; set; } = "MAD";
+    public string? FailureReason { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// One administrative action: who did what, to what, when, and what changed. Append-only (a database trigger refuses UPDATE and DELETE), and written in the same unit of work as the
+/// change it describes. Never holds a secret, a password or an environment value.
+/// </summary>
+public sealed class AdminAuditEvent
+{
+    public long Id { get; set; }
+
+    /// <summary>The administrator (kept even if the account is deleted later: no foreign key).</summary>
+    public Guid AdminUserId { get; set; }
+
+    public required string AdminEmail { get; set; }
+
+    /// <summary>e.g. <c>user.suspended</c>, <c>deployment.stopped</c>, <c>plan.changed</c>, <c>setting.changed</c>.</summary>
+    public required string Action { get; set; }
+
+    /// <summary><c>user</c>, <c>deployment</c>, <c>setting</c> or <c>platform</c>.</summary>
+    public required string TargetType { get; set; }
+
+    public required string TargetId { get; set; }
+
+    /// <summary>What changed, in words or as "field: before -> after".</summary>
+    public string? Changes { get; set; }
+
+    /// <summary>The administrator's reason, as entered.</summary>
+    public string? Reason { get; set; }
+
+    /// <summary><c>succeeded</c>, <c>failed</c> or <c>pending</c> (an action whose effect is not confirmed yet).</summary>
+    public required string Outcome { get; set; }
+
+    public string? IpAddress { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>A platform switch an administrator can change at runtime (see Awid.Gateway.Admin.PlatformSettings for the known keys and their defaults).</summary>
+public sealed class PlatformSetting
+{
+    public required string Key { get; set; }
+    public required string Value { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public Guid? UpdatedBy { get; set; }
 }
 
 public sealed class AuditEvent

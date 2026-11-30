@@ -43,7 +43,11 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
           awid deploy restart [<id>]              Restart a deployment (a new container from the same image and settings).
                                                   Without an id: the deployment named in awid.toml in the current directory.
                                                   Also for one that stopped or keeps crashing. Its environment variables are kept.
-          awid deploy delete <id>                 Stop and remove a deployment
+          awid deploy stop [<id>]                 Stop a deployment WITHOUT deleting it: it stops answering and uses no resources;
+                                                  its configuration, environment variables, address and history are kept.
+          awid deploy start [<id>]                Start a stopped deployment again from its saved configuration.
+                                                  Without an id (stop, start): the deployment named in awid.toml in the current directory.
+          awid deploy delete <id>                 Remove a deployment for good (to pause it instead, use stop)
           awid deploy env list|set|remove         Manage a deployment's runtime environment variables (see 'awid deploy env')
           awid deploy init [--name <name>]        Recognise the project in the current directory and write awid.toml, plus a
                                                   Dockerfile and .dockerignore unless it has them. Only creates files.
@@ -130,6 +134,8 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                 "logs" => await LogsAsync(rest, ct),
                 "delete" => await DeleteAsync(rest, ct),
                 "restart" => await RestartAsync(rest, ct),
+                "stop" => await StopAsync(rest, ct),
+                "start" => await StartAsync(rest, ct),
                 "init" => await InitAsync(rest, ct),
                 "env" => await EnvAsync(rest, ct),
                 "push" => await PushAsync(rest, ct),
@@ -180,6 +186,12 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                 break;
             case "restart":
                 error.WriteLine("The deployment may or may not have been restarted, and it was not restarted again. Check 'awid deploy status <id>' until it no longer shows 'updating'.");
+                break;
+            case "stop":
+                error.WriteLine("The deployment may or may not have been stopped. Check 'awid deploy status <id>'; stopping again is safe.");
+                break;
+            case "start":
+                error.WriteLine("The deployment may or may not have been started, and it was not started again. Check 'awid deploy status <id>' before you start it again.");
                 break;
             case "push":
                 error.WriteLine("The push was stopped; nothing was sent again. Check 'awid deploy status', then run 'awid deploy push' again: it looks the deployment up by name and updates it instead of creating another.");
@@ -395,6 +407,8 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             output.WriteLine($"Updated:       {updated:u}   (last successful update)");
         if (deployment.RestartCount is > 0)
             output.WriteLine($"Restarts:      {deployment.RestartCount}");
+        if (deployment.StoppedSince is { } stoppedSince)
+            output.WriteLine($"Stopped since: {stoppedSince:u}{(deployment.StoppedBy == "admin" ? "   (by an administrator: only an administrator can start it)" : "")}");
         if (deployment.LastError is { Length: > 0 })
             output.WriteLine($"Last error:    {deployment.LastError}");
     }
@@ -407,7 +421,8 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         "updating" => "An update is in progress. Do not push again until this is no longer 'updating'.",
         "failed" => "Not working. See 'Last error' and 'awid deploy logs <id>'. If an update failed, the previous version is restored or being restored.",
         "crashlooping" => "It keeps stopping and is no longer restarted automatically. See 'awid deploy logs <id>', then push a fixed version.",
-        "stopped" => "Stopped.",
+        "stopping" => "Being stopped (not deleted); this finishes by itself.",
+        "stopped" => "Stopped: it still exists and uses no resources. 'awid deploy start' runs it again.",
         "deleting" => "Being deleted.",
         _ => null,
     };
@@ -482,6 +497,160 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             output.WriteLine($"  awid deploy status {id}");
             output.WriteLine("or repeat 'awid deploy delete' to ask again. It is NOT yet deleted.");
             return ExitCodes.Success;   // the request was accepted; the output says plainly that it is not finished
+        }
+        catch (DeployException ex)
+        {
+            error.WriteLine($"Error: {ex.Message}");
+            return ExitCodes.Error;
+        }
+    }
+
+    // ---- stop / start (never a delete) ------------------------------------------------------------
+
+    /// <summary>The deployment a stop or a start is for: the id given, or the one named in awid.toml. Null after the problem was reported (<paramref name="exit"/>).</summary>
+    private async Task<(string? Id, int Exit)> ResolveTargetAsync(CommandLine command, DeployApiClient client, string verb, CancellationToken ct)
+    {
+        if (command.Positionals.Count > 0) return (command.Positionals[0], ExitCodes.Success);
+
+        string name;
+        try
+        {
+            var toml = AwidToml.TryLoad(Cwd);
+            if (toml is null || string.IsNullOrEmpty(toml.Name))
+                return (null, Usage($"Usage: awid deploy {verb} [<deployment-id>]\nWithout an id, run it in a folder with an awid.toml that has a 'name'."));
+            name = toml.Name;
+        }
+        catch (FormatException ex)
+        {
+            error.WriteLine($"Error reading awid.toml: {ex.Message}");
+            return (null, ExitCodes.Error);
+        }
+
+        var (single, all) = DeployApiClient.FindByName(await client.ListAsync(ct), name);
+        if (all.Count == 0)
+        {
+            error.WriteLine($"No deployment named '{name}' (the name in awid.toml). Run 'awid deploy list' to see yours.");
+            return (null, ExitCodes.Error);
+        }
+        if (single is null)
+        {
+            ReportAmbiguous(name, all);
+            return (null, ExitCodes.Error);
+        }
+        return (single.DeploymentId, ExitCodes.Success);
+    }
+
+    private async Task<int> StopAsync(CommandLine command, CancellationToken ct)
+    {
+        // The Runtime Manager stops the container gracefully (up to 10 s) before it removes it: the update's longer wait.
+        var client = BuildClient(command, _timing.UpdateRequestTimeout);
+        if (client is null) return ExitCodes.Error;
+
+        try
+        {
+            var (id, exit) = await ResolveTargetAsync(command, client, "stop", ct);
+            if (id is null) return exit;
+
+            var current = await client.GetAsync(id, ct);
+            if (current is null)
+            {
+                error.WriteLine($"Error: Deployment '{id}' not found.");
+                return ExitCodes.Error;
+            }
+            if (current.StoppedSince is not null && current.Status == "stopped")
+            {
+                output.WriteLine($"Deployment '{current.Name}' is already stopped. Run 'awid deploy start {id}' to start it.");
+                return ExitCodes.Success;
+            }
+
+            output.WriteLine($"Stopping deployment '{current.Name}' ({id}). Nothing is deleted...");
+            var (stopped, pending) = await client.StopAsync(id, ct);
+            if (pending)
+            {
+                output.WriteLine("The stop is recorded and is being completed by the platform; the deployment stays stopped.");
+                output.WriteLine($"Run 'awid deploy status {id}' to see when it shows 'stopped'.");
+                return ExitCodes.Success;
+            }
+            if (stopped is not null && !string.Equals(stopped.DeploymentId, id, StringComparison.Ordinal))
+            {
+                error.WriteLine($"The platform answered for a different deployment ({stopped.Name}, {stopped.DeploymentId}) than the one that was stopped ({id}). Check 'awid deploy list'.");
+                return ExitCodes.Error;
+            }
+
+            output.WriteLine($"Deployment '{current.Name}' stopped.");
+            output.WriteLine($"{current.PublicUrl} no longer answers, and the deployment uses no resources. Its configuration, environment variables and address are kept.");
+            output.WriteLine($"Run 'awid deploy start {id}' to start it again, or 'awid deploy delete {id}' to remove it for good.");
+            return ExitCodes.Success;
+        }
+        catch (LifecycleNotSupportedException ex)
+        {
+            error.WriteLine($"Error: {ex.Message} Nothing was changed. (Use 'awid deploy delete' only if you want to remove the deployment for good.)");
+            return ExitCodes.Error;
+        }
+        catch (UpdateOutcomeUnknownException ex)
+        {
+            error.WriteLine($"No confirmation from the platform: {ex.Message}");
+            error.WriteLine("The deployment may or may not have been stopped. Check 'awid deploy status'; stopping again is safe.");
+            return ExitCodes.Error;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            error.WriteLine("Interrupted. The stop may already have been sent; check 'awid deploy status'. Stopping again is safe.");
+            return ExitCodes.Error;
+        }
+        catch (DeployException ex)
+        {
+            error.WriteLine($"Error: {ex.Message}");
+            return ExitCodes.Error;
+        }
+    }
+
+    private async Task<int> StartAsync(CommandLine command, CancellationToken ct)
+    {
+        // A start pulls the image and starts and health-checks the container: the update's longer wait.
+        var client = BuildClient(command, _timing.UpdateRequestTimeout);
+        if (client is null) return ExitCodes.Error;
+
+        try
+        {
+            var (id, exit) = await ResolveTargetAsync(command, client, "start", ct);
+            if (id is null) return exit;
+
+            var current = await client.GetAsync(id, ct);
+            if (current is null)
+            {
+                error.WriteLine($"Error: Deployment '{id}' not found.");
+                return ExitCodes.Error;
+            }
+
+            output.WriteLine($"Starting deployment '{current.Name}' ({id}) from its saved configuration...");
+            var started = await client.StartAsync(id, ct);
+            if (!string.Equals(started.DeploymentId, id, StringComparison.Ordinal))
+            {
+                error.WriteLine($"The platform answered for a different deployment ({started.Name}, {started.DeploymentId}) than the one that was started ({id}). Check 'awid deploy list'.");
+                return ExitCodes.Error;
+            }
+
+            output.WriteLine($"Deployment '{started.Name}' started.");
+            output.WriteLine($"URL: {started.PublicUrl}");
+            output.WriteLine($"The container is starting. Run 'awid deploy status {id}' or 'awid deploy logs {id}' to follow it.");
+            return ExitCodes.Success;
+        }
+        catch (LifecycleNotSupportedException ex)
+        {
+            error.WriteLine($"Error: {ex.Message} Nothing was changed.");
+            return ExitCodes.Error;
+        }
+        catch (UpdateOutcomeUnknownException ex)
+        {
+            error.WriteLine($"No confirmation from the platform: {ex.Message}");
+            error.WriteLine("The start was sent and may still be running. It will NOT be sent again. Check 'awid deploy status' before you start it again.");
+            return ExitCodes.Error;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            error.WriteLine("Interrupted. The start was already sent and may still be running; it will not be sent again. Check 'awid deploy status'.");
+            return ExitCodes.Error;
         }
         catch (DeployException ex)
         {

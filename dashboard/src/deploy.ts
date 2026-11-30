@@ -2,7 +2,7 @@
 // The server (the Deploy API and the Runtime Manager) is always the authority: these checks only catch mistakes before a request is sent,
 // and they mirror the server's rules (Awid.Runtime.ImageReference, TenantNaming and RequestValidator) as they are today.
 
-import { ApiError, type CreateDeployment, type Deployment } from "./api";
+import { ApiError, type CreateDeployment, type Deployment, type DeploymentEvent } from "./api";
 
 // ---- Status ------------------------------------------------------------------------------------------------------------------------
 
@@ -20,11 +20,11 @@ const statuses: Record<string, StatusInfo> = {
   updating: { label: "Updating", tone: "warning", inProgress: true, description: "A new version is being applied. If it cannot start or does not become healthy, the previous version is restored automatically. Wait for this to finish before changing anything else." },
   starting: { label: "Starting", tone: "warning", inProgress: true, description: "The container is starting. It becomes Running once its health check passes." },
   running: { label: "Running", tone: "online", inProgress: false, description: "The container is running and answering its health check." },
-  stopping: { label: "Stopping", tone: "warning", inProgress: true, description: "The container is being stopped." },
+  stopping: { label: "Stopping", tone: "warning", inProgress: true, description: "The deployment is being stopped. Nothing is deleted: its configuration, environment and address are kept." },
   deleting: { label: "Deleting", tone: "warning", inProgress: true, description: "The deletion is recorded but the platform has not confirmed it yet. It is not deleted yet; it completes automatically." },
   crashlooping: { label: "Crash looping", tone: "danger", inProgress: false, description: "The container keeps crashing and the platform has stopped restarting it. Check the logs, fix the problem and deploy again." },
   failed: { label: "Failed", tone: "danger", inProgress: false, description: "The deployment could not be started or has failed. See the last error and the logs." },
-  stopped: { label: "Stopped", tone: "neutral", inProgress: false, description: "The container is not running." },
+  stopped: { label: "Stopped", tone: "neutral", inProgress: false, description: "The deployment is stopped: it does not run or answer, and it uses no resources. Its configuration, environment variables, address and history are kept; Start runs it again." },
   unknown: { label: "Unknown", tone: "neutral", inProgress: false, description: "The platform cannot report the state of this deployment right now." },
 };
 
@@ -44,6 +44,21 @@ export function cpuCoresText(cores: number): string {
 export function resourcesText(d: Pick<Deployment, "memoryMb" | "cpuCores" | "diskMb">): string | null {
   if (typeof d.memoryMb !== "number" || typeof d.cpuCores !== "number" || typeof d.diskMb !== "number") return null;
   return `${d.memoryMb} MB memory · ${cpuCoresText(d.cpuCores)} · ${d.diskMb} MB disk`;
+}
+
+/**
+ * The status to SHOW for a deployment: a stopped deployment whose last start failed is reported "failed" by the platform; it is still stopped, which matters more for what the owner can
+ * do (Start it again), so it is shown as "Start failed".
+ */
+export function displayStatus(d: Pick<Deployment, "status" | "stoppedSince">): string {
+  return d.stoppedSince && d.status.toLowerCase() === "failed" ? "start-failed" : d.status;
+}
+
+statuses["start-failed"] = { label: "Start failed", tone: "danger", inProgress: false, description: "The deployment is stopped and its last start failed. See why below, fix it, then start it again." };
+
+/** True while the deployment is stopped (or being stopped or started): it must be started before it can be updated, restarted or given a new environment. */
+export function isStopped(d: Pick<Deployment, "stoppedSince">): boolean {
+  return Boolean(d.stoppedSince);
 }
 
 /** How often to refresh a deployment: quickly while it is changing, slowly otherwise. */
@@ -269,7 +284,7 @@ export function resolveUnconfirmedUpdate(now: Pick<Deployment, "status" | "updat
 // ---- Errors ---------------------------------------------------------------------------------------------------------------------------
 
 /** What the user asked for when a request failed. */
-export type DeployOperation = "create" | "delete" | "update" | "restart";
+export type DeployOperation = "create" | "delete" | "update" | "restart" | "stop" | "start";
 
 export interface DeployErrorInfo {
   message: string;
@@ -301,7 +316,11 @@ function unknownOutcome(cause: string, operation: DeployOperation): DeployErrorI
       ? "The update may or may not have been applied, and may still be running. Do not send it again: this page checks the deployment and says what happened."
       : operation === "restart"
         ? "The restart may or may not have been carried out, and may still be running. Do not send it again: this page checks the deployment and says what happened."
-        : "The deployment may or may not have been deleted. Check its current status before trying again.";
+        : operation === "stop"
+          ? "The stop may or may not have been carried out. This page checks the deployment; stopping again is safe."
+          : operation === "start"
+            ? "The start may or may not have been carried out, and may still be running. Do not send it again: this page checks the deployment."
+            : "The deployment may or may not have been deleted. Check its current status before trying again.";
   return { message: `${cause} ${what}`, problems: [], ambiguous: true };
 }
 
@@ -312,7 +331,9 @@ function unknownOutcome(cause: string, operation: DeployOperation): DeployErrorI
 export function describeDeployError(error: unknown, operation: DeployOperation): DeployErrorInfo {
   // Not an answer from the server at all: the connection dropped, or the response could not be read.
   if (!(error instanceof ApiError)) return unknownOutcome("The connection to AWID was lost before an answer arrived.", operation);
-  if (error.code === "EMAIL_NOT_VERIFIED") return { message: `Verify your email address to ${operation === "update" || operation === "restart" ? operation : "create or delete"} deployments. The banner at the top of the page can resend the email.`, problems: [], ambiguous: false };
+  if (error.code === "EMAIL_NOT_VERIFIED") return { message: `Verify your email address to ${operation === "update" || operation === "restart" || operation === "stop" || operation === "start" ? operation : "create or delete"} deployments. The banner at the top of the page can resend the email.`, problems: [], ambiguous: false };
+  // Refusals that are about the account or the deployment, not about Deploy access: the server's own words say what to do.
+  if (error.status === 403 && (error.message === "Account suspended" || error.message === "Stopped by an administrator")) return { message: failureText(error), problems: [], ambiguous: false };
   if (error.status === 401) return { message: "Your session has expired. Sign in again.", problems: [], ambiguous: false };
   if (error.status === 403) return { message: "Deploy is not enabled for your account.", problems: [], ambiguous: false };
   if (error.status === 400) {
@@ -321,7 +342,7 @@ export function describeDeployError(error: unknown, operation: DeployOperation):
   }
   // An update the gateway forwarded but never heard back from (it outlived the gateway's wait), or one the Deploy API could not finish or undo yet: it may be running,
   // may have been applied, or may have been rolled back. (A problem WITH a body that says "unknown" is the gateway's own: it is not bodyless.)
-  if ((operation === "update" || operation === "restart") && (error.outcome === "unknown" || error.message === "Update did not finish")) {
+  if ((operation === "update" || operation === "restart" || operation === "start" || operation === "stop") && (error.outcome === "unknown" || error.message === "Update did not finish")) {
     return unknownOutcome(error.detail ?? `The Deploy service did not confirm the ${operation}.`, operation);
   }
   // The gateway answers these without a body when the Deploy API did not answer in time (504) or could not be reached or understood (503, 502). A request
@@ -343,4 +364,69 @@ export function describeLoadError(error: unknown, fallback: string): string {
   if (error.status === 401) return "Your session has expired. Sign in again.";
   if (error.status === 403) return "Deploy is not enabled for your account.";
   return failureText(error);
+}
+
+// ---- Guidance -----------------------------------------------------------------------------------------------------------------------------
+
+/**
+ * What the owner can DO about a deployment that failed, crash-loops or could not start, from its last error. Plain steps, never a guess presented as a fact: each hint names
+ * what to check. Empty when the deployment is fine.
+ */
+export function failureHelp(d: Pick<Deployment, "status" | "lastError" | "healthCheckPath" | "port" | "stoppedSince">): string[] {
+  const status = d.status.toLowerCase();
+  if (!["failed", "crashlooping"].includes(status)) return [];
+  const error = (d.lastError ?? "").toLowerCase();
+  const hints: string[] = [];
+  if (error.includes("pull") || error.includes("registry")) hints.push("The image could not be pulled: check that the image still exists in your registry namespace and that its digest is right, then push again (awid deploy push).");
+  if (error.includes("health") || error.includes("did not answer") || error.includes("success status"))
+    hints.push(`The app did not answer its health check: make sure it listens on 0.0.0.0:${d.port ?? 8080} (not localhost) and that ${d.healthCheckPath ?? "/health"} returns a 2xx status.`);
+  if (error.includes("room") || error.includes("capacity")) hints.push("The platform had no room for it at that moment: try again in a few minutes.");
+  if (error.includes("refused") || error.includes("not acceptable") || error.includes("volume")) hints.push("The image was refused: images must come from your own namespace, be pinned by digest and declare no VOLUME.");
+  if (error.includes("environment")) hints.push("The environment variables could not be opened: this is a problem of the platform; try again later.");
+  if (status === "crashlooping" || error.includes("stopped again") || error.includes("restart"))
+    hints.push("The app keeps exiting: open the logs below, fix the error, and push a new version. Check that every environment variable it needs is set, and that it fits in its memory.");
+  if (hints.length === 0) hints.push("Open the logs below to see what the app printed, then fix it and push a new version (or start it again).");
+  return hints;
+}
+
+const eventWords: Record<string, string> = {
+  created: "Created",
+  create_failed: "Creation failed",
+  updated: "Updated to a new version",
+  update_failed: "Update failed",
+  rolled_back: "Previous version restored",
+  restarted: "Restarted",
+  restart_failed: "Restart failed",
+  environment_changed: "Environment variables changed",
+  stop_requested: "Stop requested",
+  stopped: "Stopped",
+  stop_failed: "Stop not confirmed yet",
+  start_requested: "Start requested",
+  started: "Started",
+  start_failed: "Start failed",
+  recovered: "Recovered automatically",
+  crashlooping: "Keeps crashing",
+  failed: "Failed",
+  delete_requested: "Deletion requested",
+  deleted: "Deleted",
+  taken_down: "Taken down by the platform",
+};
+
+/** The words for one history entry: what happened, and by whom when it was not the owner. */
+export function eventText(e: Pick<DeploymentEvent, "type" | "actor">): string {
+  const what = eventWords[e.type] ?? e.type.replace(/_/g, " ");
+  return e.actor === "admin" ? `${what} by an administrator` : e.actor === "system" ? `${what} (automatic)` : what;
+}
+
+/** How many more deployments the plan allows (never negative), and whether a new one would be refused. */
+export function quota(used: number, max: number): { remaining: number; atLimit: boolean; percent: number } {
+  const remaining = Math.max(0, max - used);
+  return { remaining, atLimit: max > 0 && used >= max, percent: max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0 };
+}
+
+/** A price in the smallest unit as people read it: "0 DH", "49 DH", "149 DH". */
+export function priceText(amountMinor: number, currency = "MAD"): string {
+  const units = amountMinor / 100;
+  const amount = Number.isInteger(units) ? String(units) : units.toFixed(2);
+  return currency === "MAD" ? `${amount} DH` : `${amount} ${currency}`;
 }
