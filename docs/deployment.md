@@ -96,6 +96,7 @@ Gateway settings use environment variables (`Gateway__Name`). See the README tab
 | `Gateway__GatewayDeployServiceTokenSha256`, `Gateway__GatewayDeployServiceSecret`, `Gateway__DeployApiUrl` | from `GATEWAY_DEPLOY_SERVICE_TOKEN_SHA256`, `GATEWAY_DEPLOY_SERVICE_SECRET`, `DEPLOY_API_URL` in `deploy/.env`, default empty: Gateway → Deploy API integration off (see "AWID Deploy integration") |
 | `Gateway__DeployServiceTokenSha256` | from `DEPLOY_SERVICE_TOKEN_SHA256` in `deploy/.env`, default empty: `/api/internal/*` answers 404 (see "AWID Deploy integration") |
 | `Gateway__DeployFreePreview__Enabled` | from `DEPLOY_FREE_PREVIEW_ENABLED` in `deploy/.env`, default `false` (see "AWID Deploy free preview") |
+| `Gateway__Admin__UserIds` | from `ADMIN_USER_IDS` in `deploy/.env`, default empty: nobody is an administrator and `/api/admin/*` answers 404 (see `docs/admin-dashboard.md`) |
 | `Gateway__Registry__Enabled`, `__SubscriptionId`, `__ResourceGroup`, `__RegistryName`, `__LoginServer`, `__ManagedIdentityClientId`, `__CredentialLifetime`, `__IssuancesPerUserPerHour`, `__MaxLiveCredentials`, `__RemoveUnknownResources` | from the `REGISTRY_*` variables in `deploy/.env`; **`Gateway__Registry__Enabled` defaults to `false`**, the others to empty (or the approved numbers). None is a secret (see "AWID Deploy registry credentials" and `docs/registry-operations.md`) |
 | `ControlPlane__DashboardUrl` | from `DASHBOARD_URL` in `deploy/.env`; base URL for password-reset and email-verification links. Defaults to `https://awid.dev` in Compose; **startup fails in non-Development without it.** |
 
@@ -209,9 +210,10 @@ Then `$C up -d gateway`. Through the gateway, `/api/deploy/*` answers 404 when t
 
 Who may deploy is decided by the Gateway, in one place, for both the dashboard (`GET /api/me/deploy`) and the Deploy API (`GET /api/internal/users/{id}/entitlements`). The first source that applies wins:
 
+0. a **suspended** account (an administrator's suspension) gets nothing, whatever it would otherwise have;
 1. an **active beta entitlement** (the operator allowlist, `POST /api/operator/beta-entitlements`);
-2. an **active subscription** (`starter` or `pro`);
-3. the **free preview**, only when `DEPLOY_FREE_PREVIEW_ENABLED=true` in `deploy/.env`;
+2. an **active subscription** (`free`, `starter`, `pro` or `business`, status `active` or `past_due`, inside its period; a `pending` one, whose payment was not verified, never counts) - see `docs/pricing-and-billing.md`;
+3. the **free preview** (= the Free plan), when `DEPLOY_FREE_PREVIEW_ENABLED=true` in `deploy/.env` **or** an administrator turned on "Free plan for every verified account" in the administration dashboard;
 4. otherwise nothing.
 
 The free preview gives **2 deployments, 256 MB memory, 0.5 CPU cores and 512 MB disk** to an account that has a **verified email address**, is **not disabled** and has **no beta entitlement row for Deploy at all**. A revoked beta entitlement is a refusal and also blocks the preview; revoking is therefore still how the operator cuts an account off. Existing beta users and subscribers keep exactly what they had.

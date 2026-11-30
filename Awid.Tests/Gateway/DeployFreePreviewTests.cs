@@ -132,7 +132,8 @@ public sealed class DeployFreePreviewTests
     }
 
     private static readonly (int, int, double, int) PreviewLimits = (2, 256, 0.5, 512);
-    private static readonly (int, int, double, int) ProLimits = (5, 512, 1.0, 2048);
+    private static readonly (int, int, double, int) ProLimits = (6, 512, 1.0, 2048);
+    private static readonly (int, int, double, int) StarterLimits = (3, 512, 0.5, 1024);
 
     // ---- the preview is off unless configured ---------------------------------------------------------------------------------------------
 
@@ -254,7 +255,7 @@ public sealed class DeployFreePreviewTests
         var person = await NewUserAsync(host, "subscriber-off@example.com", verified: false);
         await GrantSubscriptionAsync(host, person.Id, "starter");
 
-        await AssertBothAsync(host, person, "subscription", PreviewLimits);   // the starter plan's limits happen to equal the preview's
+        await AssertBothAsync(host, person, "subscription", StarterLimits);
     }
 
     // ---- both endpoints, every state ----------------------------------------------------------------------------------------------------------

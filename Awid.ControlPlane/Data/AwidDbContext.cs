@@ -29,6 +29,14 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
 
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
 
+    public DbSet<Invoice> Invoices => Set<Invoice>();
+
+    public DbSet<Payment> Payments => Set<Payment>();
+
+    public DbSet<AdminAuditEvent> AdminAuditEvents => Set<AdminAuditEvent>();
+
+    public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
+
     public DbSet<RegistryCredential> RegistryCredentials => Set<RegistryCredential>();
 
     public DbSet<RegistrySettings> RegistrySettings => Set<RegistrySettings>();
@@ -45,6 +53,8 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
             e.HasIndex(u => u.Email).IsUnique();
             e.Property(u => u.PasswordHash).HasMaxLength(512);
             e.Property(u => u.DisplayName).HasMaxLength(100);
+            e.Property(u => u.SuspensionReason).HasMaxLength(500);
+            e.Property(u => u.BanReason).HasMaxLength(500);
         });
 
         model.Entity<UserSession>(e =>
@@ -158,8 +168,68 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
             e.Property(s => s.Product).HasMaxLength(32);
             e.Property(s => s.Plan).HasMaxLength(32);
             e.Property(s => s.ExternalRef).HasMaxLength(256);
+            e.Property(s => s.Status).HasMaxLength(16).HasDefaultValue(SubscriptionStatuses.Active);
+            e.Property(s => s.Source).HasMaxLength(16).HasDefaultValue(SubscriptionSources.Admin);
+            e.Property(s => s.Provider).HasMaxLength(32);
+            e.Property(s => s.ProviderSubscriptionRef).HasMaxLength(128);
+            e.Property(s => s.Currency).HasMaxLength(3).HasDefaultValue("MAD");
+            e.Property(s => s.ScheduledPlan).HasMaxLength(32);
             // Index for fast active-subscription lookup by user.
             e.HasIndex(s => new { s.UserId, s.Product, s.EndsAt });
+            e.HasIndex(s => new { s.Provider, s.ProviderSubscriptionRef }).IsUnique().HasFilter("provider_subscription_ref IS NOT NULL");
+        });
+
+        model.Entity<Invoice>(e =>
+        {
+            e.ToTable("invoices");
+            e.HasOne(i => i.User).WithMany().HasForeignKey(i => i.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Subscription>().WithMany().HasForeignKey(i => i.SubscriptionId).OnDelete(DeleteBehavior.SetNull);
+            e.Property(i => i.Number).HasMaxLength(32);
+            e.HasIndex(i => i.Number).IsUnique();
+            e.Property(i => i.Status).HasMaxLength(16);
+            e.Property(i => i.Plan).HasMaxLength(32);
+            e.Property(i => i.Currency).HasMaxLength(3);
+            e.Property(i => i.Provider).HasMaxLength(32);
+            e.Property(i => i.ProviderRef).HasMaxLength(128);
+            e.HasIndex(i => new { i.UserId, i.CreatedAt });
+        });
+
+        model.Entity<Payment>(e =>
+        {
+            e.ToTable("payments");
+            e.HasOne(p => p.User).WithMany().HasForeignKey(p => p.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Invoice>().WithMany().HasForeignKey(p => p.InvoiceId).OnDelete(DeleteBehavior.SetNull);
+            e.Property(p => p.Provider).HasMaxLength(32);
+            e.Property(p => p.ProviderRef).HasMaxLength(128);
+            e.HasIndex(p => new { p.Provider, p.ProviderRef }).IsUnique();
+            e.Property(p => p.Status).HasMaxLength(16);
+            e.Property(p => p.Currency).HasMaxLength(3);
+            e.Property(p => p.FailureReason).HasMaxLength(256);
+            e.HasIndex(p => new { p.UserId, p.CreatedAt });
+        });
+
+        model.Entity<AdminAuditEvent>(e =>
+        {
+            e.ToTable("admin_audit_events");
+            e.Property(a => a.AdminEmail).HasMaxLength(254);
+            e.Property(a => a.Action).HasMaxLength(64);
+            e.Property(a => a.TargetType).HasMaxLength(32);
+            e.Property(a => a.TargetId).HasMaxLength(64);
+            e.Property(a => a.Changes).HasMaxLength(1024);
+            e.Property(a => a.Reason).HasMaxLength(500);
+            e.Property(a => a.Outcome).HasMaxLength(16);
+            e.Property(a => a.IpAddress).HasMaxLength(64);
+            e.HasIndex(a => a.CreatedAt);
+            e.HasIndex(a => new { a.TargetType, a.TargetId });
+            e.HasIndex(a => a.AdminUserId);
+        });
+
+        model.Entity<PlatformSetting>(e =>
+        {
+            e.ToTable("platform_settings");
+            e.HasKey(x => x.Key);
+            e.Property(x => x.Key).HasMaxLength(64);
+            e.Property(x => x.Value).HasMaxLength(256);
         });
         model.Entity<RegistryCredential>(e =>
         {

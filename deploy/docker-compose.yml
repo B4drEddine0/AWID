@@ -64,9 +64,12 @@ services:
       Gateway__DeployUpdateTimeout: ${DEPLOY_UPDATE_TIMEOUT:-00:01:30}
       # Deploy API -> Core (/api/internal/*): only the digest lives here; the raw token stays on the Deploy VM.
       Gateway__DeployServiceTokenSha256: ${DEPLOY_SERVICE_TOKEN_SHA256:-}
-      # AWID Deploy free preview: true gives every account with a verified email the free-preview limits (2 deployments, 256 MB, 0.5 CPU, 512 MB disk) as the last
+      # AWID Deploy free preview: true gives every account with a verified email the Free plan's limits (2 deployments, 256 MB, 0.5 CPU, 512 MB disk) as the last
       # entitlement source, after an active beta entitlement and an active subscription. A revoked beta entitlement still blocks it. OFF unless deploy/.env says true.
+      # (Administrators can also open the Free plan from the administration dashboard; either one opens it.)
       Gateway__DeployFreePreview__Enabled: ${DEPLOY_FREE_PREVIEW_ENABLED:-false}
+      # Administrators (docs/admin-dashboard.md): comma-separated user ids. Empty: nobody, and /api/admin/* answers 404. Not a secret.
+      Gateway__Admin__UserIds: ${ADMIN_USER_IDS:-}
       # AWID Deploy registry credentials (docs/registry-operations.md): the Gateway mints short-lived Azure Container Registry push credentials for `awid deploy push`.
       # OFF unless deploy/.env says REGISTRY_ENABLED=true; while off, /api/registry/* and /api/operator/registry/* answer 404 and the janitor does nothing. NO SECRET is involved:
       # the Gateway authenticates to Azure with its user-assigned managed identity (REGISTRY_MANAGED_IDENTITY_CLIENT_ID is a client id, not a credential). The values below are

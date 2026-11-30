@@ -91,11 +91,22 @@ public sealed class DeployProxy(
         // Rate limit: prevent rapid container creation (POST /api/deploy/deployments) and rapid updates (PUT /api/deploy/deployments/{id}), each with its own per-user budget.
         // After the CSRF, authentication and email checks, so that a request that would be refused anyway costs the user nothing; before anything is forwarded.
         var isRestart = HttpMethods.IsPost(method) && IsRestartPath(context.Request.Path);
+        var lifecycleAction = HttpMethods.IsPost(method) ? LifecycleAction(context.Request.Path) : null;   // "stop" or "start"
         var isEnvironmentChange = HttpMethods.IsPost(method) && IsEnvironmentPath(context.Request.Path);
         var isUpdate = (HttpMethods.IsPut(method) && IsDeploymentItemPath(context.Request.Path)) || isRestart || isEnvironmentChange;   // a restart and an environment save replace the container too: the same budget, wait and answers
         if (HttpMethods.IsPost(method)
             && context.Request.Path.Equals(DeploymentCreationPath, StringComparison.OrdinalIgnoreCase))
         {
+            // The administrators' switch: while new deployments are paused, a creation is refused here (existing deployments are not affected).
+            if (!await context.RequestServices.GetRequiredService<Admin.PlatformSettings>().GetBoolAsync(Admin.PlatformSettings.DeployCreationOpen, context.RequestAborted))
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                context.Response.Headers.RetryAfter = "600";
+                await context.Response.WriteAsJsonAsync(new { title = "New deployments are paused", status = 503, detail = "The platform is not accepting new deployments right now. Your existing deployments are not affected. Try again later." },
+                    options: null, contentType: "application/problem+json", context.RequestAborted);
+                return;
+            }
+
             var rateLimitUserId = caller.UserId;
             using var lease = deployRateLimiter.TryAcquireForCreate(rateLimitUserId);
             if (!lease.IsAcquired)
@@ -107,7 +118,7 @@ public sealed class DeployProxy(
                 return;
             }
         }
-        else if (isUpdate)
+        else if (isUpdate || lifecycleAction == "start")   // a start uses resources like an update: the same per-user budget (a stop is never throttled: stopping must always work)
         {
             using var lease = deployRateLimiter.TryAcquireForUpdate(caller.UserId);
             if (!lease.IsAcquired)
@@ -143,7 +154,7 @@ public sealed class DeployProxy(
         // Detect streaming (SSE / log tails) by content-type hint or Accept: text/event-stream.
         var isStreaming = context.Request.Headers.Accept.ToString().Contains("text/event-stream", StringComparison.OrdinalIgnoreCase);
         var isCreate = HttpMethods.IsPost(method) && context.Request.Path.Equals(DeploymentCreationPath, StringComparison.OrdinalIgnoreCase);
-        var timeout = TimeoutFor(isStreaming, isUpdate, opts, isCreate);
+        var timeout = TimeoutFor(isStreaming, isUpdate || lifecycleAction is not null, opts, isCreate);
 
         // Build the upstream request.
         var upstreamPath = context.Request.Path.ToString();
@@ -289,6 +300,7 @@ public sealed class DeployProxy(
         finally
         {
             if (isUpdate) await RecordUpdateAuditAsync(context, upstreamPath, upstreamStatus, noAnswer, userId, isRestart);
+            if (lifecycleAction is not null) await RecordLifecycleAuditAsync(context, upstreamPath, lifecycleAction, upstreamStatus, userId);
         }
     }
 
@@ -308,6 +320,45 @@ public sealed class DeployProxy(
         if (value is null || !value.StartsWith(DeploymentCreationPath + "/", StringComparison.OrdinalIgnoreCase)) return false;
         var parts = value[(DeploymentCreationPath.Length + 1)..].TrimEnd('/').Split('/');
         return parts.Length == 2 && parts[0].Length > 0 && parts[1].Equals("restart", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary><c>stop</c> or <c>start</c> for <c>/api/deploy/deployments/{id}/stop|start</c> (the caller checks the method); null otherwise.</summary>
+    public static string? LifecycleAction(PathString path)
+    {
+        var value = path.Value;
+        if (value is null || !value.StartsWith(DeploymentCreationPath + "/", StringComparison.OrdinalIgnoreCase)) return null;
+        var parts = value[(DeploymentCreationPath.Length + 1)..].TrimEnd('/').Split('/');
+        if (parts.Length != 2 || parts[0].Length == 0) return null;
+        return parts[1].ToLowerInvariant() is "stop" or "start" ? parts[1].ToLowerInvariant() : null;
+    }
+
+    /// <summary>Audits a stop or a start for the user: 200 → stopped/started, 202 → stop pending, a failed start (4xx after acceptance, 5xx) → start_failed. Never throws.</summary>
+    private async Task RecordLifecycleAuditAsync(HttpContext context, string path, string action, HttpStatusCode? status, string userId)
+    {
+        if (status is null) return;
+        var code = (int)status.Value;
+        var type = (action, code) switch
+        {
+            ("stop", 200) => Awid.ControlPlane.Services.AuditTypes.DeployStopped,
+            ("stop", 202) => Awid.ControlPlane.Services.AuditTypes.DeployStopPending,
+            ("start", 200) => Awid.ControlPlane.Services.AuditTypes.DeployStarted,
+            ("start", 422 or 409 or >= 500) => Awid.ControlPlane.Services.AuditTypes.DeployStartFailed,
+            _ => null,
+        };
+        if (type is null) return;
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var audit = context.RequestServices.GetRequiredService<Awid.ControlPlane.Services.AuditLog>();
+            var db = context.RequestServices.GetRequiredService<Awid.ControlPlane.Data.AwidDbContext>();
+            Guid.TryParse(userId, out var userGuid);
+            audit.Record(type, userGuid == Guid.Empty ? null : userGuid, context.Connection.RemoteIpAddress?.ToString(), $"{path} status={code}");
+            await db.SaveChangesAsync(deadline.Token);
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Failed to record deploy audit event {Type} for user {UserId}", type, userId);
+        }
     }
 
     /// <summary>Only <c>/api/deploy/deployments/{id}/env</c> (the caller checks the method): one non-empty id segment, then exactly <c>env</c>. Saving an environment replaces the container, so it is an update.</summary>

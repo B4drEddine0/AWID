@@ -52,6 +52,23 @@ public static class AuditTypes
     /// outcome: <c>removed</c> (the Runtime Manager confirmed it and no longer reports it), <c>deleting</c> (not confirmed yet; being retried) or <c>still_present</c>.
     /// </summary>
     public const string DeployOperatorRemoved = "deploy.operator_removed";
+    /// <summary>The owner stopped a deployment (it still exists; Start runs it again). <c>deploy.stop_pending</c>: recorded, not confirmed yet.</summary>
+    public const string DeployStopped = "deploy.stopped";
+    public const string DeployStopPending = "deploy.stop_pending";
+    /// <summary>The owner started a stopped deployment; <c>deploy.start_failed</c>: it could not be started (it stays stopped).</summary>
+    public const string DeployStarted = "deploy.started";
+    public const string DeployStartFailed = "deploy.start_failed";
+    /// <summary>An administrator acted on the user's deployment (stop, start, restart, delete). The detail names the action and the deployment.</summary>
+    public const string DeployAdminAction = "deploy.admin_action";
+
+    // Account state changes made by an administrator (recorded for the ACCOUNT, so the user's own activity shows them; who did it is in the admin audit trail).
+    public const string AccountDeactivated = "user.deactivated";
+    public const string AccountReactivated = "user.reactivated";
+    public const string AccountSuspended = "user.suspended";
+    public const string AccountUnsuspended = "user.unsuspended";
+    public const string AccountBanned = "user.banned";
+    public const string AccountUnbanned = "user.unbanned";
+    public const string PlanChanged = "billing.plan_changed";
 
     // Registry credentials (docs/registry-operations.md). The detail is the credential id; a password, token name secret or Azure response is never recorded.
     public const string RegistryCredentialIssued = "registry.credential_issued";

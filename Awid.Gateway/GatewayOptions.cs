@@ -153,6 +153,13 @@ public sealed class GatewayOptions
     public DeployFreePreviewOptions DeployFreePreview { get; set; } = new();
 
     /// <summary>
+    /// The user ids (GUIDs) of the platform's ADMINISTRATORS (<c>Gateway:Admin:UserIds</c>, from <c>ADMIN_USER_IDS</c> in <c>deploy/.env</c>, comma-separated). Empty by default: then
+    /// nobody is an administrator and every <c>/api/admin</c> endpoint answers 404. Being listed is the ONLY way to become one: no endpoint grants the role, so it cannot be escalated
+    /// from inside the application. See docs/admin-dashboard.md.
+    /// </summary>
+    public AdminOptions Admin { get; set; } = new();
+
+    /// <summary>
     /// The registry credential issuer (<c>Gateway:Registry</c>), which mints short-lived Azure Container Registry push credentials for <c>awid deploy push</c>.
     /// OFF by default: the endpoints answer 404 until the operator enables it. Holds NO secret: the Gateway authenticates to Azure with its managed identity.
     /// </summary>
@@ -213,6 +220,19 @@ public sealed class AnonymousTunnelOptions
 /// entitlement source, after an active beta entitlement and an active subscription. An account that has ANY beta entitlement row for Deploy, revoked ones
 /// included, never gets it: revoking a beta entitlement stays a way to cut an account off.
 /// </summary>
+public sealed class AdminOptions
+{
+    /// <summary>Comma-separated user ids, or a configuration array. Anything that is not a GUID is ignored (and reported at startup).</summary>
+    public string UserIds { get; set; } = "";
+
+    /// <summary>The administrator ids that parse as GUIDs.</summary>
+    public IReadOnlySet<Guid> ParsedUserIds() =>
+        UserIds.Split([',', ';', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(v => Guid.TryParse(v, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).ToHashSet();
+
+    public bool IsAdmin(Guid userId) => userId != Guid.Empty && ParsedUserIds().Contains(userId);
+}
+
 public sealed class DeployFreePreviewOptions
 {
     /// <summary>Off unless set to true (<c>Gateway:DeployFreePreview:Enabled</c>, from <c>DEPLOY_FREE_PREVIEW_ENABLED</c> in <c>deploy/.env</c>).</summary>
