@@ -95,6 +95,39 @@ The files array is sorted alphabetically by name. The manifest names files, neve
 URL from `https://awid.dev/releases`, the version and the file name, and require the manifest's checksum and size to
 agree with the `.sha256` file and the download.
 
+## Updating the CLI (`awid update`, from CLI 0.2.0)
+
+```
+awid update                      # install the newest stable release (latest.json)
+awid update --check              # only report the installed and the latest version
+awid update --version 0.2.0      # install that release (also an older one, or a prerelease asked for by name)
+```
+
+It reads the same public files as the installers (`https://awid.dev/releases`); no account, token, gateway or Deploy API is involved. `Awid.Cli/Update/`:
+
+1. **Installation method.** Only the self-contained single-file executable the installers put in place updates itself. A .NET tool install (`dotnet tool install -g Awid.Cli`) is
+   told to run `dotnet tool update --global Awid.Cli`; a copy under a package manager's folder (Homebrew, `/usr/bin`, Nix, Snap) to use that manager; a development build to
+   rebuild. `--check` works for all of them. An executable reached through a symbolic link is replaced at its real location (the link stays).
+2. **Platform.** `win-x64` (also on Windows 11 on ARM, through emulation), `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`; anything else is refused with the reason.
+3. **Release.** `latest.json` (a release marked prerelease is never installed from it) or `v/<version>/manifest.json`: schema 1, the version asked for, exactly one file
+   `awid-<version>-<rid>.<zip|tar.gz>` for this machine with a 64-hex SHA-256 and a plausible size. Every URL is built from the fixed base, the version and the file name.
+4. **Permissions first.** The executable's folder must be writable by this account; otherwise nothing is downloaded and the user is told to use the account that installed it.
+   An exclusive lock file in that folder (`.awid-update.lock`, removed afterwards) keeps two updates of one installation from interleaving. The manifest and checksum
+   requests time out after 30 seconds; the archive download after 10 minutes.
+5. **Download and verify** into a new temporary folder (removed whatever happens): the `.sha256` file must name the archive and agree with the manifest; the download may not
+   exceed the published size and must reach it exactly (an interrupted download is detected); its SHA-256 must match. Only then is the archive opened: it must hold exactly
+   one regular file, `awid.exe` or `awid`, at its root (no paths, links or other files).
+6. **First run, after verification only:** the extracted executable must report the expected version with `--version`. Nothing downloaded is executed before step 5 succeeds.
+7. **Replace.** The new executable is copied next to the current one (same folder, the current file's permissions, its hash checked again); the current one is renamed to
+   `awid.old` / `awid.exe.old` (a running executable can be renamed, also on Windows); the new one takes its name and must report the expected version in place. Any failure
+   from the rename on puts the previous executable back (and says so); if even that is impossible, the message names the backup to restore by hand. The previous version stays as
+   the `.old` file until the next update.
+
+**Signatures:** the releases carry no signatures yet (see "Integrity, and its limit"); the updater relies on the same checks as the installers. Signing (Authenticode, Apple
+notarization, or a detached signature over `manifest.json`) would be verified at step 5 once the release workflow produces it.
+
+Exit codes: `0` success (also "already up to date" and every `--check`), `1` error (nothing changed unless the message says otherwise), `2` usage.
+
 ## macOS Gatekeeper
 
 The macOS builds are unsigned. Gatekeeper will block the binary on first run with a message that awid cannot be
