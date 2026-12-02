@@ -229,7 +229,9 @@ public sealed class CustomDomainRoutingTests
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var server = Task.Run(async () => { using var c = await listener.AcceptTcpClientAsync(); c.Client.LingerState = new LingerOption(true, 0); });
+        // Reset the connection only after the client's hello has arrived: that way the connect has certainly completed and it is the HANDSHAKE that is refused. Resetting right
+        // after the accept races the client's connect on Linux, which then (correctly) reports the listener as unreachable.
+        var server = Task.Run(async () => { using var c = await listener.AcceptTcpClientAsync(); await c.GetStream().ReadAsync(new byte[1]); c.Client.LingerState = new LingerOption(true, 0); });
         var result = await CertificateProbe.ProbeAsync("shop.example.com", $"127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}", DateTimeOffset.UtcNow, TimeSpan.FromSeconds(5), default);
         await server;
         Assert.Equal("pending", result.Status);
