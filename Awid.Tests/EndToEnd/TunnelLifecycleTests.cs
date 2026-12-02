@@ -148,7 +148,8 @@ public sealed class TunnelLifecycleTests
     public async Task Local_application_offline_returns_502()
     {
         await using var gateway = await GatewayHost.StartAsync(TestTokens.GatewaySettings());
-        await using var tunnel = await RunningTunnel.StartAsync(gateway, new Uri($"http://127.0.0.1:{UnusedPort()}"));
+        using var closedPort = ReserveClosedPort();   // held for the whole test, so no parallel test can be given this port
+        await using var tunnel = await RunningTunnel.StartAsync(gateway, new Uri($"http://127.0.0.1:{((IPEndPoint)closedPort.LocalEndPoint!).Port}"));
         using var http = CreateHttp(gateway);
 
         using var response = await GetAsync(http, tunnel.Host, "/anything");
@@ -350,13 +351,15 @@ public sealed class TunnelLifecycleTests
         }
     }
 
-    private static int UnusedPort()
+    /// <summary>
+    /// A loopback port nothing listens on, and that nothing else can take while the caller holds the socket: it is bound but never listens, so connections to it are refused.
+    /// (Binding, reading the port and releasing it would leave a gap in which another test running in parallel could be given the same port.)
+    /// </summary>
+    private static Socket ReserveClosedPort()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        return socket;
     }
 
     private sealed class UnknownLengthStream(byte[] data) : MemoryStream(data)
