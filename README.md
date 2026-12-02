@@ -33,9 +33,9 @@ The whole platform is in this repository: the gateway and control plane (ASP.NET
 
 > **Status (2026-12-02):** early stage, run by its maintainer. What the repository's own records show:
 >
-> * **Running:** the maintainer's instance at `awid.dev` (the CLI's default gateway) on the single-VM setup in [`docs/staging.md`](docs/staging.md), and AWID Deploy on a separate VM with limited capacity ([`docs/deploy-operations.md`](docs/deploy-operations.md)).
+> * **Operated by the maintainer, availability not guaranteed:** an instance at `awid.dev` (the CLI's default gateway, and where the installers and CLI releases are served) on the single-VM setup in [`docs/staging.md`](docs/staging.md), and AWID Deploy on a separate VM with limited capacity ([`docs/deploy-operations.md`](docs/deploy-operations.md)). It is a single-maintainer deployment and can be offline; everything in this repository also works against a gateway you run yourself.
 > * **Sandbox only:** paid plans and online payment. The Paddle sandbox checkout, webhooks and plan limits were verified end to end locally; no real payment can be taken, a production gateway refuses Paddle sandbox settings and live credentials, and paid plans are not offered unless an administrator enables them.
-> * **Implemented but off by default, not verified with real use:** email verification and password reset (they need Azure Communication Services, see [`docs/deployment.md`](docs/deployment.md#email-optional)), the platform-managed container registry, the free preview of AWID Deploy, and custom domains.
+> * **Implemented but off by default, not verified with real use:** email verification and password reset (off in the shipped Compose stack; they need Azure Communication Services, see [`docs/deployment.md`](docs/deployment.md#email-optional)), the platform-managed container registry, the free preview of AWID Deploy, and custom domains.
 > * **Not verified on a real host:** the production stack in [`docs/deployment.md`](docs/deployment.md) (`deploy/docker-compose.yml`); CI builds and smoke-tests it.
 > * **Planned, not started:** deploying images from other registries (Docker Hub, GHCR and others). Until then a deployment's image must be in the platform registry under the owner's user id, which ordinary accounts cannot push to while the managed registry is off.
 >
@@ -149,6 +149,14 @@ Open that URL in Chrome, Edge or Firefox, or use curl; all three resolve `*.loca
    dotnet run --project Awid.Cli -- http 5019
    ```
 
+5. **Verify your email address, locally.** Creating an access token and reserving a subdomain need a verified email address, and a Development gateway sends no email (it only logs the recipient and subject, never the link). So the dashboard answers "Please verify your email address" until you mark your own account as verified in the development database:
+
+   ```powershell
+   docker compose -f docker-compose.dev.yml exec -e PGPASSWORD=mytunnel-dev postgres psql -h 127.0.0.1 -U mytunnel -d mytunnel -c "update users set email_verified_at = now() where email = 'you@example.com';"
+   ```
+
+   Use the address you registered with; the credentials are those of the development container. On a real deployment users verify through the emailed link instead ([email delivery](docs/deployment.md#email-optional)).
+
 In the dashboard (`/dashboard`) you can see live tunnels, create and revoke access tokens, reserve subdomains in projects, and view usage and security activity. The same app serves the public landing page at `/` and the user documentation at `/docs`. The CLI's browser-login page stays at `/activate`, and the dashboard's old addresses (`/tokens`, `/tunnels`, ...) redirect under `/dashboard`.
 
 ## Database setup and migrations
@@ -174,6 +182,8 @@ npm run build     # type-check (tsc -b) and production build into dashboard/dist
 In production the Docker image builds the dashboard and the gateway serves it (`DashboardPath`, default `wwwroot`).
 
 ## Installing the CLI
+
+The installers and the CLI releases are served from `awid.dev`, which the maintainer runs and which may be unavailable. If it is, build the CLI from source ([As a .NET tool, or from source](#as-a-net-tool-or-from-source)) and point it at your own gateway.
 
 ### Windows (no .NET needed)
 
@@ -457,6 +467,8 @@ Continuous integration (`.github/workflows/ci.yml`) runs on every push and pull 
 Release builds of the CLI come from a separate workflow, `.github/workflows/release.yml`, which runs only for `v*` tags (see [Releasing a new CLI version](#releasing-a-new-cli-version)).
 
 ## Documentation
+
+The [documentation index](docs/README.md) lists every document and separates the guides from the dated reports and design records.
 
 | Document | What it covers |
 |---|---|

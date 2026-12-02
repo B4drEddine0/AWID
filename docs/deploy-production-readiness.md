@@ -1,5 +1,7 @@
 # AWID Deploy — Production-Readiness Report (end of M1 Stage 1.5, repository-only)
 
+> **Dated report (2026-11-17).** A snapshot of the repository at the end of that stage. Later work, including what has since been carried out on the Deploy VM, is recorded in [deploy-operations.md](deploy-operations.md).
+
 Date: 2026-11-17. Scope: everything done in the repository during M1 Stages 1 to 1.5. **Nothing was installed, deployed or committed; no VM, Azure resource or credential was touched;
 the Tunnel VM was never contacted.**
 
@@ -19,7 +21,7 @@ none of the ten live gates (section 4) has been run on the Deploy VM. "Tests pas
 | Mutation set Stage 1.5 (`mutation15`, 44 mutants: adoption, recovery, image storage, pull scope, backup script) | 43/44 killed; the survivor is **equivalent** (adoption's "not stopping" check duplicates an earlier branch of the reconciler that already returns) |
 | Mutation testing found real defects/gaps this stage | a masked image-removal path (the fake engine hid a missing own check), a race between collection and a concurrent pull (fixed with a pull scope), a partial-dump case, a zero-interval spin |
 | M0 rule files | byte-identical (sha256 d4343e7f…d4beb / 69fa6641…d8918); M0 units and `m0-install-rules.sh` unchanged |
-| HEAD / commits | still `0f278f8`; nothing committed or pushed |
+| HEAD / commits | still `c7c89f2`; nothing committed or pushed |
 
 Not covered by any of the above: real Docker 29, real ACR, real systemd, real XFS quota, real Azure networking, real Let's Encrypt, real crash (kill -9 / reboot) behaviour, real monitoring.
 

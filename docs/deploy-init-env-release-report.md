@@ -1,5 +1,7 @@
 # Release report: `awid deploy init`, environment variables and build-time variables
 
+> **Dated report.** A snapshot taken when `awid deploy init` and environment variables were implemented. Statements such as "nothing is committed" describe that moment; for what shipped see the [changelog](../CHANGELOG.md).
+
 Status: implemented and verified **locally**. Nothing is committed, pushed, tagged, released or deployed; no Azure resource, VM or production database was touched. The real-platform acceptance test
 is yours: see [deploy-init-env-manual-test.md](deploy-init-env-manual-test.md).
 

@@ -1,13 +1,15 @@
 # AWID Deploy launch features: implementation report and acceptance tests
 
+> **Dated report (0.3.0 release candidate).** A snapshot of that stage: the pull request it mentions has since been merged, and the prices in the tables are those of the time (plans are now charged in US dollars, see [pricing-and-billing.md](pricing-and-billing.md)).
+
 ## Status and Git state (AWID 0.3.0 release candidate)
 
 * **Branch `feat/launch-0.3.0`**, opened as a pull request against `main` (not merged). It holds all of this work: Stop/Start, activity history, pricing and plans,
   administration, billing readiness, capacity guard, CLI `awid deploy stop|start` and `awid update`, docs, and the Deploy package version **0.3.0**. The CLI stays at
   **0.2.0** (its own version line; never published, latest CLI tag `v0.1.4`).
-* It is based on `main` = `4cbdf8a` (your 0.2.2 bump). **PR #2** (merged 2026-11-28 as `657612d`) contains none of this work: it held the init/env work and the CI fixes.
-* Nothing is merged, released or deployed; Azure, the VMs, `srrfrr-backoffice` and customer deployments are untouched. Registry issuance and the free preview stay off by default; no payment provider is integrated.
-* The five diagnostics-only files stay in `stash@{0}` (`9c1d2393`, "preserve local timeout diagnostics"), unmodified and not part of the branch.
+* It is based on `main` = `a2fdf04` (the 0.2.2 bump). **PR #2** (merged 2026-11-28 as `06a5525`) contains none of this work: it held the init/env work and the CI fixes.
+* Nothing is merged, released or deployed; Azure, the VMs and real tenants' deployments are untouched. Registry issuance and the free preview stay off by default; no payment provider is integrated.
+* Five diagnostics-only files (local timeout diagnostics) were kept out of the branch.
 
 ## 1. What was implemented
 
@@ -123,7 +125,7 @@ Found and fixed during the release review:
 * **Linux `ImdsTokenSourceTests` timing failure:** not a product defect. The test harness gave each IMDS request 3 s; on a loaded 2-CPU run one loopback answer took longer, the
   client correctly treated it as a timeout and retried, and the fake had already recorded that request (4 requests instead of the asserted 3). The harness's per-request
   timeouts are now 30 s (the two tests ABOUT timeouts set their own 100-150 ms), assertions unchanged, and a new test pins the mechanism (a late answer is retried and still counted).
-* A wording bug ("can be updateed") in the new "Deployment stopped" refusal.
+* A wording bug ("can be updateed", since fixed in `DeployEndpoints.OutcomeResultAsync`) in the new "Deployment stopped" refusal.
 
 Changed expectations, none weakened: `DeployApiNetworkTests` pins the package version `0.3.0`; three Gateway test files expect the larger Starter/Pro limits; two billing tests
 offer the paid plan explicitly (paid plans are off by default); one routes test waits 4 s (instead of 1 s) for the lazy landing chunk; the docs test's list of real CLI commands
@@ -131,7 +133,7 @@ includes `update` and `--check`.
 
 Not reproduced: one Windows full run had a registration answer HTTP 500 in `DeployUpdateThroughGatewayTests` (test setup); it passed in three isolated runs of that class and in
 the next full run; the server log of that moment was not captured. Earlier full runs also showed one-off load-dependent failures in existing tests (a `logs` timeout test, the IMDS
-test above). Pre-existing wording issue left as it is (not part of this release): `OutcomeResultAsync` builds "being updateed" in one message.
+test above). A wording issue that was left out of this release and has since been fixed: `OutcomeResultAsync` built "being updateed" in one message.
 
 ## 8. Remaining rollout steps (NOT executed; each needs your approval)
 
@@ -164,7 +166,7 @@ docker rm -f awid-accept-pg
 cd dashboard; npx tsc -b; npx vitest run; npm run build
 ```
 
-### Manual (your environment; a test account and a test deployment only, never `srrfrr-backoffice` or a customer deployment)
+### Manual (your environment; a test account and a test deployment only, never a real tenant's deployment)
 
 1. **Landing page**: "Pricing" scrolls to four plans at 0/49/149/399 DH with their limits; the paid ones say "Coming soon". At phone width: one column, no horizontal scroll.
 2. **Administrator**: with your id in `ADMIN_USER_IDS`, the sidebar shows **Administration**. A non-admin account sees "Not available" at `/admin`, and `GET /api/admin/overview` answers 404; a CLI token (`Authorization: Bearer`) on it answers 404.

@@ -1,7 +1,9 @@
 # AWID staging upgrade runbook (sslip.io-only staging → sslip.io + awid.dev)
 
+> **A maintainer's runbook** for upgrading one particular staging VM from the MyTunnel-era stack to AWID. It is kept as a worked example; adapt the names, paths and addresses to your own environment.
+
 Upgrades the existing Azure staging VM from the sslip.io-only MyTunnel staging stack to AWID with `awid.dev` and
-`*.awid.dev`, following `docs/staging.md`. Source of truth: the committed AWID code (commit `e352d78` or later on
+`*.awid.dev`, following `docs/staging.md`. Source of truth: the committed AWID code (commit `1a664ba` or later on
 `main`), in particular `deploy/docker-compose.yml`, `deploy/docker-compose.staging.yml`, `deploy/Caddyfile.staging`,
 `deploy/caddy-preflight.sh`, `deploy/caddy.Dockerfile` and `deploy/.env.staging.example`.
 
@@ -44,7 +46,7 @@ tracing prints expanded arguments, which would include the Cloudflare token in P
 
 * Compose project `name: mytunnel`; services `postgres`, `migrate` (profile `tools`), `gateway`, `caddy`; volumes
   `pgdata`, `caddy_data`, `caddy_config` → `mytunnel_pgdata`, `mytunnel_caddy_data`, `mytunnel_caddy_config`.
-* The `postgres` service definition and the database schema are unchanged since commit `64550c7`: the only EF Core
+* The `postgres` service definition and the database schema are unchanged since commit `7bcb8ec`: the only EF Core
   migration, `20261028161009_InitialControlPlane`, differs in its C# namespace only, so `migrate` applies nothing.
 * The dashboard cookie, its scheme and the Data Protection application name are unchanged, so sessions and access
   tokens stay valid.
@@ -62,7 +64,7 @@ tracing prints expanded arguments, which would include the Cloudflare token in P
 ### Assumptions (Phase 0 checks each one)
 
 * Ubuntu 24.04, Docker Engine with the Compose v2 plugin, your user in the `docker` group (else prefix `sudo`).
-* The repository is cloned at `~/MyTunnel`, on branch `main`, at the sslip.io-only staging commit (`64550c7` or
+* The repository is cloned at `~/MyTunnel`, on branch `main`, at the sslip.io-only staging commit (`7bcb8ec` or
   older), running with `deploy/docker-compose.staging.yml` and `deploy/.env.staging`.
 * `deploy/.env.staging` has `PUBLIC_DOMAIN=<ip>.sslip.io`, `ACME_CA=https://acme-v02.api.letsencrypt.org/directory`
   (production), and no `ANONYMOUS_TUNNELS_ENABLED=true`.
@@ -124,7 +126,7 @@ docker volume ls --filter name=mytunnel_
 docker inspect "$($C ps -q caddy)" | grep -E '"(Source|Destination)"'
 ```
 
-* Expect: remote `.../B4drEddine0/MyTunnel.git` or `.../B4drEddine0/AWID.git`; branch `main`; `64550c7` or older;
+* Expect: remote `.../B4drEddine0/MyTunnel.git` or `.../B4drEddine0/AWID.git`; branch `main`; `7bcb8ec` or older;
   `git status --short` prints nothing; `Docker Compose version v2.x`; project `mytunnel` running; `postgres`,
   `gateway` and `caddy` up; images `mytunnel-caddy`, `mytunnel-gateway`, `mytunnel-migrate`, `postgres:18`; volumes
   `mytunnel_caddy_config`, `mytunnel_caddy_data`, `mytunnel_pgdata`; a mount from `.../deploy/Caddyfile.staging` to
@@ -316,7 +318,7 @@ git rev-parse --short HEAD
 ls deploy/caddy-preflight.sh deploy/Caddyfile.staging deploy/docker-compose.staging.yml deploy/.env.staging.example
 ```
 
-* Expect: `origin/main` at `e352d78` or a later commit you reviewed; the merge fast-forwards; the four files exist.
+* Expect: `origin/main` at `1a664ba` or a later commit you reviewed; the merge fast-forwards; the four files exist.
 * Stop if: `--ff-only` refuses (diverged history). See [R1](#r1--failure-before-phase-5-no-downtime).
 
 **MODIFY** — environment and token file (the block from `docs/staging.md`, step 1, unchanged). On this VM,
@@ -631,7 +633,7 @@ name (for example `203-0-113-10.sslip.io`) and `<VM-IP>` with the VM's IP. The f
 **Terminal 1** — sample local app on port 5019 (leave it running):
 
 ```powershell
-Set-Location C:\Users\b.massaalkhayr\Projects\MyTunnel
+Set-Location C:\path\to\your\AWID\checkout
 dotnet run --project Awid.LocalServer --no-launch-profile -- --urls http://localhost:5019
 ```
 
@@ -640,7 +642,7 @@ dotnet run --project Awid.LocalServer --no-launch-profile -- --urls http://local
 **Terminal 2** — new CLI, gateway awid.dev, reserved-style subdomain (leave `http` running):
 
 ```powershell
-Set-Location C:\Users\b.massaalkhayr\Projects\MyTunnel
+Set-Location C:\path\to\your\AWID\checkout
 dotnet run --project Awid.Cli -- config set gateway https://awid.dev
 dotnet run --project Awid.Cli -- status
 dotnet run --project Awid.Cli -- http 5019 --subdomain demo
@@ -680,12 +682,12 @@ dotnet run --project Awid.Cli -- http 5019 --anonymous
 * Expect: `This gateway requires an account. Run 'awid login' first.` (anonymous tunnels remain disabled).
 
 **Terminal 2** — old CLI (the pre-rebrand `MyTunnel.Cli` from the commit the VM ran) through the sslip.io gateway.
-Use the commit printed by `cat "$B/old-commit"` on the VM if it is not `64550c7`. This adds a local Git worktree on
+Use the commit printed by `cat "$B/old-commit"` on the VM if it is not `7bcb8ec`. This adds a local Git worktree on
 your PC only:
 
 ```powershell
-Set-Location C:\Users\b.massaalkhayr\Projects\MyTunnel
-git worktree add ..\mytunnel-old 64550c7
+Set-Location C:\path\to\your\AWID\checkout
+git worktree add ..\mytunnel-old 7bcb8ec
 dotnet run --project ..\mytunnel-old\MyTunnel.Cli -- status --gateway 'https://<sslip>'
 dotnet run --project ..\mytunnel-old\MyTunnel.Cli -- http 5019 --subdomain test --gateway 'https://<sslip>'
 ```
@@ -698,7 +700,7 @@ dotnet run --project ..\mytunnel-old\MyTunnel.Cli -- http 5019 --subdomain test 
 Clean up when done (Ctrl-C the tunnel and the sample app first):
 
 ```powershell
-Set-Location C:\Users\b.massaalkhayr\Projects\MyTunnel
+Set-Location C:\path\to\your\AWID\checkout
 git worktree remove ..\mytunnel-old
 ```
 

@@ -1,0 +1,14 @@
+# Configuration for gitleaks (https://github.com/gitleaks/gitleaks). It silences only three known placeholder values that look like credentials;
+# a real secret anywhere, including in the same files, is still reported.
+title = "AWID gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake values: a test fixture, an example-file placeholder and a CI-only placeholder"
+regexes = [
+  '''^sk_live_SUPERSECRET$''',                       # Awid.Tests/Cli/Init/ProjectDetectionTests.cs: a fake .env used to test that credential-looking names are secret
+  '''^REPLACE-WITH-[A-Z0-9-]+$''',                  # deploy-vm/*.env.example placeholders
+  '''^ci_placeholder_not_a_real_token_0+$''',       # .github/workflows/ci.yml: a CI-only value, not a token
+]

@@ -1,5 +1,7 @@
 # AWID Deploy — Architecture Proposal
 
+> **Historical design proposal (2026-11-10, revised 2026-11-11).** Written before AWID Deploy was built; the implemented system differs in places and the status line below describes the proposal, not the platform. For the current design read [architecture.md](architecture.md) and [deploy-operations.md](deploy-operations.md).
+
 **Date:** 2026-11-10
 **Revised:** 2026-11-11 (second technical correction pass)
 **Status:** Proposal — no code changes, no infrastructure provisioned

@@ -1,6 +1,8 @@
 # AWID Security Audit — Traceability Report
 
-**Audit source:** External security assessment (findings referenced in commit `11fa128` and `04fe4c8`)  
+> **Dated report (2026-11-10).** A traceability report for one security assessment, kept as a record. It does not cover later features; the current security model is in [architecture.md](architecture.md).
+
+**Audit source:** External security assessment (findings referenced in commit `c4d509b` and `1e1f338`)\
 **Report date:** 2026-11-10  
 **Compiler:** Derived from commit bodies, codebase inspection, and test evidence  
 **Scope:** AWID gateway, control plane, CLI, and dashboard
@@ -28,7 +30,7 @@ The original audit document is not present in the repository. Finding subjects f
 |-------|-------|
 | **Severity** | Medium |
 | **Status** | VERIFIED |
-| **Remediation commit** | `11fa128` |
+| **Remediation commit** | `c4d509b` |
 
 **Description:** The gateway accepted requests whose `Host` header did not match the configured public domain or any registered tunnel subdomain. A request with a foreign authority could reach internal API endpoints or receive application responses that implicitly confirm the host is valid.
 
@@ -81,7 +83,7 @@ No reference to AWID-03 exists in any commit message, code comment, source file,
 |-------|-------|
 | **Severity** | Low |
 | **Status** | VERIFIED |
-| **Remediation commit** | `11fa128` |
+| **Remediation commit** | `c4d509b` |
 
 **Description:** When a browser visits a tunnel subdomain that has no registered tunnel (or is not yet connected), the gateway returns a 404 error response. If this response omits `Strict-Transport-Security`, the browser may subsequently allow HTTP fallback to the same origin, defeating HSTS enforcement for the tunnel visitor. Similarly, 421 responses from `HostValidationMiddleware` for foreign hosts must carry HSTS to prevent retry over HTTP.
 
@@ -106,7 +108,7 @@ The main security-header middleware (`GatewayApplication.cs` lines 154–173) ad
 |-------|-------|
 | **Severity** | Medium |
 | **Status** | VERIFIED |
-| **Remediation commit** | `11fa128` |
+| **Remediation commit** | `c4d509b` |
 
 **Description:** Without a blocklist of reserved subdomain names, users could register tunnels (or control-plane subdomain reservations) under names like `api`, `admin`, `auth`, or `mail`, impersonating gateway infrastructure or receiving traffic intended for first-party services.
 
@@ -150,7 +152,7 @@ No reference to AWID-06 exists in any commit message, code comment, source file,
 |-------|-------|
 | **Severity** | Low |
 | **Status** | VERIFIED |
-| **Remediation commit** | `c56ce7f` |
+| **Remediation commit** | `21b1870` |
 
 **Description:** The `MapFallback` SPA handler served `index.html` for any unmatched path, including sub-paths of the health-check endpoints such as `/health/ready` and `/ready/unknown`. A monitoring probe or Caddy health check hitting `/health/ready` would receive HTTP 200 with `text/html` rather than 404, potentially causing false-positive health reports. The `/health` and `/ready` endpoints themselves were unaffected because `MapGet` matches them first; only sub-paths were broken.
 
@@ -178,7 +180,7 @@ Exact paths `/health` and `/ready` continue to match their `MapGet` handlers fir
 |-------|-------|
 | **Severity** | Low |
 | **Status** | VERIFIED |
-| **Remediation commit** | `11fa128` |
+| **Remediation commit** | `c4d509b` |
 
 **Description:** Gateway responses lacked several defence-in-depth security headers beyond the basic CSP and `X-Content-Type-Options`. Missing headers included `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, and `Permissions-Policy`.
 
@@ -215,7 +217,7 @@ These headers are set before the response body is written and are present on all
 |-------|-------|
 | **Severity** | Medium |
 | **Status** | VERIFIED |
-| **Remediation commit** | `11fa128` |
+| **Remediation commit** | `c4d509b` |
 
 **Description:** Authentication endpoints lacked per-IP rate limiting, allowing unlimited brute-force or credential-stuffing attempts. A fixed-window limiter would also allow burst attacks at window boundaries.
 
@@ -263,7 +265,7 @@ No reference to AWID-10 exists in any commit message, code comment, source file,
 |-------|-------|
 | **Severity** | Informational |
 | **Status** | VERIFIED |
-| **Remediation commit** | `11fa128` |
+| **Remediation commit** | `c4d509b` |
 
 **Description:** The gateway had no `/.well-known/security.txt` file, contrary to RFC 9116 which requires a security contact disclosure for responsible vulnerability reporting.
 
@@ -288,7 +290,7 @@ The endpoint is registered before `MapFallback`, so it always returns the real r
 |-------|-------|
 | **Severity** | Low |
 | **Status** | VERIFIED |
-| **Remediation commit** | `11fa128` |
+| **Remediation commit** | `c4d509b` |
 
 **Description:** No minimum password length was enforced, allowing accounts to be registered with trivially short passwords that are easily brute-forced or guessed.
 
@@ -319,7 +321,7 @@ The same `MinPasswordLength` threshold is enforced in `PasswordResetService.Conf
 |-------|-------|
 | **Type** | Defence-in-depth control (not a numbered finding) |
 | **Status** | VERIFIED |
-| **Implementation commit** | `04fe4c8` |
+| **Implementation commit** | `1e1f338` |
 
 Turnstile CAPTCHA protects the registration and login endpoints against automated credential-stuffing and account-creation abuse. Backend validation rejects requests with missing or invalid Turnstile tokens when `ControlPlane:TurnstileSecretKey` is configured. Paired key validation at startup (via `OptionsValidationException`) prevents misconfiguration where a site key from one Turnstile widget is used with the secret key from another.
 

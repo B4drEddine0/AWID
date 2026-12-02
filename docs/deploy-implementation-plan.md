@@ -1,5 +1,7 @@
 # AWID Deploy — End-to-End Implementation Plan
 
+> **Historical implementation plan (2026-11-11).** Written before the work was done; the status line below describes the plan, not the platform. For what exists now read [architecture.md](architecture.md), [deploy-operations.md](deploy-operations.md) and the [changelog](../CHANGELOG.md).
+
 **Date:** 2026-11-11
 **Status:** Plan — no code changes, no infrastructure provisioned
 **Reference:** `docs/deploy-architecture.md` (architecture proposal, revised 2026-11-11)

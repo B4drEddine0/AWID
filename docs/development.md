@@ -50,6 +50,8 @@ The database and role are called `mytunnel` because that was the project's name 
 
 Register in the dashboard, then `awid login` approves a short code in the browser. Both are described in the [README](../README.md#full-local-stack-accounts-dashboard-browser-login).
 
+**Creating access tokens and reserving subdomains need a verified email address.** A Development gateway does not send email and never logs the verification link, so mark your own account as verified in the development database (the exact command is step 5 of the README's local stack). Without that, the API answers `403` with code `EMAIL_NOT_VERIFIED`.
+
 ### The dashboard
 
 ```powershell
@@ -130,6 +132,7 @@ Notes:
 * **Port 5018 or 5173 is in use.** Another gateway or dev server is running; stop it, or change the port in `Awid.Gateway/Properties/launchSettings.json` and set `AWID_GATEWAY` accordingly.
 * **The CLI cannot reach `https://awid.dev`.** For local work set `AWID_GATEWAY=http://localhost:5018` (the CLI only allows plain `http://` for loopback gateways).
 * **The gateway fails at startup with a database error.** `ConnectionStrings:Awid` is unset or the database is not running. Without it the gateway runs tunnels only; with it, in Development, it creates and migrates the schema.
+* **"Please verify your email address" (HTTP 403, `EMAIL_NOT_VERIFIED`) when creating a token.** Expected on a local gateway until you mark the account as verified in the development database; see above.
 * **PostgreSQL tests are all "skipped".** `AWID_TEST_POSTGRES` is not set in the shell that runs `dotnet test`.
 * **`npm ci` complains about the Node version.** Use Node.js 24 or later.
 * **A Compose command fails on a missing variable.** Export the placeholders listed above; `deploy/.env.example` documents every variable.

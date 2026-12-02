@@ -28,7 +28,7 @@ How the environment variables get there depends on where the service runs:
 | The old `Gateway:AllowAnonymousTunnels` flag | on | startup fails if set |
 | Dashboard URL for emails | not required | `ControlPlane:DashboardUrl` is required (startup fails without it) |
 | Paddle (sandbox) settings | accepted | **any** `Billing:Paddle` setting stops the gateway; live (`live_…`) credentials stop it everywhere |
-| Email | disabled | disabled unless `Email:Enabled`; then a connection string and sender address are required |
+| Email | a development sender writes the messages to the log unless Azure Communication Services is configured | the option's own default is **on**, and outside Development the gateway refuses to start unless `Email__Enabled=false` or a connection string and sender address are set; `deploy/docker-compose.yml` sets `EMAIL_ENABLED` to `false` unless you change it |
 
 ## Safe defaults: what is off until an operator turns it on
 
@@ -40,7 +40,7 @@ How the environment variables get there depends on where the service runs:
 | Managed container registry | `Gateway:Registry:Enabled` (`REGISTRY_ENABLED`) | off |
 | Custom domains | `Deploy:CustomDomains:Enabled` **and** an expected IPv4 address | off |
 | Administrators | `Gateway:Admin:UserIds` (`ADMIN_USER_IDS`) | empty: nobody; `/api/admin/*` answers 404 |
-| Email verification and password reset | `Email:Enabled` (`EMAIL_ENABLED`) | off |
+| Email verification and password reset | `Email:Enabled` (`EMAIL_ENABLED`) | off in `deploy/docker-compose.yml`. Run the gateway some other way in production and you must set `Email__Enabled=false` or configure delivery, because the option defaults to on |
 | Paid plans | an administrator offers them; the payment provider needs sandbox settings | not offered; no real payment can be taken |
 | Cloudflare Turnstile | both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` | off |
 
