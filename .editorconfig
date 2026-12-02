@@ -1,0 +1,28 @@
+# EditorConfig: https://editorconfig.org
+# Line endings are handled by .gitattributes, not here.
+root = true
+
+[*]
+charset = utf-8
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{cs,csx}]
+indent_style = space
+indent_size = 4
+
+[*.{csproj,props,targets,slnx,xml,resx,json,jsonc,yml,yaml}]
+indent_style = space
+indent_size = 2
+
+[*.{ts,tsx,js,jsx,mjs,cjs,css,html}]
+indent_style = space
+indent_size = 2
+
+# Caddyfiles are indented with tabs throughout.
+[{Caddyfile,Caddyfile.*,deploy/Caddyfile*,deploy-vm/Caddyfile}]
+indent_style = tab
+
+# Markdown uses trailing double spaces for line breaks in places.
+[*.md]
+trim_trailing_whitespace = false

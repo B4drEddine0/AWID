@@ -1,36 +1,77 @@
 # AWID
 
-AWID is a developer tunneling platform. It exposes a local HTTP application through a public URL, without opening inbound ports. The `awid` CLI opens an outbound WebSocket to the gateway. The gateway routes requests for `https://<subdomain>.<your-domain>` through that connection to your local app and streams the response back.
+[![CI](https://github.com/B4drEddine0/AWID/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/B4drEddine0/AWID/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-AWID also includes:
+**AWID is an open-source developer platform with two products that share one account, one dashboard and one command-line tool.**
 
-* **Accounts and a dashboard:** stable subdomains reserved in projects, access tokens for CI, browser login for the CLI, usage and security activity.
-* **AWID Deploy:** runs a container image as a deployment with its own address, managed from the CLI and the dashboard (create, update in place with automatic rollback, environment variables, logs, stop, start, restart, delete).
-* **Plans and billing:** Free, Starter, Pro and Business plans with enforced limits, and online payment through Paddle, so far in Paddle's **sandbox only**.
+* **AWID Tunnel** exposes a local HTTP application through a public URL without opening inbound ports. The `awid` CLI opens an outbound WebSocket to the gateway, and the gateway routes requests for `https://<subdomain>.<your-domain>` through that connection to `localhost:<port>`.
+* **AWID Deploy** runs a container image as a *deployment* with its own address (`https://<name>.awid.tech` on the maintainer's instance), managed from the CLI and the dashboard.
 
-> **Status (2026-11-30):** early stage, run by its maintainer. What the repository's own records show:
+The whole platform is in this repository: the gateway and control plane (ASP.NET Core), the Deploy API and runtime manager, the CLI, the web dashboard, the deployment files and the tests.
+
+## Features
+
+**Tunnels**
+
+* Requests are multiplexed over one WebSocket with per-stream flow control and bounded buffers ([protocol](docs/protocol.md)). The gateway never opens a connection to your machine, and the CLI only talks to the local port you gave it.
+* Stable subdomains reserved in projects, access tokens for CI, browser login for the CLI (device-code flow), and usage and security activity per account.
+* Temporary anonymous tunnels, **off unless the operator enables them**, with per-network limits ([limits and security](#anonymous-tunnels-limits-and-security)).
+
+**AWID Deploy**
+
+* `awid deploy init` recognises a project (Next.js, Node.js, Vite, Angular, ASP.NET Core, FastAPI, Flask, Django, Go, Spring Boot, Laravel, Rails and others) and writes `awid.toml`, a non-root `Dockerfile` and a `.dockerignore`; `awid deploy push` builds, pushes and deploys.
+* Updates replace the same deployment in place and roll back automatically if the new version does not start or does not answer its health path. Environment variables are secret or plain, encrypted at rest, and never read back. Logs, stop, start, restart and delete.
+* Plans with enforced limits, an administration dashboard for operators, and **custom domains** (an extra host name for a deployment; **off until an operator enables them**, see [docs/custom-domains.md](docs/custom-domains.md)).
+
+**Accounts, billing and administration**
+
+* Server-side sessions, hashed access tokens, optional email verification and password reset, optional Cloudflare Turnstile on browser login.
+* Free, Starter, Pro and Business plans and online payment through Paddle, **in Paddle's sandbox only** ([docs/paddle-sandbox.md](docs/paddle-sandbox.md), [docs/pricing-and-billing.md](docs/pricing-and-billing.md)).
+
+## Project status
+
+> **Status (2026-12-02):** early stage, run by its maintainer. What the repository's own records show:
 >
-> * **Running:** the maintainer's instance at `awid.dev` (the CLI's default gateway) on the single-VM setup in [`docs/staging.md`](docs/staging.md), and AWID Deploy on a separate VM with limited capacity ([`docs/deploy-operations.md`](docs/deploy-operations.md)). Published CLI releases: 0.1.0 to 0.1.4. CLI 0.2.0 (the `awid deploy` commands and `awid update`) is prepared in this repository but not yet released.
-> * **Sandbox only:** paid plans and online payment. The Paddle sandbox checkout, webhooks and plan limits were verified end to end locally; no real payment can be taken, a production gateway refuses Paddle settings, and paid plans are not offered unless an administrator enables them ([`docs/pricing-and-billing.md`](docs/pricing-and-billing.md)).
-> * **Implemented but off by default, not verified with real use:** email verification and password reset (they need Azure Communication Services, see [`docs/deployment.md`](docs/deployment.md#email-optional)), and the platform-managed container registry.
+> * **Running:** the maintainer's instance at `awid.dev` (the CLI's default gateway) on the single-VM setup in [`docs/staging.md`](docs/staging.md), and AWID Deploy on a separate VM with limited capacity ([`docs/deploy-operations.md`](docs/deploy-operations.md)).
+> * **Sandbox only:** paid plans and online payment. The Paddle sandbox checkout, webhooks and plan limits were verified end to end locally; no real payment can be taken, a production gateway refuses Paddle sandbox settings and live credentials, and paid plans are not offered unless an administrator enables them.
+> * **Implemented but off by default, not verified with real use:** email verification and password reset (they need Azure Communication Services, see [`docs/deployment.md`](docs/deployment.md#email-optional)), the platform-managed container registry, the free preview of AWID Deploy, and custom domains.
 > * **Not verified on a real host:** the production stack in [`docs/deployment.md`](docs/deployment.md) (`deploy/docker-compose.yml`); CI builds and smoke-tests it.
 > * **Planned, not started:** deploying images from other registries (Docker Hub, GHCR and others). Until then a deployment's image must be in the platform registry under the owner's user id, which ordinary accounts cannot push to while the managed registry is off.
 >
-> See [`docs/release-checklist.md`](docs/release-checklist.md).
+> See [`docs/release-checklist.md`](docs/release-checklist.md). No CLI release newer than 0.1.4 has been published yet; 0.2.0 (with AWID Deploy) is prepared but unreleased, see the [changelog](CHANGELOG.md).
 
 > **Coming from MyTunnel?** AWID is the new name of MyTunnel. Your settings, sign-in and `MYTUNNEL_*` variables keep working; see [`docs/migrating-from-mytunnel.md`](docs/migrating-from-mytunnel.md).
 
-## Project and maintainer
+## Architecture at a glance
 
-AWID is owned and maintained by **Badr Eddine Massaalkhayr** ([B4drEddine0](https://github.com/B4drEddine0) on GitHub). The source is at
-[github.com/B4drEddine0/AWID](https://github.com/B4drEddine0/AWID).
+```
+ awid CLI ──── WebSocket (/tunnel) ───┐
+ visitors ──── https://<name>.<domain>┼──▶  Gateway  (ASP.NET Core, one process)
+ browser  ──── dashboard and /api ────┘     ├─ tunnel registry and Host-based routing
+                                            ├─ control plane: accounts, tokens, projects, usage, billing  ──▶ PostgreSQL
+                                            └─ /api/deploy/*  (proxy, service token) ─────────┐
+                                                                                              ▼
+                                         AWID Deploy VM (separate machine, never the gateway's)
+                                            Caddy (TLS, routes) ◀── Runtime Manager ──▶ Docker (one container per deployment)
+                                                                          ▲  Unix socket
+                                                      Deploy API ─────────┘ ──▶ PostgreSQL (deployments, encrypted env)
+```
 
-AWID is licensed under the [Apache License 2.0](LICENSE); see also [`NOTICE`](NOTICE). Third-party components keep their own licenses and are listed in
-`NOTICE`: the Impeccable design-skill instructions in `.claude/skills/impeccable/` (Apache 2.0, see that folder's `LICENSE`, `NOTICE.md` and `PROVENANCE.md`)
-and the self-hosted fonts in `dashboard/src/assets/fonts/` (SIL Open Font License 1.1, see `OFL.txt`).
+The control plane runs inside the gateway process (a modular monolith), so a revoked token disconnects its tunnels immediately and there is no broker to operate. AWID Deploy runs on a separate machine so that user workloads never share a process, container or failure domain with the tunnel gateway. Details, trust boundaries and the threat model are in [docs/architecture.md](docs/architecture.md).
 
-* Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
-* Security problems: report them privately as described in [`SECURITY.md`](SECURITY.md), never in a public issue.
+## Technology stack
+
+| Area | Technology |
+|---|---|
+| Gateway, control plane, Deploy API, runtime manager, CLI | .NET 10, ASP.NET Core, WebSockets |
+| Persistence | PostgreSQL with Entity Framework Core (Npgsql); CI runs PostgreSQL 18 |
+| Dashboard and website | React, TypeScript, Vite; tests with Vitest |
+| Edge and TLS | Caddy 2 (automatic HTTPS, wildcard certificates by DNS challenge on Cloudflare) |
+| Containers | Docker and Docker Compose; tenant containers run under Docker on the Deploy VM |
+| Payments (sandbox only) | Paddle |
+| Optional services | Azure Communication Services (email), Azure Container Registry (managed registry), Cloudflare Turnstile |
+| Tests and CI | xUnit, Vitest, GitHub Actions |
 
 ## Repository layout
 
@@ -48,13 +89,16 @@ and the self-hosted fonts in `dashboard/src/assets/fonts/` (SIL Open Font Licens
 | `Awid.Tests/` | Unit, protocol-abuse, end-to-end and PostgreSQL integration tests |
 | `deploy/`, `Dockerfile` | Gateway stack: Caddy (TLS) → gateway → PostgreSQL, for production and staging |
 | `deploy-vm/` | Host files of the AWID Deploy VM: services, firewall, backups, packaging |
+| `install.ps1`, `install.sh` | The CLI installers served from `awid.dev` (see [Installing the CLI](#installing-the-cli)) |
+| `.claude/skills/impeccable/`, `.impeccable/` | Vendored third-party design guidance used with AI coding tools while building the UI. Not part of the product; Apache 2.0, see `NOTICE` |
 | `docs/` | [protocol](docs/protocol.md), [architecture & threat model](docs/architecture.md), [deployment](docs/deployment.md), [staging without a domain](docs/staging.md), [release checklist](docs/release-checklist.md), [registry credentials runbook](docs/registry-operations.md) |
 
 ## Prerequisites
 
 * .NET SDK 10.0.302+
 * Node.js 24+ (dashboard only)
-* PostgreSQL 16+ (accounts, tokens and dashboard only; the tunnel itself runs without it)
+* PostgreSQL for accounts, tokens, billing and the dashboard (the tunnel itself runs without it); the tests and `docker-compose.dev.yml` use PostgreSQL 18
+* Docker (optional): the development database, the container tests and the deployment checks
 
 ## Quick start: tunnels only, no database
 
@@ -106,6 +150,28 @@ Open that URL in Chrome, Edge or Firefox, or use curl; all three resolve `*.loca
    ```
 
 In the dashboard (`/dashboard`) you can see live tunnels, create and revoke access tokens, reserve subdomains in projects, and view usage and security activity. The same app serves the public landing page at `/` and the user documentation at `/docs`. The CLI's browser-login page stays at `/activate`, and the dashboard's old addresses (`/tokens`, `/tunnels`, ...) redirect under `/dashboard`.
+
+## Database setup and migrations
+
+The tunnel itself needs no database. Accounts, tokens, projects, usage and billing live in PostgreSQL, through EF Core migrations in `Awid.ControlPlane/Data/Migrations`.
+
+* **Local development:** start the development database with `docker compose -f docker-compose.dev.yml up -d` (PostgreSQL 18 on `127.0.0.1:5432`, development credentials only), set the connection string with `dotnet user-secrets` as shown above, and run the gateway in Development: it applies pending migrations on startup (`Database:MigrateOnStartup` is `true` in Development).
+* **Production:** migrations are an explicit step and `Database__MigrateOnStartup` stays `false`. The Docker image has a `migrations` target that builds a self-contained, idempotent migration bundle; the Compose stack runs it with `docker compose -f deploy/docker-compose.yml run --rm migrate` (see [docs/deployment.md](docs/deployment.md), "Build, migrate, start"). Back up the database before a release that carries a migration.
+* **AWID Deploy** has its own PostgreSQL database on the Deploy VM, separate from the gateway's. The Deploy API applies its own migrations (`Awid.Deploy/Data/Migrations`) when it starts.
+
+## Dashboard development
+
+The dashboard, the public website at `/` and the user documentation at `/docs` are one React + TypeScript app in `dashboard/`.
+
+```powershell
+cd dashboard
+npm ci
+npm run dev       # http://localhost:5173, proxies /api to the gateway (AWID_GATEWAY, default http://localhost:5018)
+npm test          # Vitest
+npm run build     # type-check (tsc -b) and production build into dashboard/dist
+```
+
+In production the Docker image builds the dashboard and the gateway serves it (`DashboardPath`, default `wwwroot`).
 
 ## Installing the CLI
 
@@ -278,7 +344,38 @@ awid deploy init [--name <name>] [--tech <name>] [--print] | push [--tag <tag>] 
   CLIs older than 0.2.0 have no `awid update`: run the installer once.
 * `awid deploy` manages container deployments (AWID Deploy). `awid deploy --help` lists every option; the website documents it at `/docs/deploy`. The image must be pinned by digest and live under your own user ID in the platform registry. `awid deploy push` builds, pushes and deploys from `awid.toml`; `awid deploy stop` stops a deployment without deleting it (its configuration, environment variables and address are kept) and `awid deploy start` runs it again; `delete` removes it for good. The first push creates the deployment, later ones update the same one in place (a brief interruption; the previous version is restored if the new one cannot start or is not healthy within 45 seconds). `awid deploy push` uses a short-lived registry credential the platform issues; where it issues none (`awid deploy registry status` says so), it uses your own `docker login`.
 
+## AWID Deploy from the CLI
+
+AWID Deploy needs a gateway with the Deploy integration switched on, and an account on it. Whether the maintainer's instance accepts new deployments depends on its current capacity and plans; see [Project status](#project-status). The commands below are the ones `awid deploy --help` lists:
+
+```powershell
+awid login
+awid deploy init                 # detects the project; writes awid.toml, Dockerfile and .dockerignore (only creates files)
+awid deploy push                 # builds for linux/amd64, pushes the image and creates or updates the deployment
+awid deploy list
+awid deploy status
+awid deploy logs <id> --tail 100
+awid deploy env set NAME         # runtime variables; values come from a hidden prompt, --stdin, --from-env or --from-file
+awid deploy stop                 # keeps the configuration, address and history; `start` runs it again
+awid deploy domains add app.example.com   # custom domains: only where an operator has enabled them
+```
+
+Use [`docs/deployment.md`](docs/deployment.md) and [`docs/deploy-operations.md`](docs/deploy-operations.md) to run the platform yourself. The Deploy VM setup is in [`docs/deploy-vm-setup.md`](docs/deploy-vm-setup.md).
+
+## Docker
+
+```powershell
+docker build -t awid-gateway .                              # gateway, control-plane API and dashboard in one image
+docker build --target migrations -t awid-migrate .          # the one-shot migration bundle
+docker compose -f docker-compose.dev.yml up -d              # local PostgreSQL only, for development
+docker compose -f deploy/docker-compose.yml --profile tools config --quiet   # validate the production stack file (needs the variables of deploy/.env.example)
+```
+
+The production stack (Caddy for TLS, the gateway, PostgreSQL and the migration job) is `deploy/docker-compose.yml`; [`docs/deployment.md`](docs/deployment.md) describes it, and [`docs/staging.md`](docs/staging.md) shows a staging setup without a domain. That stack is built and smoke-tested in CI but has **not** been verified on a real host with DNS and TLS.
+
 ## Gateway configuration
+
+The complete reference, including the Deploy API, the runtime manager and the Compose variables, is [docs/configuration.md](docs/configuration.md).
 
 Settings are under `Gateway:` (environment variables use the form `Gateway__Name`).
 
@@ -340,7 +437,7 @@ What remains your risk as an operator (details in `docs/architecture.md`):
 * Runtime blocks and the subdomain quarantine are lost on restart.
 * There is no content scanning or abuse-report form.
 
-## Tests
+## Tests and continuous integration
 
 ```powershell
 dotnet test Awid.slnx                         # PostgreSQL tests are skipped (reported as skipped)
@@ -358,3 +455,41 @@ Continuous integration (`.github/workflows/ci.yml`) runs on every push and pull 
 * A deployment check: builds the Docker images, validates the Compose file and Caddyfile, migrates an empty database and smoke-tests the gateway container.
 
 Release builds of the CLI come from a separate workflow, `.github/workflows/release.yml`, which runs only for `v*` tags (see [Releasing a new CLI version](#releasing-a-new-cli-version)).
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | System overview, components, data flows, trust boundaries, threat model, known limitations |
+| [docs/development.md](docs/development.md) | Setting up a development machine, building, testing, troubleshooting |
+| [docs/configuration.md](docs/configuration.md) | Settings and environment variables of the gateway, Deploy API and runtime manager |
+| [docs/deployment.md](docs/deployment.md) | Running the gateway stack; what is verified and what is only documented |
+| [docs/deploy-vm-setup.md](docs/deploy-vm-setup.md), [docs/deploy-operations.md](docs/deploy-operations.md) | Provisioning and operating the AWID Deploy VM |
+| [docs/protocol.md](docs/protocol.md) | The tunnel wire protocol |
+| [docs/custom-domains.md](docs/custom-domains.md), [docs/pricing-and-billing.md](docs/pricing-and-billing.md), [docs/paddle-sandbox.md](docs/paddle-sandbox.md), [docs/admin-dashboard.md](docs/admin-dashboard.md) | Product areas |
+
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md); never in a public issue. The security model and its known limitations are in [docs/architecture.md](docs/architecture.md).
+
+## Contributing
+
+Contributions are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Open an issue to agree on larger changes before writing code.
+
+## Roadmap
+
+What the repository's records say is open, in no particular order and without dates:
+
+* Verify the production stack on a real host with DNS and TLS, and publish a CLI release that contains AWID Deploy (0.2.0).
+* Enable and verify, with real use, what is implemented but off by default: email delivery, the managed registry, the free preview of AWID Deploy and custom domains (each has prerequisites in its document).
+* Move online payment from Paddle's sandbox to production, which needs a separate, deliberate step and is not done.
+* Deploy images from registries other than the platform's own (planned, not started).
+
+## Maintainer, license and third-party notices
+
+AWID is owned and maintained by **Badr Eddine Massaalkhayr** ([B4drEddine0](https://github.com/B4drEddine0) on GitHub). The source is at
+[github.com/B4drEddine0/AWID](https://github.com/B4drEddine0/AWID).
+
+AWID is licensed under the [Apache License 2.0](LICENSE); see also [`NOTICE`](NOTICE). Third-party components keep their own licenses and are listed in
+`NOTICE`: the Impeccable design-skill instructions in `.claude/skills/impeccable/` (Apache 2.0, see that folder's `LICENSE`, `NOTICE.md` and `PROVENANCE.md`)
+and the self-hosted fonts in `dashboard/src/assets/fonts/` (SIL Open Font License 1.1, see `OFL.txt`).

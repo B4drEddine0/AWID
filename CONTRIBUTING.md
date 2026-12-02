@@ -14,11 +14,13 @@ Prerequisites (also listed in [README.md](README.md#prerequisites)):
 
 * .NET SDK 10.0.302 or later
 * Node.js 24 or later, for the dashboard
-* PostgreSQL 16 or later, or Docker to run it (`docker compose -f docker-compose.dev.yml up -d`), for accounts, the
-  dashboard and the database tests
+* PostgreSQL (the tests and `docker-compose.dev.yml` use 18), or Docker to run it (`docker compose -f docker-compose.dev.yml up -d`), for accounts,
+  the dashboard and the database tests
 * Docker, for the deployment and container tests
 
 [README.md](README.md) explains how to run the gateway, the CLI and the dashboard locally, with or without a database.
+[docs/development.md](docs/development.md) has the full build, test and troubleshooting guide, and
+[docs/configuration.md](docs/configuration.md) the configuration reference.
 [docs/architecture.md](docs/architecture.md) and [docs/deploy-architecture.md](docs/deploy-architecture.md) describe the
 design and the threat model; read the relevant part before changing security-sensitive code.
 

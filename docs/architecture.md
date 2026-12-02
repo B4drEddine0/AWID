@@ -1,6 +1,68 @@
 # Architecture and security notes
 
-## Components
+## System overview
+
+AWID is two products on one account system. **AWID Tunnel** is served by the gateway. **AWID Deploy** runs on a separate machine, behind the same accounts, dashboard and CLI. This section is the whole-system view; the rest of the document goes into the tunnel gateway and its threat model, and [deploy-vm-setup.md](deploy-vm-setup.md) and [deploy-operations.md](deploy-operations.md) go into the Deploy VM.
+
+### Responsibilities
+
+| Component | Runs on | Responsibility |
+|---|---|---|
+| **Gateway** (`Awid.Gateway`, with the control plane `Awid.ControlPlane`) | the gateway host (Docker Compose: Caddy, gateway, PostgreSQL) | The tunnel endpoint and registry, Host-based routing, the REST API (`/api`), accounts, sessions, access tokens, projects, usage, audit, billing and plans, the administration API, hosting of the dashboard, and the authenticated proxy to the Deploy API (`/api/deploy/*`) |
+| **Dashboard** (`dashboard/`) | served by the gateway | The website, the user documentation and the dashboard: tunnels, tokens, projects, usage, deployments, plans and billing, custom domains and the administrators' pages. It holds no secrets; it calls the gateway's API with the user's session |
+| **CLI** (`Awid.Cli`) | the developer's machine or CI | Tunnels (`awid http`), login, updates of itself, and `awid deploy` (init, push, env, logs, lifecycle, domains) through the gateway |
+| **Deploy API** (`Awid.Deploy`) | the Deploy VM, as a systemd service | What deployments are *wanted*: records, limits, lifecycle, environment variables (encrypted at rest), custom domains and the plan allowance. Persists to its own PostgreSQL database; asks the Runtime Manager to act |
+| **Runtime Manager** (`Awid.Runtime`) | the Deploy VM, as a systemd service | What is *running*: starts, health-checks, restarts and removes one container per deployment under strict restrictions, enforces the VM's capacity, and keeps Caddy's routes in line with Docker (it is the only component that can reach the Docker socket and Caddy's admin socket) |
+| **Caddy** | one instance on each host | TLS and reverse proxying. On the Deploy VM it routes `<name>.awid.tech` and any verified custom host name to the right container and obtains certificates automatically |
+| **PostgreSQL** | two separate databases: the gateway's, and the Deploy API's on the Deploy VM | Accounts and billing; deployments |
+
+External services, all optional or replaceable: Paddle (online payment, sandbox only), Azure Communication Services (email), Azure Container Registry (the managed image registry), Cloudflare (DNS and Turnstile) and Let's Encrypt (certificates, through Caddy).
+
+### Request and data flows
+
+```
+Tunnel request:   visitor ─▶ Caddy ─▶ gateway (Host → subdomain → tunnel) ─▶ WebSocket ─▶ awid CLI ─▶ localhost:<port>
+
+Managing deploys: CLI / dashboard ─▶ gateway /api/deploy/*  ──(service token, trusted identity headers)──▶ Deploy API
+                                                                                       │  Unix socket
+                                                      Docker + Caddy routes ◀── Runtime Manager
+
+Entitlements:     Deploy API ──(its own service token)──▶ gateway /api/internal/*   (plan limits, custom-domain allowance)
+
+A deployment:     visitor ─▶ DNS (*.awid.tech or a custom name) ─▶ Deploy VM ─▶ Caddy ─▶ the deployment's container
+                  (the gateway is not on this path)
+
+Billing:          dashboard ─▶ gateway ─▶ Paddle checkout (sandbox);  Paddle ─ signed webhooks ─▶ gateway ─▶ plan limits
+```
+
+* **Deploy management** goes through the gateway so there is one identity system. The gateway authenticates the caller (a CLI access token, or the dashboard session with its CSRF header on changes), strips every incoming `X-Awid-*` header, adds trusted identity headers (`X-Awid-User-Id`, `X-Awid-Email`, `X-Awid-Email-Verified`) from the validated session or token, adds the raw service secret as a bearer token, and forwards only `Accept` headers. The user's cookie and token never leave the gateway.
+* **Plan limits** are decided by the gateway and read by the Deploy API, which applies them when a deployment is created, updated, started or given a domain. The Runtime Manager enforces the VM's physical capacity independently.
+* **Custom domains** are extra host matchers on the deployment's own Caddy route. Ownership is proven with a TXT record, certificates come from Caddy's automatic HTTPS for the names on its routes (never on-demand issuance), and a domain is reported as HTTPS-ready only when a browser-trusted certificate is actually served ([custom-domains.md](custom-domains.md)).
+* **State authority:** wanted deployments and their environments are in the Deploy API's database; what is running is Docker's own state, which the Runtime Manager rebuilds its view from after a restart ([deploy-operations.md](deploy-operations.md), "What is where").
+
+### Authentication and authorization boundaries
+
+| Boundary | Mechanism |
+|---|---|
+| Browser → gateway | Server-side session in a `HttpOnly`, `SameSite=Strict` (`__Host-` in production) cookie, checked against the database on every request; a custom CSRF header on every unsafe method |
+| CLI and CI → gateway | Access token `mt_<id>_<secret>`, stored only as SHA-256; browser device-code login for the CLI; anonymous tunnels only if the operator enables them |
+| Gateway → Deploy API | A service secret presented as a bearer token. The Deploy API stores only the SHA-256 of that secret, and only the gateway can assert a user identity |
+| Deploy API → gateway | A second, independent service token for `/api/internal/*`; without it configured those routes answer 404 |
+| Deploy API → Runtime Manager | A Unix socket whose group (`awid-deploy`) is the only access; the Deploy API cannot reach the Docker socket or Caddy's admin socket |
+| Administrators | A fixed list of user ids in configuration; with none configured `/api/admin/*` answers 404 |
+| Operator actions on tunnels | An operator token whose SHA-256 is configured |
+| Tenant containers | Every Linux capability dropped, `no-new-privileges`, memory, CPU, process and disk limits, a non-root user, digest-pinned images from one registry namespace per owner, and host firewall rules that keep containers away from the host, the cloud metadata service and each other |
+
+### Deployment architecture
+
+Two machines, so that user workloads never share a process, container or failure domain with the tunnel gateway:
+
+* **The gateway host** runs `deploy/docker-compose.yml`: Caddy (wildcard certificate for the tunnel domain by DNS-01 on Cloudflare), the gateway and PostgreSQL, plus a migration job ([deployment.md](deployment.md)).
+* **The Deploy VM** runs Caddy and the Deploy API's PostgreSQL in Compose, the Deploy API and the Runtime Manager as systemd services under separate system users, Docker for the tenants, and the firewall and backup units in `deploy-vm/`. It is installed from a versioned package ([deploy-packaging.md](deploy-packaging.md)).
+
+Which parts have been exercised on real infrastructure, and which are only documented and tested in CI, is stated in [deployment.md](deployment.md#verification-status).
+
+## Tunnel gateway: components
 
 | Project | Role |
 |---|---|

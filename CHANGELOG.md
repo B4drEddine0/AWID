@@ -3,7 +3,14 @@
 Releases of the AWID CLI. Each version is published from a `v<version>` tag as `awid-<version>-win-x64.zip` and
 `awid-<version>-<linux|osx>-<x64|arm64>.tar.gz`, each with its `.sha256` checksum (see "Releasing a new CLI version" in `README.md`).
 
+**Released and unreleased.** A version is released only when its `v<version>` tag exists and its archives are published; the
+latest released version is **0.1.4**. A section marked "Not released yet" is prepared but has no tag. **Unreleased** lists
+changes to the platform (gateway, Deploy API, runtime, dashboard) that are not part of any CLI release; the platform is versioned
+separately from the CLI.
+
 ## 0.2.0
+
+**Not released yet:** there is no `v0.2.0` tag, and the latest published release is 0.1.4.
 
 The first CLI release with **AWID Deploy**. Tunnels, `awid login` and the tunnel protocol (version 1) are unchanged.
 
@@ -129,6 +136,35 @@ These ship with the gateway, not with the CLI; the CLI is unchanged.
 * The sign-in page links to password reset ("Forgot password?"). Reset and email verification send email only when the
   gateway's operator has enabled email delivery (`docs/deployment.md`).
 * Favicons for all platforms, a social preview image, a description, `robots.txt` and `sitemap.xml`.
+
+## 0.1.4
+
+Tagged 2026-11-06.
+
+### Fixed
+
+* **`install.sh`:** on an upgrade, and when `$SHELL` is generic, the `PATH` entry is written to the preferred shell startup file.
+
+## 0.1.3
+
+Tagged 2026-11-06.
+
+### Fixed
+
+* **`install.sh`:** the shell `PATH` is configured automatically.
+
+## 0.1.2
+
+Tagged 2026-11-06.
+
+### Added
+
+* **Cross-platform CLI distribution.** Release builds for Linux (x64, ARM64) and macOS (Intel, Apple Silicon) besides Windows, a
+  new `install.sh` for them, and release publishing through Azure Blob Storage (`https://awid.dev/releases`); see `docs/distribution.md`.
+
+### Fixed
+
+* A stopped tunnel is unregistered before the gateway responds.
 
 ## 0.1.1
 

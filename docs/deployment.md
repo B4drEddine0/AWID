@@ -10,6 +10,23 @@
 >
 > Treat the first deployment as a test: follow the [verification steps](#7-verify-the-deployment) before announcing the service.
 
+## Verification status
+
+This repository documents more than has been run on real infrastructure. Read this table before relying on a procedure. "Tested in CI" means the automated tests and checks in `.github/workflows/ci.yml` pass; it does **not** mean the procedure has run on a real host.
+
+| Area | Where it is described | What has been verified |
+|---|---|---|
+| Gateway stack (`deploy/docker-compose.yml`, `deploy/Caddyfile`) | this document | **Tested in CI** (images build, Compose and Caddyfile validate, an empty database migrates twice, the gateway container passes a smoke test). **Not verified on a real host** with DNS and TLS |
+| Single-VM staging (sslip.io and `awid.dev`) | [staging.md](staging.md) | The setup the maintainer's instance runs on, according to the repository's records |
+| Deploy VM install, upgrade, rollback and database backup | [deploy-vm-setup.md](deploy-vm-setup.md), [deploy-operations.md](deploy-operations.md) | Written from, and used on, the maintainer's Deploy VM; the operations runbook marks the live steps and the date the backup went live. Each admission gate in its section 9 needs a dated, recorded pass **on the VM**; passing the repository's tests is explicitly not a gate |
+| Tenant isolation, Caddy routing and crash recovery | [deploy-operations.md](deploy-operations.md) | **Tested in CI** with fakes, real-socket tests, a real Caddy in a container and firewall tests in a disposable container; live gates are listed in the runbook |
+| Custom domains | [custom-domains.md](custom-domains.md) | Implemented and tested (including against a real Caddy). **Off by default**, with prerequisites to check before enabling; not verified with real use |
+| Paid plans and Paddle | [paddle-sandbox.md](paddle-sandbox.md), [pricing-and-billing.md](pricing-and-billing.md) | **Sandbox only.** Verified end to end locally; a production gateway refuses the settings. No real payment can be taken |
+| Email verification and password reset | the "Email (optional)" section below | Implemented, **off by default**, not verified with real use |
+| Managed container registry | [registry-operations.md](registry-operations.md) | Implemented, **off by default**; needs Azure prerequisites that are listed in the runbook |
+| Free preview of AWID Deploy | "AWID Deploy free preview" below | Implemented, **off by default** |
+| CLI releases | [distribution.md](distribution.md), [README.md](../README.md#installing-the-cli) | 0.1.4 is the latest published; 0.2.0 (with AWID Deploy) is prepared and unreleased |
+
 ## Topology
 
 ```

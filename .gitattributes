@@ -1,3 +1,19 @@
+# Text files are stored with LF in the repository; a working tree uses the platform's native line endings.
+* text=auto
+
+# Binary files: never converted, never diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.gz binary
+
 # Shell scripts run on Linux (CI, the staging VM, inside containers): always LF, also when committed from Windows.
 *.sh text eol=lf
 
