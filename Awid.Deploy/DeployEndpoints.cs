@@ -444,7 +444,7 @@ public static class DeployEndpoints
         UpdateOutcome outcome, string id, Deployment deployment, Guid userId, IDeploymentRepository repo, IEnvironmentProtector protector, ILogger logger, string verb)
     {
         var capitalised = char.ToUpperInvariant(verb[0]) + verb[1..];
-        var done = verb + "ed";
+        var done = verb.EndsWith('e') ? verb + "d" : verb + "ed";   // "update" -> "updated", "restart" -> "restarted"
         switch (outcome.Kind)
         {
             case UpdateKind.Updated:
@@ -466,7 +466,7 @@ public static class DeployEndpoints
                     UpdateBeginOutcome.NotFound => Results.NotFound(),
                     UpdateBeginOutcome.NotActive => Results.Problem("This deployment has been deleted or is being deleted.", statusCode: 409, title: "Deployment deleted"),
                     UpdateBeginOutcome.StillCreating => Results.Problem("This deployment is still being created. Try again in a moment.", statusCode: 409, title: "Deployment still starting"),
-                    UpdateBeginOutcome.Stopped => Results.Problem($"This deployment is stopped. Start it first; then it can be {(verb == "update" ? "updated" : verb + "ed")}. Your deployment was not changed.", statusCode: 409, title: "Deployment stopped"),
+                    UpdateBeginOutcome.Stopped => Results.Problem($"This deployment is stopped. Start it first; then it can be {done}. Your deployment was not changed.", statusCode: 409, title: "Deployment stopped"),
                     _ => Results.Problem("Another update or restart of this deployment is still in progress. Check its status and try again.", statusCode: 409, title: "Update in progress"),
                 };
 

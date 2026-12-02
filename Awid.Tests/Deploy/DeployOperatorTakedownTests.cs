@@ -217,7 +217,8 @@ public sealed class DeployOperatorTakedownTests
         release.SetResult();
         var updateResponse = await update;
 
-        Assert.Equal(HttpStatusCode.Conflict, updateResponse.StatusCode);                       // "deleted while it was being updated"
+        Assert.Equal(HttpStatusCode.Conflict, updateResponse.StatusCode);
+        Assert.Contains("deleted while it was being updated.", await updateResponse.Content.ReadAsStringAsync());   // not "updateed"
         Assert.NotNull(row.StoppedAt);
         Assert.Null(row.UpdatedAt);                                                             // the update did not complete over the delete
         Assert.True(app.Runtime.StopCalls.Count > stopsBefore, "what the update left was not removed again");
