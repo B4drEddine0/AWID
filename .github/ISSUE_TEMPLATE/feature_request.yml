@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest a new capability or a change to an existing one.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what makes it hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How you would like it to work, from a user's point of view.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use now, or other approaches you thought about.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - CLI (awid)
+        - Gateway, tunnels or API
+        - Dashboard or website
+        - AWID Deploy (awid deploy, deployments)
+        - Billing (plans, checkout)
+        - Installers or updates
+        - Documentation
+        - Not sure
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on this myself (please agree on the approach in this issue first, see CONTRIBUTING.md).

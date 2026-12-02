@@ -2,17 +2,35 @@
 
 AWID is a developer tunneling platform. It exposes a local HTTP application through a public URL, without opening inbound ports. The `awid` CLI opens an outbound WebSocket to the gateway. The gateway routes requests for `https://<subdomain>.<your-domain>` through that connection to your local app and streams the response back.
 
-> **Status:** feature-complete for local and single-machine use, with automated tests, but **not yet deployed**.
+AWID also includes:
+
+* **Accounts and a dashboard:** stable subdomains reserved in projects, access tokens for CI, browser login for the CLI, usage and security activity.
+* **AWID Deploy:** runs a container image as a deployment with its own address, managed from the CLI and the dashboard (create, update in place with automatic rollback, environment variables, logs, stop, start, restart, delete).
+* **Plans and billing:** Free, Starter, Pro and Business plans with enforced limits, and online payment through Paddle, so far in Paddle's **sandbox only**.
+
+> **Status (2026-11-30):** early stage, run by its maintainer. What the repository's own records show:
 >
-> The tunnel protocol, HTTP forwarding, CLI, accounts, access tokens, browser login, dashboard and PostgreSQL persistence work and are tested.
->
-> These are **not done or not verified**:
-> * A real public deployment with a domain, wildcard DNS and TLS. The configuration is written but untested.
-> * Email verification and password reset.
+> * **Running:** the maintainer's instance at `awid.dev` (the CLI's default gateway) on the single-VM setup in [`docs/staging.md`](docs/staging.md), and AWID Deploy on a separate VM with limited capacity ([`docs/deploy-operations.md`](docs/deploy-operations.md)). Published CLI releases: 0.1.0 to 0.1.4. CLI 0.2.0 (the `awid deploy` commands and `awid update`) is prepared in this repository but not yet released.
+> * **Sandbox only:** paid plans and online payment. The Paddle sandbox checkout, webhooks and plan limits were verified end to end locally; no real payment can be taken, a production gateway refuses Paddle settings, and paid plans are not offered unless an administrator enables them ([`docs/pricing-and-billing.md`](docs/pricing-and-billing.md)).
+> * **Implemented but off by default, not verified with real use:** email verification and password reset (they need Azure Communication Services, see [`docs/deployment.md`](docs/deployment.md#email-optional)), and the platform-managed container registry.
+> * **Not verified on a real host:** the production stack in [`docs/deployment.md`](docs/deployment.md) (`deploy/docker-compose.yml`); CI builds and smoke-tests it.
+> * **Planned, not started:** deploying images from other registries (Docker Hub, GHCR and others). Until then a deployment's image must be in the platform registry under the owner's user id, which ordinary accounts cannot push to while the managed registry is off.
 >
 > See [`docs/release-checklist.md`](docs/release-checklist.md).
 
 > **Coming from MyTunnel?** AWID is the new name of MyTunnel. Your settings, sign-in and `MYTUNNEL_*` variables keep working; see [`docs/migrating-from-mytunnel.md`](docs/migrating-from-mytunnel.md).
+
+## Project and maintainer
+
+AWID is owned and maintained by **Badr Eddine Massaalkhayr** ([B4drEddine0](https://github.com/B4drEddine0) on GitHub). The source is at
+[github.com/B4drEddine0/AWID](https://github.com/B4drEddine0/AWID).
+
+AWID is licensed under the [Apache License 2.0](LICENSE); see also [`NOTICE`](NOTICE). Third-party components keep their own licenses and are listed in
+`NOTICE`: the Impeccable design-skill instructions in `.claude/skills/impeccable/` (Apache 2.0, see that folder's `LICENSE`, `NOTICE.md` and `PROVENANCE.md`)
+and the self-hosted fonts in `dashboard/src/assets/fonts/` (SIL Open Font License 1.1, see `OFL.txt`).
+
+* Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+* Security problems: report them privately as described in [`SECURITY.md`](SECURITY.md), never in a public issue.
 
 ## Repository layout
 
@@ -20,12 +38,16 @@ AWID is a developer tunneling platform. It exposes a local HTTP application thro
 |---|---|
 | `Awid.Contracts/` | Shared wire protocol: messages, validation, binary body frames, transport, flow control |
 | `Awid.ControlPlane/` | Accounts, sessions, access tokens, device login, projects, usage, audit (EF Core + PostgreSQL) |
-| `Awid.Gateway/` | The deployable: tunnel gateway, REST API (`/api`), dashboard hosting |
+| `Awid.Gateway/` | The deployable: tunnel gateway, REST API (`/api`), dashboard hosting, billing |
+| `Awid.Deploy/` | AWID Deploy API: deployments, their environment variables and lifecycle (behind the gateway) |
+| `Awid.Runtime/` | AWID Deploy runtime manager: runs, health-checks and routes the tenant containers on the Deploy VM |
 | `Awid.Cli/` | The `awid` command (released as a Windows executable, see `install.ps1`; also packable as a .NET tool) |
 | `dashboard/` | React + TypeScript web app (Vite): the public site at `/`, documentation at `/docs`, the dashboard at `/dashboard` |
 | `Awid.LocalServer/` | Sample local app for trying things out |
+| `Awid.Release/` | Publishes CLI releases to `awid.dev/releases` (used by `.github/workflows/publish-release.yml`) |
 | `Awid.Tests/` | Unit, protocol-abuse, end-to-end and PostgreSQL integration tests |
-| `deploy/`, `Dockerfile` | Production stack: Caddy (TLS) → gateway → PostgreSQL |
+| `deploy/`, `Dockerfile` | Gateway stack: Caddy (TLS) → gateway → PostgreSQL, for production and staging |
+| `deploy-vm/` | Host files of the AWID Deploy VM: services, firewall, backups, packaging |
 | `docs/` | [protocol](docs/protocol.md), [architecture & threat model](docs/architecture.md), [deployment](docs/deployment.md), [staging without a domain](docs/staging.md), [release checklist](docs/release-checklist.md), [registry credentials runbook](docs/registry-operations.md) |
 
 ## Prerequisites
@@ -190,7 +212,7 @@ Release builds exist for Linux (x64, ARM64) and macOS (Intel, Apple Silicon). Th
 
 ```sh
 curl -sSfL https://awid.dev/install.sh | sh
-curl -sSfL https://awid.dev/install.sh | sh -s -- -v 0.2.0     # a specific version
+curl -sSfL https://awid.dev/install.sh | sh -s -- -v 0.1.4     # a specific version
 curl -sSfL https://awid.dev/install.sh | sh -s -- --uninstall
 ```
 

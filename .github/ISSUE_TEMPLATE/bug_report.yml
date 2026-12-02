@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in AWID does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security problems must not be reported here.** See [SECURITY.md](https://github.com/B4drEddine0/AWID/blob/main/SECURITY.md).
+        Remove tokens, passwords, cookies and personal data from everything you paste below.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - CLI (awid)
+        - Gateway, tunnels or API
+        - Dashboard or website
+        - AWID Deploy (awid deploy, deployments)
+        - Billing (plans, checkout)
+        - Installers or updates
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `awid http 3000`
+        2. Open the URL it prints
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: cli-version
+    attributes:
+      label: CLI version
+      description: The output of `awid --version`, if the CLI is involved.
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system and architecture; for a self-hosted gateway, how it is deployed; for the dashboard, the browser.
+      placeholder: Windows 11 x64, gateway at awid.dev, Edge 131
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error messages
+      description: Redact tokens, cookies, email addresses and hostnames you do not want to share.
+      render: text

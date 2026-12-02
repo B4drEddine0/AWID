@@ -1,0 +1,18 @@
+AWID
+Copyright 2026 Badr Eddine Massaalkhayr
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository also contains third-party components. They are not covered by the copyright notice above and keep
+their own licenses and notices:
+
+* .claude/skills/impeccable/
+  The Impeccable skill instructions (https://github.com/pbakaus/impeccable), Apache License 2.0.
+  See .claude/skills/impeccable/LICENSE, .claude/skills/impeccable/NOTICE.md and .claude/skills/impeccable/PROVENANCE.md.
+
+* dashboard/src/assets/fonts/
+  Space Grotesk, Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk).
+  IBM Plex Mono, Copyright 2017 IBM Corp. (https://github.com/IBM/plex).
+  Both under the SIL Open Font License, Version 1.1. See dashboard/src/assets/fonts/OFL.txt.
+
+Libraries installed through NuGet and npm are distributed under their own licenses.

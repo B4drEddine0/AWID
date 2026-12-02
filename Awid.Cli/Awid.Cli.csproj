@@ -16,6 +16,13 @@
     <PackageId>Awid.Cli</PackageId>
     <Version>0.2.0</Version>
     <Description>AWID CLI: expose a local HTTP application through a public URL via an AWID gateway.</Description>
+    <!-- The project, its maintainer and its license (LICENSE, NOTICE). -->
+    <Authors>Badr Eddine Massaalkhayr</Authors>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <Company>AWID</Company>
+    <RepositoryUrl>https://github.com/B4drEddine0/AWID</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/B4drEddine0/AWID</PackageProjectUrl>
   </PropertyGroup>
 
   <ItemGroup>

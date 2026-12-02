@@ -1,0 +1,3 @@
+# The maintainer owns the whole repository and reviews every change.
+# Takes effect for merges only when branch protection requires a code owner's review.
+*       @B4drEddine0
