@@ -36,6 +36,94 @@ public static class AdminEndpoints
         group.MapGet("/stats", StatsAsync);
         group.MapGet("/events", EventsAsync);
         group.MapGet("/runtime", RuntimeAsync);
+        group.MapGet("/domains", DomainsAsync);
+        group.MapGet("/domains/{domainId:guid}", DomainAsync);
+        group.MapPost("/domains/{domainId:guid}/release", ReleaseDomainAsync);
+    }
+
+    /// <summary>
+    /// A custom domain claim as an operator sees it: who holds it, for which deployment, and its DNS, ownership, serving and certificate state. NEVER its verification
+    /// value (it proves ownership of the name, and nothing an operator does needs it). <c>Suspension</c> is the effective reason (including a missing ownership
+    /// record); <c>HttpsReady</c> is false for a certificate whose end date has passed, whatever was stored.
+    /// </summary>
+    public sealed record AdminDomainView(
+        Guid Id, string Hostname, string DeploymentId, string? DeploymentName, string? DeploymentState, Guid UserId, string Status, string? Suspension,
+        DateTimeOffset? SuspendedAt, DateTimeOffset CreatedAt, DateTimeOffset? VerifiedAt, DateTimeOffset? ActivatedAt, DateTimeOffset? OwnershipConfirmedAt,
+        DateTimeOffset? OwnershipLostSince, DateTimeOffset? RoutingConfirmedAt, DateTimeOffset? LastCheckedAt, string? Problem, string CertificateStatus,
+        DateTimeOffset? CertificateNotAfter, DateTimeOffset? CertificateCheckedAt, string? CertificateDetail, bool HttpsReady, DateTimeOffset? RemovedAt, string? RemovedReason);
+
+    private static async Task<AdminDomainView> DomainViewAsync(CustomDomain d, IDeploymentRepository repo, DateTimeOffset now, CancellationToken ct)
+    {
+        var deployment = await repo.GetAsync(d.DeploymentId, ct);
+        var expired = d.Status == CustomDomainStatuses.Active && d.CertificateNotAfter is { } end && end <= now;
+        return new AdminDomainView(
+            d.Id, d.Hostname, d.DeploymentId, deployment?.Name, deployment is null ? null : Lifecycle.DisplayState(deployment), d.UserId, d.Status,
+            d.Suspension ?? (d.Status == CustomDomainStatuses.Suspended ? CustomDomainSuspensions.OwnershipLost : null), d.SuspendedAt, d.CreatedAt, d.VerifiedAt,
+            d.ActivatedAt, d.OwnershipConfirmedAt, d.OwnershipLostSince, d.RoutingConfirmedAt, d.LastCheckedAt, d.LastError,
+            expired ? CustomDomainCertificates.Invalid : d.CertificateStatus, d.CertificateNotAfter, d.CertificateCheckedAt,
+            expired ? "The certificate has expired and was not renewed." : d.CertificateDetail,
+            d.RemovedAt is null && d.Status == CustomDomainStatuses.Active && CustomDomainCertificates.Ready(d.CertificateStatus, d.CertificateNotAfter, now),
+            d.RemovedAt, d.RemovedReason);
+    }
+
+    private static readonly string[] DomainStatuses =
+        [CustomDomainStatuses.Pending, CustomDomainStatuses.Verified, CustomDomainStatuses.Active, CustomDomainStatuses.Suspended];
+
+    /// <summary>
+    /// The open (not removed) custom domain claims. <c>?hostname=app.example.com</c>: every claim of exactly that name (normalised like a user's input; 400 when it
+    /// is not a host name). Otherwise a page of all claims, newest first: <c>q</c> (part of the name), <c>status</c>, <c>offset</c>, <c>limit</c> (1-100, default 50).
+    /// Always <c>{ claims, total, offset, limit }</c>, plus <c>hostname</c> for an exact lookup.
+    /// </summary>
+    private static async Task<IResult> DomainsAsync(string? hostname, string? q, string? status, int? offset, int? limit, IDomainRepository domains, IDeploymentRepository repo,
+        DomainService service, TimeProvider time, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        if (!string.IsNullOrWhiteSpace(hostname))
+        {
+            var (name, problem) = service.Normalize(hostname);
+            if (name is null) return Results.Problem(problem ?? "Give a host name.", statusCode: 400, title: "Invalid domain name");
+            var exact = new List<AdminDomainView>();
+            foreach (var d in await domains.ListOpenByHostnameAsync(name, ct)) exact.Add(await DomainViewAsync(d, repo, now, ct));
+            return Results.Ok(new { hostname = name, claims = exact, total = exact.Count, offset = 0, limit = exact.Count });
+        }
+
+        if (!string.IsNullOrWhiteSpace(status) && !DomainStatuses.Contains(status.Trim()))
+            return Results.Problem($"status must be one of: {string.Join(", ", DomainStatuses)}.", statusCode: 400, title: "Invalid filter");
+        var part = q?.Trim().TrimEnd('.').ToLowerInvariant();
+        var skip = Math.Max(0, offset ?? 0);
+        var take = Math.Clamp(limit ?? 50, 1, 100);
+        // Every open claim fits in memory: the plans allow at most a few per account.
+        var matching = (await domains.ListOpenAsync(ct))
+            .Where(d => string.IsNullOrEmpty(part) || d.Hostname.Contains(part, StringComparison.Ordinal))
+            .Where(d => string.IsNullOrWhiteSpace(status) || d.Status == status.Trim())
+            .OrderByDescending(d => d.CreatedAt).ThenBy(d => d.Id)
+            .ToList();
+        var views = new List<AdminDomainView>();
+        foreach (var d in matching.Skip(skip).Take(take)) views.Add(await DomainViewAsync(d, repo, now, ct));
+        return Results.Ok(new { claims = views, total = matching.Count, offset = skip, limit = take });
+    }
+
+    /// <summary><c>GET /domains/{domainId}</c>: one claim, also after it was removed or released (with when and why), so a release can be confirmed. 404 when unknown.</summary>
+    private static async Task<IResult> DomainAsync(Guid domainId, IDomainRepository domains, IDeploymentRepository repo, TimeProvider time, CancellationToken ct)
+    {
+        var d = await domains.GetAsync(domainId, ct);
+        return d is null ? Results.NotFound() : Results.Ok(await DomainViewAsync(d, repo, time.GetUtcNow(), ct));
+    }
+
+    /// <summary>
+    /// <c>POST /domains/{domainId}/release</c>: releases a claim whatever its state (for example so the name's new owner can claim it): it is removed, the
+    /// deployment's list of names is sent to the Runtime Manager at once and again by the monitor until confirmed, and the owner's history records it.
+    /// 200 with <c>routeUpdated</c> true when the Runtime Manager confirmed; 202 when it is still to confirm (the name is released either way); 404 when no open claim.
+    /// </summary>
+    private static async Task<IResult> ReleaseDomainAsync(Guid domainId, HttpContext http, DomainService service, IDomainRepository domains, IDeploymentRepository repo,
+        TimeProvider time, ILogger<DomainService> logger, CancellationToken ct)
+    {
+        var (released, routeUpdated) = await service.ReleaseAsync(domainId, ct);
+        if (released is null) return Results.NotFound();
+        logger.LogWarning("Administrator {Admin} released custom domain {Hostname} of deployment {DeploymentId}.", AdminOf(http), released.Hostname, released.DeploymentId);
+        // The claim as it is now (removed, with when and why), so the administrator sees what the server recorded.
+        var view = await DomainViewAsync(await domains.GetAsync(domainId, ct) ?? released, repo, time.GetUtcNow(), ct);
+        return Results.Json(new { released = view, routeUpdated }, statusCode: routeUpdated ? 200 : 202);
     }
 
     private static string AdminOf(HttpContext http) => Guid.TryParse(http.Request.Headers["X-Awid-Admin-Id"].ToString(), out var id) ? id.ToString("D") : "unknown";
@@ -103,13 +191,14 @@ public static class AdminEndpoints
     }
 
     private static async Task<IResult> StartAsync(string id, HttpContext http, IDeploymentRepository repo, IRuntimeClient runtime, DeploymentLifecycle lifecycle, IEnvironmentProtector protector,
-        IHostApplicationLifetime lifetime, ILogger<DeploymentLifecycle> logger, CancellationToken ct)
+        DomainService domains, IHostApplicationLifetime lifetime, ILogger<DeploymentLifecycle> logger, CancellationToken ct)
     {
         if (!await runtime.IsAvailableAsync(ct))
             return Results.Problem("The deployment runtime is unavailable; nothing was changed.", statusCode: 503, title: "Runtime Manager unavailable");
         logger.LogWarning("Administrator {Admin} is starting deployment {DeploymentId}.", AdminOf(http), id);
         // An administrator's start keeps the limits the row holds (they were clamped to the owner's plan when they were set).
         var result = await lifecycle.StartAsync(id, ownerId: null, DeploymentActors.Admin, limits: null, lifetime.ApplicationStopping);
+        if (result.Kind == LifecycleKind.Started) await domains.RestoreAfterStartAsync(id, CancellationToken.None);
         return await LifecycleEndpoints.ResultAsync(result, id, repo, protector, logger);
     }
 

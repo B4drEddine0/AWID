@@ -23,8 +23,8 @@ const REF = `registry.example.com/${USER_ID}/my-app@sha256:${DIGEST}`;
 const slow = { timeout: 4000 };
 
 const user = { id: USER_ID, email: "dev@example.test", displayName: "Dev", createdAt: "2026-11-01T10:00:00Z", emailVerifiedAt: "2026-11-01T10:05:00Z" };
-const plan: DeployStatus = { betaAccess: false, maxDeployments: 2, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512, access: "preview" };
-const noAccess: DeployStatus = { betaAccess: false, maxDeployments: 0, maxMemoryMb: 0, maxCpuCores: 0, maxDiskMb: 0, access: "none" };
+const plan: DeployStatus = { betaAccess: false, maxDeployments: 2, maxActiveDeployments: 2, maxSavedProjects: 2, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512, access: "preview" };
+const noAccess: DeployStatus = { betaAccess: false, maxDeployments: 0, maxActiveDeployments: 0, maxSavedProjects: 0, maxMemoryMb: 0, maxCpuCores: 0, maxDiskMb: 0, access: "none" };
 const deployment = (over: Partial<Deployment> = {}): Deployment => ({
   deploymentId: "a1".repeat(16), name: "my-app", publicUrl: "https://my-app.awid.tech", status: "running", createdAt: "2026-11-20T10:00:00Z", ...over,
 });
@@ -44,6 +44,8 @@ function gateway(routes: Record<string, Handler>) {
     const handler = all[key];
     // A platform that predates the environment API (the Environment card says so quietly): these tests are about something else unless they route it.
     if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/env$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
+    // Likewise a platform that predates custom domains (the Domains card says so quietly).
+    if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/domains$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
     if (!handler) throw new Error(`unexpected request: ${key}`);
     return handler(init);
   });
@@ -452,7 +454,7 @@ describe("Deploy page", () => {
     }));
     renderDeploy("/dashboard/deploy");
     expect(screen.getByText("Loading…")).toBeTruthy();
-    expect(await screen.findByText("Your deployments (2 of 2)", {}, slow)).toBeTruthy();
+    expect(await screen.findByText("Your deployments (2 of 2 kept)", {}, slow)).toBeTruthy();
     const row = screen.getByRole("link", { name: "my-app" });
     expect(row.getAttribute("href")).toBe(`/dashboard/deploy/${"a1".repeat(16)}`);
     expect(screen.getByText("Running")).toBeTruthy();
@@ -486,7 +488,7 @@ describe("Deploy page", () => {
     gateway(base());
     renderDeploy("/dashboard/deploy");
     expect(await screen.findByText("No deployments yet", {}, slow)).toBeTruthy();
-    expect(screen.getByText("Your deployments (0 of 2)")).toBeTruthy();
+    expect(screen.getByText("Your deployments (0 of 2 kept)")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Create deployment" })).toBeTruthy();
   });
 
@@ -617,7 +619,7 @@ describe("Deploy page", () => {
     renderDeploy("/dashboard/deploy");
     const button = await screen.findByRole("button", { name: "Create deployment" }, slow);
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true));
-    expect(screen.getByText(/all in use/)).toBeTruthy();
+    expect(screen.getAllByText(/keeps up to 2 deployments \(running or stopped\)/).length).toBeGreaterThan(0);   // 2 kept of 2: the saved limit is the one that applies
   });
 
   async function fillValid(name = "my-app", image = REF) {

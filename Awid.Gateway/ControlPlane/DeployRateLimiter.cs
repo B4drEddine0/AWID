@@ -10,7 +10,7 @@ namespace Awid.Gateway.ControlPlane;
 /// </summary>
 public sealed class DeployRateLimiter : IDisposable
 {
-    private enum Kind { Create, Update }
+    private enum Kind { Create, Update, Domain }
 
     private readonly ConcurrentDictionary<(Guid UserId, Kind Kind), SlidingWindowRateLimiter> _limiters = new();
     private readonly ConcurrentDictionary<(Guid UserId, Kind Kind), long> _lastAccess = new();
@@ -21,6 +21,9 @@ public sealed class DeployRateLimiter : IDisposable
 
     /// <summary>The permits per user per minute, for creates and for updates.</summary>
     public const int PermitsPerMinute = 5;
+
+    /// <summary>The permits per user per minute for custom-domain claims and DNS checks (each check is several public DNS lookups).</summary>
+    public const int DomainPermitsPerMinute = 10;
 
     public DeployRateLimiter()
     {
@@ -40,13 +43,16 @@ public sealed class DeployRateLimiter : IDisposable
     /// </summary>
     public RateLimitLease TryAcquireForUpdate(Guid userId) => TryAcquire(userId, Kind.Update);
 
+    /// <summary>A custom-domain claim or DNS check (<c>POST .../domains</c>, <c>POST .../domains/{id}/verify</c>). Its own budget per user.</summary>
+    public RateLimitLease TryAcquireForDomain(Guid userId) => TryAcquire(userId, Kind.Domain);
+
     private RateLimitLease TryAcquire(Guid userId, Kind kind)
     {
         var key = (userId, kind);
         var limiter = _limiters.GetOrAdd(key, _ => new SlidingWindowRateLimiter(
             new SlidingWindowRateLimiterOptions
             {
-                PermitLimit = PermitsPerMinute,
+                PermitLimit = kind == Kind.Domain ? DomainPermitsPerMinute : PermitsPerMinute,
                 Window = TimeSpan.FromMinutes(1),
                 SegmentsPerWindow = 6, // 10-second buckets
                 QueueProcessingOrder = QueueProcessingOrder.OldestFirst,

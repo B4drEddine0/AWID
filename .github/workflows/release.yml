@@ -46,7 +46,8 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Start a real Caddy for the Caddy admin integration tests
-        # The repository's deploy-vm/Caddyfile with exactly two substitutions: internal TLS instead of the Cloudflare DNS challenge, and the admin API on TCP.
+        # The repository's deploy-vm/Caddyfile with exactly three substitutions: internal TLS instead of the Cloudflare DNS challenge, the admin API on TCP, and local_certs so
+        # the custom-domain tests' host names (example.com names the test does not own) get certificates from Caddy's internal CA and never from Let's Encrypt.
         # Each substitution must match exactly once, so a changed Caddyfile fails this step instead of silently skipping those tests again.
         run: |
           set -euo pipefail
@@ -58,6 +59,7 @@ jobs:
           substitutions = [
               ("\tadmin unix//run/caddy/admin.sock|0660\n", "\tadmin 0.0.0.0:2019 {\n\t\torigins localhost\n\t}\n"),
               ("\ttls {\n\t\tdns cloudflare {$CLOUDFLARE_API_TOKEN}\n\t}\n", "\ttls internal\n"),
+              ("{\n\temail {$ACME_EMAIL}\n", "{\n\temail {$ACME_EMAIL}\n\tlocal_certs\n"),
           ]
           for old, new in substitutions:
               found = text.count(old)
@@ -66,7 +68,7 @@ jobs:
               text = text.replace(old, new)
           open(out, "w", encoding="utf-8").write(text)
           PY
-          docker run -d --name caddy-itest -p 127.0.0.1:2019:2019 -e DEPLOY_DOMAIN=awid.tech -e ACME_EMAIL=ci@example.invalid \
+          docker run -d --name caddy-itest -p 127.0.0.1:2019:2019 -p 127.0.0.1:8443:443 -e DEPLOY_DOMAIN=awid.tech -e ACME_EMAIL=ci@example.invalid \
             -v "$out:/etc/caddy/Caddyfile:ro" caddy:2.11.7 caddy run --config /etc/caddy/Caddyfile
           ready=0
           for _ in $(seq 1 30); do
@@ -75,6 +77,8 @@ jobs:
           done
           if [ "$ready" != 1 ]; then docker logs caddy-itest | tail -20; echo "::error::the real Caddy did not come up"; exit 1; fi
           echo "AWID_TEST_CADDY_ADMIN=127.0.0.1:2019" >> "$GITHUB_ENV"
+          echo "AWID_TEST_CADDY_HTTPS=127.0.0.1:8443" >> "$GITHUB_ENV"
+          echo "AWID_TEST_CADDY_CONTAINER=caddy-itest" >> "$GITHUB_ENV"   # the access-log test reads its output
       - name: Get the stock ufw rule files (package contents only, nothing is installed)
         run: |
           set -euo pipefail
@@ -94,7 +98,8 @@ jobs:
           echo "AWID_TEST_UFW_DIR=$ufwdir" >> "$GITHUB_ENV"
       - run: dotnet restore Awid.slnx
       - run: dotnet build Awid.slnx -c Release --no-restore
-      - run: dotnet test Awid.slnx -c Release --no-build --logger "trx;LogFileName=results.trx" --results-directory TestResults
+      - name: Run the tests (all but the Docker smoke tests, which run in the Docker smoke tests workflow)
+        run: dotnet test Awid.slnx -c Release --no-build --filter "Category!=DockerSmoke" --logger "trx;LogFileName=results.trx" --results-directory TestResults
       - name: Fail on any skipped test that is not explicitly allowed
         # Every test must run on this job, with the same integration infrastructure as ci.yml (the real Caddy and the stock ufw files above). The only test allowed to be skipped HERE
         # is the real-kernel firewall test, which needs a privileged container: ci.yml runs and checks it for every commit on main, and a tag must be on main (the validate job).

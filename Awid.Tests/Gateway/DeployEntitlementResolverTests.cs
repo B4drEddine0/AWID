@@ -21,13 +21,23 @@ public sealed class DeployEntitlementResolverTests
     // ---- the free preview ------------------------------------------------------------------------------------------------------------------
 
     [Fact]
-    public void The_free_preview_is_2_deployments_256_MB_half_a_CPU_and_512_MB_of_disk()
+    public void The_free_preview_is_the_Free_plan_1_running_2_saved_256_MB_a_tenth_of_a_CPU_and_512_MB_of_disk()
     {
         var result = Decide();
 
         Assert.Equal(DeployAccessSource.Preview, result.Source);
         Assert.Equal("preview", result.Access);
-        Assert.Equal(new DeployLimits(2, 256, 0.5, 512), result.Limits);
+        Assert.Equal(new DeployLimits(MaxActiveDeployments: 1, MaxSavedProjects: 2, MaxMemoryMb: 256, MaxCpuCores: 0.1, MaxDiskMb: 512), result.Limits);
+        Assert.Equal(2, result.Limits!.MaxDeployments);   // the older single count (what an older Deploy API enforces) is the saved-projects count
+    }
+
+    [Fact]
+    public void Beta_users_keep_exactly_their_old_allowance_2_deployments_that_may_all_run()
+    {
+        var beta = Decide(activeBeta: true, anyBetaRow: true);
+
+        Assert.Equal(DeployAccessSource.Beta, beta.Source);
+        Assert.Equal(new DeployLimits(MaxActiveDeployments: 2, MaxSavedProjects: 2, MaxMemoryMb: 256, MaxCpuCores: 0.5, MaxDiskMb: 512), beta.Limits);
     }
 
     [Fact]
@@ -87,9 +97,9 @@ public sealed class DeployEntitlementResolverTests
         var pro = Decide(subscription: Pro);
         var starter = Decide(subscription: Starter);
 
-        // The launch plans (PlanCatalog): Starter 3 x 512 MB / 0.5 CPU / 1 GB, Pro 6 x 512 MB / 1 CPU / 2 GB - both at least what these plans granted before.
-        Assert.Equal((DeployAccessSource.Subscription, new DeployLimits(6, 512, 1.0, 2048)), (pro.Source, pro.Limits));
-        Assert.Equal((DeployAccessSource.Subscription, new DeployLimits(3, 512, 0.5, 1024)), (starter.Source, starter.Limits));
+        // The plans (PlanCatalog, 2026-12-01): Starter 1 running / 3 saved, 512 MB / 0.25 CPU / 1 GB; Pro 2 running / 5 saved, 512 MB / 0.25 CPU / 1 GB.
+        Assert.Equal((DeployAccessSource.Subscription, new DeployLimits(2, 5, 512, 0.25, 1024, MaxCustomDomains: 3)), (pro.Source, pro.Limits));
+        Assert.Equal((DeployAccessSource.Subscription, new DeployLimits(1, 3, 512, 0.25, 1024, MaxCustomDomains: 1)), (starter.Source, starter.Limits));
         Assert.Equal("subscription", pro.Access);
     }
 

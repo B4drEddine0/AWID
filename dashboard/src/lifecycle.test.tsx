@@ -117,13 +117,14 @@ describe("the Deploy page: plan, quota and the first deployment", () => {
   it("shows the plan, what is used and what is left, explains the limit, and guides the first deployment", async () => {
     gateway({
       "GET /api/me": () => json(user),
-      "GET /api/me/deploy": () => json({ betaAccess: false, maxDeployments: 1, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512, access: "subscription", plan: "starter", planName: "Starter" }),
+      "GET /api/me/deploy": () => json({ betaAccess: false, maxDeployments: 3, maxActiveDeployments: 1, maxSavedProjects: 3, maxMemoryMb: 512, maxCpuCores: 0.25, maxDiskMb: 1024, access: "subscription", plan: "starter", planName: "Starter" }),
       "GET /api/deploy/deployments": () => json([]),
       "GET /api/registry": () => json({ title: "Not Found" }, 404),
     });
     render(<MemoryRouter initialEntries={["/dashboard/deploy"]}><AuthProvider><Routes><Route path="/dashboard/deploy" element={<DeployPage />} /></Routes></AuthProvider></MemoryRouter>);
     expect(await screen.findByText("Starter", {}, slow)).toBeTruthy();
-    expect(screen.getByText(/0 of 1 used/)).toBeTruthy();
+    expect(screen.getByText(/0 of 1 running/)).toBeTruthy();   // Starter: 1 running ...
+    expect(screen.getByText(/0 of 3 saved/)).toBeTruthy();     // ... and 3 saved projects
     expect(screen.getByRole("heading", { name: "Your first deployment" })).toBeTruthy();
     expect(screen.getByText("awid deploy init")).toBeTruthy();
   });
@@ -131,20 +132,41 @@ describe("the Deploy page: plan, quota and the first deployment", () => {
   it("says why nothing new can be created at the limit, and that a stopped deployment keeps its slot", async () => {
     gateway({
       "GET /api/me": () => json(user),
-      "GET /api/me/deploy": () => json({ betaAccess: false, maxDeployments: 1, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512, access: "preview", plan: "free", planName: "Free" }),
-      "GET /api/deploy/deployments": () => json([dep({ status: "stopped", stoppedSince: "2026-11-29T10:00:00Z", stoppedBy: "owner" })]),
+      "GET /api/me/deploy": () => json({ betaAccess: false, maxDeployments: 2, maxActiveDeployments: 1, maxSavedProjects: 2, maxMemoryMb: 256, maxCpuCores: 0.1, maxDiskMb: 512, access: "preview", plan: "free", planName: "Free" }),
+      "GET /api/deploy/deployments": () => json([
+        dep({ status: "stopped", stoppedSince: "2026-11-29T10:00:00Z", stoppedBy: "owner" }),
+        dep({ deploymentId: "c3".repeat(16), name: "second", status: "stopped", stoppedSince: "2026-11-29T11:00:00Z", stoppedBy: "owner" }),
+      ]),
       "GET /api/registry": () => json({ title: "Not Found" }, 404),
     });
     render(<MemoryRouter initialEntries={["/dashboard/deploy"]}><AuthProvider><Routes><Route path="/dashboard/deploy" element={<DeployPage />} /></Routes></AuthProvider></MemoryRouter>);
-    expect(await screen.findByText(/reached your plan's limit/, {}, slow)).toBeTruthy();
-    expect(screen.getByText(/stopping does not free a slot/)).toBeTruthy();
-    expect(screen.getByText(/0 running, 1 stopped/)).toBeTruthy();
+    // Free keeps 2: both are stopped, nothing runs, and still nothing new can be created (a stopped deployment keeps its slot until it is deleted).
+    expect(await screen.findAllByText(/keeps up to 2 deployments \(running or stopped\)/, {}, slow)).not.toHaveLength(0);
+    expect(screen.getByText(/0 running, 2 stopped/)).toBeTruthy();
+    expect(screen.getByText(/0 of 1 running/)).toBeTruthy();
+    expect(screen.getByText(/Nothing is stopped or deleted for you/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Create deployment" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says that the running limit, not the saved one, blocks a new deployment while one runs, and what to do", async () => {
+    gateway({
+      "GET /api/me": () => json(user),
+      "GET /api/me/deploy": () => json({ betaAccess: false, maxDeployments: 2, maxActiveDeployments: 1, maxSavedProjects: 2, maxMemoryMb: 256, maxCpuCores: 0.1, maxDiskMb: 512, access: "preview", plan: "free", planName: "Free" }),
+      "GET /api/deploy/deployments": () => json([dep()]),
+      "GET /api/registry": () => json({ title: "Not Found" }, 404),
+    });
+    render(<MemoryRouter initialEntries={["/dashboard/deploy"]}><AuthProvider><Routes><Route path="/dashboard/deploy" element={<DeployPage />} /></Routes></AuthProvider></MemoryRouter>);
+    expect(await screen.findAllByText(/runs up to 1 deployment at a time/, {}, slow)).not.toHaveLength(0);
+    expect(screen.getAllByText(/Stop one to make room/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/1 of 1 running/)).toBeTruthy();
+    expect(screen.getByText(/1 of 2 saved/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Create deployment" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("tells a suspended account why, and offers nothing that would be refused", async () => {
     gateway({
       "GET /api/me": () => json(user),
-      "GET /api/me/deploy": () => json({ betaAccess: false, maxDeployments: 0, maxMemoryMb: 0, maxCpuCores: 0, maxDiskMb: 0, access: "suspended", suspensionReason: "Unpaid invoice" }),
+      "GET /api/me/deploy": () => json({ betaAccess: false, maxDeployments: 0, maxActiveDeployments: 0, maxSavedProjects: 0, maxMemoryMb: 0, maxCpuCores: 0, maxDiskMb: 0, access: "suspended", suspensionReason: "Unpaid invoice" }),
       "GET /api/deploy/deployments": () => json([dep()]),
       "GET /api/registry": () => json({ title: "Not Found" }, 404),
     });

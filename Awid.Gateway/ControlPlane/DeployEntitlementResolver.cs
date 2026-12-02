@@ -4,8 +4,25 @@ using Awid.ControlPlane.Data;
 
 namespace Awid.Gateway.ControlPlane;
 
-/// <summary>The resource limits an AWID Deploy entitlement grants a user.</summary>
-public sealed record DeployLimits(int MaxDeployments, int MaxMemoryMb, double MaxCpuCores, int MaxDiskMb);
+/// <summary>
+/// The limits an AWID Deploy entitlement grants a user. Two COUNTS, enforced independently by the Deploy API:
+/// <list type="bullet">
+/// <item><see cref="MaxActiveDeployments"/>: deployments that run (or are starting, updating or being stopped). A stopped deployment does not count: its container is removed
+/// and it uses no CPU, memory or disk quota.</item>
+/// <item><see cref="MaxSavedProjects"/>: every deployment the user keeps, running OR stopped (deleted ones do not count). Nothing is ever deleted to make room.</item>
+/// </list>
+/// And three CEILINGS per deployment (memory, CPU, disk): the Deploy API clamps each deployment to them and the Runtime Manager applies them to the container. They are
+/// ceilings, not reservations: the platform's global capacity (the Runtime Manager's admission control) is separate from any plan.
+/// <see cref="MaxCustomDomains"/>: how many custom domains (the user's own host names, any state) the account may hold, across its deployments.
+/// </summary>
+public sealed record DeployLimits(int MaxActiveDeployments, int MaxSavedProjects, int MaxMemoryMb, double MaxCpuCores, int MaxDiskMb, int MaxCustomDomains = 0)
+{
+    /// <summary>
+    /// The count earlier clients and the Deploy API's original contract know as "maxDeployments": every deployment that is not deleted, i.e. <see cref="MaxSavedProjects"/>.
+    /// Kept in every JSON answer so that an older Deploy API or dashboard keeps enforcing and showing a correct limit.
+    /// </summary>
+    public int MaxDeployments => MaxSavedProjects;
+}
 
 /// <summary>Where a user's Deploy access comes from. The lower-case names are the <c>access</c> value the API reports.</summary>
 public enum DeployAccessSource
@@ -50,8 +67,11 @@ public sealed record DeployEntitlementResult(DeployAccessSource Source, DeployLi
 /// </summary>
 public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<GatewayOptions> options, TimeProvider clock)
 {
-    /// <summary>The limits of the operator's beta allowlist (no charge). Unchanged by the plans, so existing beta users keep exactly what they had.</summary>
-    public static readonly DeployLimits BetaLimits = new(MaxDeployments: 2, MaxMemoryMb: 256, MaxCpuCores: 0.5, MaxDiskMb: 512);
+    /// <summary>
+    /// The limits of the operator's beta allowlist (no charge). Unchanged by the plans, so existing beta users keep exactly what they had: 2 deployments that may all run
+    /// (before stop/start existed the single limit counted every deployment, so 2 saved and 2 running is precisely the old allowance), 256 MB, 0.5 CPU, 512 MB disk each.
+    /// </summary>
+    public static readonly DeployLimits BetaLimits = new(MaxActiveDeployments: 2, MaxSavedProjects: 2, MaxMemoryMb: 256, MaxCpuCores: 0.5, MaxDiskMb: 512, MaxCustomDomains: 0);
 
     /// <summary>The limits of the Free plan (what the free preview grants).</summary>
     public static DeployLimits FreePreviewLimits => PlanCatalog.Find(PlanCatalog.Free)!.Limits;
@@ -115,9 +135,12 @@ public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<Gateway
         var activeBeta = betaRevocations.Any(revokedAt => revokedAt is null);
 
         string? plan = null;
+        DeployLimits? planLimits = null;
         if (!activeBeta)
         {
-            plan = await ActivePlanAsync(db, userId, clock.GetUtcNow(), cancellationToken);
+            var granting = await GrantingSubscriptionsAsync(db, userId, clock.GetUtcNow(), cancellationToken);
+            plan = Best(granting)?.Plan;
+            planLimits = Combine(granting.Select(s => PlanCatalog.LimitsFor(s.Plan, s.LegacyEntitlement, s.Source)));
         }
 
         var freeOpen = options.Value.DeployFreePreview.Enabled
@@ -126,7 +149,7 @@ public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<Gateway
         return Decide(
             activeBeta,
             anyBetaRow,
-            LimitsForPlan(plan),
+            planLimits,
             freeOpen,
             emailVerified: user.EmailVerifiedAt is not null,
             disabled: user.DisabledAt is not null,
@@ -138,7 +161,40 @@ public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<Gateway
     /// The plan the user's subscriptions grant now, or null. When several grant at once (an administrator's grant and a paid plan), the HIGHEST plan wins (then the one that ends
     /// last): paying for Business while an administrator's Starter grant runs gives Business, and a long grant never hides a paid plan.
     /// </summary>
-    public static async Task<string?> ActivePlanAsync(AwidDbContext db, Guid userId, DateTimeOffset now, CancellationToken ct)
+    public static async Task<string?> ActivePlanAsync(AwidDbContext db, Guid userId, DateTimeOffset now, CancellationToken ct) =>
+        (await ActiveSubscriptionAsync(db, userId, now, ct))?.Plan;
+
+    /// <summary>The subscription that decides the user's plan now (see <see cref="ActivePlanAsync"/>), with what <see cref="PlanCatalog.LimitsFor"/> needs; null when none grants.</summary>
+    public static async Task<(string Plan, string Source, bool LegacyEntitlement)?> ActiveSubscriptionAsync(AwidDbContext db, Guid userId, DateTimeOffset now, CancellationToken ct) =>
+        Best(await GrantingSubscriptionsAsync(db, userId, now, ct)) is { } best ? (best.Plan, best.Source, best.LegacyEntitlement) : null;
+
+    /// <summary>A subscription that grants access now, with what deciding the plan and its limits needs.</summary>
+    public sealed record GrantingSubscription(string Plan, DateTimeOffset EndsAt, string Source, bool LegacyEntitlement);
+
+    /// <summary>The highest plan among those that grant (then the one that ends last), or null.</summary>
+    private static GrantingSubscription? Best(IReadOnlyList<GrantingSubscription> granting) =>
+        granting.OrderByDescending(s => PlanCatalog.Rank(s.Plan)).ThenByDescending(s => s.EndsAt).FirstOrDefault();
+
+    /// <summary>
+    /// The limits of several granting subscriptions together: each limit at its largest, so that nobody gets less than something they hold. With the current catalog every
+    /// plan is at least the one below it in every limit, so this is exactly the highest plan's limits; it differs only when a LEGACY grant (which keeps the larger running count
+    /// and CPU of the old plans) runs next to a newer subscription: buying a plan never takes away what the legacy grant gave.
+    /// </summary>
+    public static DeployLimits? Combine(IEnumerable<DeployLimits?> limits)
+    {
+        DeployLimits? result = null;
+        foreach (var l in limits)
+        {
+            if (l is null) continue;
+            result = result is null ? l : new DeployLimits(
+                Math.Max(result.MaxActiveDeployments, l.MaxActiveDeployments), Math.Max(result.MaxSavedProjects, l.MaxSavedProjects),
+                Math.Max(result.MaxMemoryMb, l.MaxMemoryMb), Math.Max(result.MaxCpuCores, l.MaxCpuCores), Math.Max(result.MaxDiskMb, l.MaxDiskMb),
+                Math.Max(result.MaxCustomDomains, l.MaxCustomDomains));
+        }
+        return result;
+    }
+
+    private static async Task<IReadOnlyList<GrantingSubscription>> GrantingSubscriptionsAsync(AwidDbContext db, Guid userId, DateTimeOffset now, CancellationToken ct)
     {
         var granting = await db.Subscriptions.AsNoTracking()
             .Where(s => s.UserId == userId
@@ -147,8 +203,8 @@ public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<Gateway
                 && s.EndsAt > now
                 && s.CanceledAt == null
                 && SubscriptionStatuses.Granting.Contains(s.Status))
-            .Select(s => new { s.Plan, s.EndsAt })
+            .Select(s => new GrantingSubscription(s.Plan, s.EndsAt, s.Source, s.LegacyEntitlement))
             .ToListAsync(ct);
-        return granting.OrderByDescending(s => PlanCatalog.Rank(s.Plan)).ThenByDescending(s => s.EndsAt).Select(s => s.Plan).FirstOrDefault();
+        return granting;
     }
 }

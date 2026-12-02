@@ -4,6 +4,7 @@ import { api, ApiError, type Deployment } from "../api";
 import { useAuth } from "../auth";
 import { BuildVariablesSection } from "../components/BuildVariables";
 import { EnvironmentSection } from "../components/Environment";
+import { DomainsSection } from "../components/Domains";
 import { LifecycleCard } from "../components/Lifecycle";
 import { Timeline } from "../components/Timeline";
 import { UpdateSection } from "../components/UpdateDeployment";
@@ -369,6 +370,8 @@ export function DeploymentPage() {
           }}
         />
       )}
+
+      {!deleted && <DomainsSection deploymentId={deployment.deploymentId} deploymentName={deployment.name} emailVerified={Boolean(user?.emailVerifiedAt)} />}
 
       {!deleted && !stopped && (
         <Card title="Restart this deployment">

@@ -56,15 +56,20 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
         lock (_sync) return Task.FromResult(_all.Where(d => deploymentIds.Contains(d.DeploymentId)).ToList());
     }
 
-    public Task<bool> TryCreateAsync(Deployment deployment, int maxDeployments, CancellationToken ct)
+    public async Task<bool> TryCreateAsync(Deployment deployment, int maxDeployments, CancellationToken ct) =>
+        await TryCreateAsync(deployment, maxDeployments, maxDeployments, ct) == CreateOutcome.Created;
+
+    public Task<CreateOutcome> TryCreateAsync(Deployment deployment, int maxSavedProjects, int maxActiveDeployments, CancellationToken ct)
     {
         lock (_sync)
         {
             OnWrite?.Invoke("create");
-            if (_all.Count(d => d.UserId == deployment.UserId && d.StoppedAt == null) >= maxDeployments) return Task.FromResult(false);
-            if (_all.Any(d => d.UserId == deployment.UserId && d.Name == deployment.Name && d.StoppedAt == null)) throw new DeploymentNameInUseException(deployment.Name);   // as the real one
+            var mine = _all.Where(d => d.UserId == deployment.UserId).ToList();
+            if (mine.Count(Lifecycle.IsSaved) >= maxSavedProjects) return Task.FromResult(CreateOutcome.SavedProjectLimitReached);       // as the real one: saved first
+            if (mine.Count(Lifecycle.IsActive) >= maxActiveDeployments) return Task.FromResult(CreateOutcome.ActiveDeploymentLimitReached);
+            if (mine.Any(d => d.Name == deployment.Name && d.StoppedAt == null)) throw new DeploymentNameInUseException(deployment.Name);   // as the real one
             _all.Add(deployment);
-            return Task.FromResult(true);
+            return Task.FromResult(CreateOutcome.Created);
         }
     }
 
@@ -242,7 +247,10 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
         }
     }
 
-    public Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, CancellationToken ct)
+    public Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, CancellationToken ct) =>
+        TryBeginStartAsync(deploymentId, ownerId, at, maxActiveDeployments: null, ct);
+
+    public Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, int? maxActiveDeployments, CancellationToken ct)
     {
         lock (_sync)
         {
@@ -250,6 +258,9 @@ internal sealed class FakeDeploymentRepository : IDeploymentRepository
             var d = _all.FirstOrDefault(x => x.DeploymentId == deploymentId);
             var before = d is null ? null : Snapshot(d);
             if (Lifecycle.StartRefusal(d, ownerId) is { } refusal) return Task.FromResult(new LifecycleBeginResult(refusal, before));
+            if (ownerId is { } owner && maxActiveDeployments is { } max
+                && _all.Count(x => x.UserId == owner && x.DeploymentId != deploymentId && Lifecycle.IsActive(x)) >= max)
+                return Task.FromResult(new LifecycleBeginResult(LifecycleBeginOutcome.ActiveLimitReached, before));
             d!.StartRequestedAt = at; d.Status = DeploymentRepository.StatusStarting; d.LastError = null;
             return Task.FromResult(new LifecycleBeginResult(LifecycleBeginOutcome.Started, before));
         }
@@ -323,6 +334,45 @@ internal sealed class FakeRuntimeClient : IRuntimeClient
         Held is null ? Task.FromException<IReadOnlyList<string>>(new RuntimeException("Runtime Manager list request failed")) : Task.FromResult<IReadOnlyList<string>>([.. Held]);
 
     public Task<bool> IsAvailableAsync(CancellationToken ct) => Task.FromResult(Available);
+
+    // ---- custom host names ----
+
+    /// <summary>Every PUT of a deployment's custom host names, in order.</summary>
+    public List<(string DeploymentId, string[] Hostnames)> HostnameCalls { get; } = [];
+
+    /// <summary>The list each deployment's route carries now (what the Runtime Manager holds).</summary>
+    public Dictionary<string, string[]> Hostnames { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Replaces the hostname behaviour (default: accept, applied when a status says the deployment runs).</summary>
+    public Func<string, IReadOnlyList<string>, Task<bool>>? HostnamesBehavior { get; set; }
+
+    /// <summary>What Caddy serves per custom host name (default for a carried name: pending).</summary>
+    public Dictionary<string, CertificateStatusResponse> Certificates { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public async Task<bool> SetHostnamesAsync(string deploymentId, IReadOnlyList<string> hostnames, CancellationToken ct)
+    {
+        lock (_sync) HostnameCalls.Add((deploymentId, [.. hostnames]));
+        var applied = HostnamesBehavior is null || await HostnamesBehavior(deploymentId, hostnames);
+        lock (_sync)
+        {
+            // As the real Runtime Manager: a name already carried by ANOTHER deployment is refused (409) and nothing changes.
+            foreach (var h in hostnames)
+                if (Hostnames.Any(kv => kv.Key != deploymentId && kv.Value.Contains(h, StringComparer.OrdinalIgnoreCase)))
+                    throw new RuntimeException($"Hostname '{h}' is already served by route 'deploy-other'.", HttpStatusCode.Conflict);
+            Hostnames[deploymentId] = [.. hostnames];
+        }
+        return applied;
+    }
+
+    public Task<CertificateStatusResponse?> GetCertificateAsync(string hostname, CancellationToken ct)
+    {
+        lock (_sync)
+        {
+            if (!Hostnames.Values.Any(list => list.Contains(hostname, StringComparer.OrdinalIgnoreCase))) return Task.FromResult<CertificateStatusResponse?>(null);
+            return Task.FromResult<CertificateStatusResponse?>(Certificates.TryGetValue(hostname, out var c) ? c
+                : new CertificateStatusResponse { Status = "pending", Detail = "No certificate is served for this name yet; it is being obtained." });
+        }
+    }
 
     public List<StartRequest> ReplaceCalls { get; } = [];
 
@@ -408,13 +458,15 @@ internal sealed class DeployApp : IAsyncDisposable
     public FakeDeploymentRepository Repo { get; } = new();
     public FakeRuntimeClient Runtime { get; } = new();
     public InMemoryDeploymentEventStore Events { get; } = new();
+    public FakeDomainRepository Domains { get; } = new();
+    public FakeDns Dns { get; } = new();
     public FakeClock Clock { get; } = new();
     public DeployOptions Options { get; }
 
     /// <summary>The protector this host uses: by default the real one on a key ring that lives in memory (shared by the tests of one run), so values are really encrypted.</summary>
     public IEnvironmentProtector Protector { get; }
 
-    private DeployApp(Action<DeployOptions>? configure, int maxDeployments, bool realCoreApi, IEnvironmentProtector? protector)
+    private DeployApp(Action<DeployOptions>? configure, int maxDeployments, bool realCoreApi, IEnvironmentProtector? protector, int maxCustomDomains)
     {
         Protector = protector ?? TestEnvironment.Shared;
         Options = new DeployOptions
@@ -422,6 +474,9 @@ internal sealed class DeployApp : IAsyncDisposable
             GatewayDeployServiceTokenSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Token))).ToLowerInvariant(),
             CoreUrl = "http://core.invalid", DeployCoreServiceSecret = "s", AcrHostname = AcrHost,
         };
+        // Custom domains on, with documentation addresses as the VM's public ones.
+        Options.CustomDomains.Enabled = true;
+        Options.CustomDomains.ExpectedIPv4 = [FakeDns.AwidIPv4];
         configure?.Invoke(Options);
 
         var builder = WebApplication.CreateBuilder(["--environment", "Testing"]);
@@ -432,6 +487,11 @@ internal sealed class DeployApp : IAsyncDisposable
         builder.Services.AddSingleton<IEnvironmentProtector>(Protector);
         builder.Services.AddSingleton<IRuntimeClient>(Runtime);
         builder.Services.AddSingleton<IDeploymentEventStore>(Events);
+        builder.Services.AddSingleton<IDomainRepository>(Domains);
+        builder.Services.AddSingleton<IDnsLookup>(Dns);
+        builder.Services.AddScoped<DomainChecks>();
+        builder.Services.AddScoped<DomainService>();
+        builder.Services.AddSingleton<DomainLocks>();
         builder.Services.AddSingleton<TimeProvider>(Clock);
         builder.Services.AddScoped<DeletionConfirmer>();
         builder.Services.AddDeploymentUpdates();
@@ -440,7 +500,10 @@ internal sealed class DeployApp : IAsyncDisposable
         if (realCoreApi)
             builder.Services.AddCoreApiHttpClient();   // the production registration; talks to Options.CoreUrl
         else
-            builder.Services.AddHttpClient("core-api").ConfigurePrimaryHttpMessageHandler(() => new EntitlementsHandler(maxDeployments));
+        {
+            Plan.MaxCustomDomains = maxCustomDomains;
+            builder.Services.AddHttpClient("core-api").ConfigurePrimaryHttpMessageHandler(() => new EntitlementsHandler(maxDeployments, Plan));
+        }
 
         App = builder.Build();
         App.MapDeployApi();
@@ -453,7 +516,7 @@ internal sealed class DeployApp : IAsyncDisposable
 
     /// <param name="realCoreApi">True: the Core API client really calls <see cref="DeployOptions.CoreUrl"/> (a real Gateway) instead of answering from a canned entitlements response.</param>
     /// <param name="protector">Replaces the environment protector (a test of what happens when the key ring does not work).</param>
-    public static DeployApp Start(Action<DeployOptions>? configure = null, int maxDeployments = 2, bool realCoreApi = false, IEnvironmentProtector? protector = null) => new(configure, maxDeployments, realCoreApi, protector);
+    public static DeployApp Start(Action<DeployOptions>? configure = null, int maxDeployments = 2, bool realCoreApi = false, IEnvironmentProtector? protector = null, int maxCustomDomains = 3) => new(configure, maxDeployments, realCoreApi, protector, maxCustomDomains);
 
     /// <summary>The scheme and authority this Deploy API listens on (loopback, OS-assigned port).</summary>
     public string Address => Client.BaseAddress!.GetLeftPart(UriPartial.Authority);
@@ -481,12 +544,26 @@ internal sealed class DeployApp : IAsyncDisposable
         await App.DisposeAsync();
     }
 
-    private sealed class EntitlementsHandler(int maxDeployments) : HttpMessageHandler
+    /// <summary>The plan the fake Core reports, changeable during a test: a downgrade, an upgrade, a lapse (no plan) or a Core that does not answer.</summary>
+    public TestPlan Plan { get; } = new();
+
+    internal sealed class TestPlan
+    {
+        public int MaxCustomDomains { get; set; }
+        /// <summary>The account has no Deploy plan (a lapsed subscription): the Core answers with no entitlements.</summary>
+        public bool None { get; set; }
+        /// <summary>The Core answers 503.</summary>
+        public bool Down { get; set; }
+    }
+
+    private sealed class EntitlementsHandler(int maxDeployments, TestPlan plan) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            Task.FromResult(plan.Down ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : plan.None
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"deploy\":null,\"access\":\"none\"}", Encoding.UTF8, "application/json") }
+                : new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent($"{{\"deploy\":{{\"maxDeployments\":{maxDeployments},\"maxMemoryMb\":1024,\"maxCpuCores\":2,\"maxDiskMb\":4096}}}}", Encoding.UTF8, "application/json"),
+                Content = new StringContent($"{{\"deploy\":{{\"maxDeployments\":{maxDeployments},\"maxMemoryMb\":1024,\"maxCpuCores\":2,\"maxDiskMb\":4096,\"maxCustomDomains\":{plan.MaxCustomDomains}}}}}", Encoding.UTF8, "application/json"),
             });
     }
 }

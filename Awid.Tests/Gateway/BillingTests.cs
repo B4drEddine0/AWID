@@ -32,8 +32,9 @@ public sealed class BillingTests
             Assert.Equal(PlanCatalog.ChargedAmount(plan), page.GetProperty("prices").GetProperty("USD").GetInt64());
             Assert.Single(page.GetProperty("prices").EnumerateObject());   // only the charged currency: MAD is never a price, only an approximate display
             var limits = page.GetProperty("limits");
-            Assert.Equal(plan.Limits, new DeployLimits(limits.GetProperty("maxDeployments").GetInt32(), limits.GetProperty("maxMemoryMb").GetInt32(),
-                limits.GetProperty("maxCpuCores").GetDouble(), limits.GetProperty("maxDiskMb").GetInt32()));
+            Assert.Equal(plan.Limits, new DeployLimits(limits.GetProperty("maxActiveDeployments").GetInt32(), limits.GetProperty("maxSavedProjects").GetInt32(),
+                limits.GetProperty("maxMemoryMb").GetInt32(), limits.GetProperty("maxCpuCores").GetDouble(), limits.GetProperty("maxDiskMb").GetInt32(),
+                limits.GetProperty("maxCustomDomains").GetInt32()));
             Assert.Equal(plan.Policies.Support, page.GetProperty("support").GetString());
         }
         Assert.Equal("USD", json.RootElement.GetProperty("currency").GetString());

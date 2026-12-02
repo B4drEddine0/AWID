@@ -25,8 +25,8 @@ const slow = { timeout: 4000 };
 
 const user = { id: USER_ID, email: "dev@example.test", displayName: "Dev", createdAt: "2026-11-01T10:00:00Z", emailVerifiedAt: "2026-11-01T10:05:00Z" };
 const unverifiedUser = { ...user, emailVerifiedAt: null };
-const plan: DeployStatus = { betaAccess: false, maxDeployments: 2, maxMemoryMb: 512, maxCpuCores: 1, maxDiskMb: 1024, access: "preview" };
-const noAccess: DeployStatus = { betaAccess: false, maxDeployments: 0, maxMemoryMb: 0, maxCpuCores: 0, maxDiskMb: 0, access: "none" };
+const plan: DeployStatus = { betaAccess: false, maxDeployments: 2, maxActiveDeployments: 2, maxSavedProjects: 2, maxMemoryMb: 512, maxCpuCores: 1, maxDiskMb: 1024, access: "preview" };
+const noAccess: DeployStatus = { betaAccess: false, maxDeployments: 0, maxActiveDeployments: 0, maxSavedProjects: 0, maxMemoryMb: 0, maxCpuCores: 0, maxDiskMb: 0, access: "none" };
 
 /** A deployment as a current server reports it: with its configuration (and the NAMES of its environment variables). */
 const configured = (over: Partial<Deployment> = {}): Deployment => ({
@@ -47,6 +47,8 @@ function gateway(routes: Record<string, Handler>) {
     const handler = routes[key];
     // A platform that predates the environment API (the Environment card says so quietly): these tests are about something else unless they route it.
     if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/env$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
+    // Likewise a platform that predates custom domains (the Domains card says so quietly).
+    if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/domains$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
     if (!handler) throw new Error(`unexpected request: ${key}`);
     return handler(init);
   });
@@ -765,7 +767,7 @@ describe("Deploy page: the list", () => {
     ]));
     renderPage("/dashboard/deploy");
 
-    expect(await screen.findByText("Your deployments (3 of 2)", {}, slow)).toBeTruthy();
+    expect(await screen.findByText("Your deployments (3 of 2 kept)", {}, slow)).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Resources" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Last updated" })).toBeTruthy();
     expect(screen.getByText("256 MB memory · 0.25 CPU cores · 512 MB disk")).toBeTruthy();

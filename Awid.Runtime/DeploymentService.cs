@@ -392,6 +392,44 @@ public sealed class DeploymentService(
         await containers.StopAsync(deploymentId, ct);      // container + its anonymous volumes, Caddy attachment, network
         registry.Remove(deploymentId);                     // only now is it gone, and the Stopping tombstone with it
         registry.MarkDeleted(deploymentId);                // a start request that was delayed in flight and arrives after this must not create it
+        caddy.ForgetCustomHostnames(deploymentId);         // its custom host names die with it: a later deployment never inherits them
+    }
+
+    /// <summary>
+    /// Sets the custom host names of a deployment (verified and activated by the Deploy API) and, when the deployment runs, rewrites its route at once so they are served
+    /// (or no longer served). Under the deployment's lock, so it never interleaves with a start, update, restart, stop or delete of it; a deployment that is not running
+    /// keeps the list for its next start. Idempotent. When Caddy refuses (a host is served by another deployment's route), the previous list is restored and the error
+    /// is raised: nothing half-applied stays behind.
+    /// </summary>
+    /// <summary>Whether any deployment currently carries <paramref name="hostname"/> as a custom host name.</summary>
+    public bool ServesCustomHostname(string hostname) => caddy.CarriesCustomHostname(hostname);
+
+    /// <returns>True when the route was rewritten now; false when the deployment does not run here (the list applies at its next start).</returns>
+    public async Task<bool> SetCustomHostnamesAsync(string deploymentId, IReadOnlyList<string> hostnames, CancellationToken ct)
+    {
+        TenantNaming.RequireDeploymentId(deploymentId);
+        using var held = await locks.LockAsync(KeyedLocks.DeploymentKey(deploymentId), ct);
+        if (registry.IsStopping(deploymentId)) throw new DeploymentStoppingException(deploymentId);
+
+        var previous = caddy.LeaseOf(deploymentId);
+        var served = caddy.CustomHostnamesOf(deploymentId);
+        var names = caddy.SetCustomHostnames(deploymentId, hostnames);   // validates every name; renews the lease
+
+        var state = registry.Get(deploymentId);
+        if (state is null || state.Provisioning || string.IsNullOrEmpty(state.ContainerIp)) return false;   // a start in flight applies the list itself
+        // The same names as already served: only the lease is renewed, Caddy is not reconfigured (the monitor sends every list every few minutes; each change of
+        // Caddy's configuration is a reload). The reconciler repairs a route that does not carry what is recorded here.
+        if (served is not null && previous is { Adopted: false } && served.SequenceEqual(names, StringComparer.Ordinal)) return true;
+        try
+        {
+            await caddy.UpsertRouteAsync(deploymentId, state.StartRequest.DeploymentName, state.ContainerIp, state.Port, ct);
+            return true;
+        }
+        catch
+        {
+            caddy.RestoreLease(deploymentId, previous);
+            throw;
+        }
     }
 
     /// <summary>

@@ -953,6 +953,10 @@ namespace Awid.ControlPlane.Data.Migrations
                         .HasColumnType("character varying(256)")
                         .HasColumnName("external_ref");
 
+                    b.Property<bool>("LegacyEntitlement")
+                        .HasColumnType("boolean")
+                        .HasColumnName("legacy_entitlement");
+
                     b.Property<string>("Plan")
                         .IsRequired()
                         .HasMaxLength(32)

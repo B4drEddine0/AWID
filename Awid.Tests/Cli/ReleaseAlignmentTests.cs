@@ -99,6 +99,106 @@ public sealed class ReleaseAlignmentTests
         Assert.DoesNotContain("test \"${executed}\" = \"${total}\"", release);   // the old zero-skips rule that the missing infrastructure made impossible to meet
     }
 
+    /// <summary>
+    /// The Docker smoke tests build real images (25 minutes or more cold) and only run when AWID_DOCKER_SMOKE=1, which only the Docker smoke tests workflow sets. Any other
+    /// workflow that runs them reports them as skipped, and both ci.yml and release.yml fail on a skipped test that is not allow-listed (found 2026-12-02: release.yml ran all
+    /// 20 and would have failed a tag build). So the Linux test step must exclude the category in BOTH workflows, identically, every smoke test class must carry the trait the
+    /// filter relies on, and the one workflow that runs them must select exactly that category.
+    /// </summary>
+    [Fact]
+    public void Only_the_docker_smoke_workflow_runs_the_docker_smoke_tests_and_ci_and_release_exclude_them_identically()
+    {
+        var ci = File.ReadAllText(RepoFile(".github/workflows/ci.yml")).Replace("\r\n", "\n");
+        var release = File.ReadAllText(RepoFile(".github/workflows/release.yml")).Replace("\r\n", "\n");
+        var smoke = File.ReadAllText(RepoFile(".github/workflows/docker-smoke.yml")).Replace("\r\n", "\n");
+
+        // The Linux test step: the one that is followed by the skip check. (ci.yml's Windows job and release.yml's Windows build run without a skip check, and skip these tests harmlessly.)
+        static string LinuxTestStep(string workflow)
+        {
+            var match = Regex.Match(workflow, @"(?s)      - name: Run the tests \(all but the Docker smoke tests[^\n]*\n        run: dotnet test Awid\.slnx[^\n]*\n(?=      - name: Fail on any skipped test)");
+            Assert.True(match.Success, "a workflow's Linux test step must be named 'Run the tests (all but the Docker smoke tests ...' and be followed by the skipped-test check");
+            return match.Value;
+        }
+
+        var ciStep = LinuxTestStep(ci);
+        Assert.Equal(ciStep, LinuxTestStep(release));
+        Assert.Contains("--filter \"Category!=DockerSmoke\"", ciStep);
+
+        // Every smoke test class has the trait (a new class without it would run in, and fail, the release job).
+        var testDir = RepoFile("Awid.Tests/Cli/Init");
+        var smokeFiles = Directory.GetFiles(testDir, "*.cs").Where(f => Regex.IsMatch(File.ReadAllText(f), @"\[DockerSmoke(Fact|Theory)\]")).ToList();
+        Assert.NotEmpty(smokeFiles);
+        foreach (var file in smokeFiles)
+            Assert.True(File.ReadAllText(file).Contains("[Trait(\"Category\", \"DockerSmoke\")]"), $"{Path.GetFileName(file)} uses [DockerSmokeFact/Theory] but its class has no [Trait(\"Category\", \"DockerSmoke\")], so the CI and release filters would not exclude it");
+
+        // The workflow that does run them selects exactly the category and sets the switch that un-skips them; no other workflow sets that switch.
+        Assert.Contains("--filter \"Category=DockerSmoke\"", smoke);
+        Assert.Contains("AWID_DOCKER_SMOKE: \"1\"", smoke);
+        Assert.DoesNotContain("AWID_DOCKER_SMOKE", ci);
+        Assert.DoesNotContain("AWID_DOCKER_SMOKE", release);
+    }
+
+    /// <summary>
+    /// The custom-domain Caddy tests need more than the admin API: the HTTPS listener (published as 8443), a Caddy that issues its certificates from its own internal CA
+    /// (<c>local_certs</c>, never Let's Encrypt for names the test does not own) and the container's name (the access-log test reads that container's output). A tag build
+    /// fails on any skipped test, so a release.yml that provides less than ci.yml fails the release's own test job (found 2026-12-02: three tests skipped). The whole step must
+    /// therefore be the same in both workflows, every variable it exports must be one the tests read, and its Caddyfile substitutions must still match deploy-vm/Caddyfile.
+    /// </summary>
+    [Fact]
+    public void The_release_and_ci_workflows_start_the_real_caddy_identically_so_the_custom_domain_tests_run_in_both()
+    {
+        var ci = File.ReadAllText(RepoFile(".github/workflows/ci.yml")).Replace("\r\n", "\n");
+        var release = File.ReadAllText(RepoFile(".github/workflows/release.yml")).Replace("\r\n", "\n");
+
+        static string Step(string workflow, string name)
+        {
+            var match = Regex.Match(workflow, @"(?s)      - name: " + Regex.Escape(name) + @"\n.*?(?=\n      - )");
+            Assert.True(match.Success, $"a workflow has no step '{name}'");
+            return match.Value;
+        }
+
+        const string StepName = "Start a real Caddy for the Caddy admin integration tests";
+        var ciStep = Step(ci, StepName);
+        var releaseStep = Step(release, StepName);
+
+        // 1. The same step, character for character: nothing can be added to one workflow and forgotten in the other.
+        Assert.Equal(ciStep, releaseStep);
+
+        // 2. Each setting the Caddy tests depend on is there (so reverting it in BOTH workflows at once is caught too).
+        foreach (var setting in new[]
+        {
+            "tls internal",                                                        // certificates from Caddy's internal CA instead of the Cloudflare DNS challenge
+            "\\tlocal_certs\\n",                                                   // ... also for the names the custom-domain tests use
+            "-p 127.0.0.1:2019:2019 -p 127.0.0.1:8443:443",                        // the admin API and the HTTPS listener
+            "echo \"AWID_TEST_CADDY_ADMIN=127.0.0.1:2019\" >> \"$GITHUB_ENV\"",
+            "echo \"AWID_TEST_CADDY_HTTPS=127.0.0.1:8443\" >> \"$GITHUB_ENV\"",
+            "echo \"AWID_TEST_CADDY_CONTAINER=caddy-itest\" >> \"$GITHUB_ENV\"",
+        })
+        {
+            Assert.Contains(setting, ciStep);
+            Assert.Contains(setting, releaseStep);
+        }
+
+        // 3. The values agree with each other: the container is the one that is started, the HTTPS variable names the port that is published.
+        Assert.Equal(Regex.Match(ciStep, @"docker run -d --name (\S+)").Groups[1].Value, Regex.Match(ciStep, @"AWID_TEST_CADDY_CONTAINER=(\S+?)""").Groups[1].Value);
+        Assert.Equal(Regex.Match(ciStep, @"-p 127\.0\.0\.1:(\d+):443").Groups[1].Value, Regex.Match(ciStep, @"AWID_TEST_CADDY_HTTPS=127\.0\.0\.1:(\d+)""").Groups[1].Value);
+
+        // 4. Every variable the step exports is one the tests read (a misspelled name would silently skip them).
+        var testSources = string.Concat(
+            File.ReadAllText(RepoFile("Awid.Tests/Runtime/CaddyAdminIntegrationTests.cs")),
+            File.ReadAllText(RepoFile("Awid.Tests/Runtime/CaddyCustomDomainIntegrationTests.cs")));
+        foreach (var variable in Regex.Matches(ciStep, @"echo ""(AWID_TEST_CADDY_[A-Z]+)=").Select(m => m.Groups[1].Value))
+            Assert.Contains($"\"{variable}\"", testSources);
+
+        // 5. The substitutions still match the Caddyfile exactly once each: the step fails (and the tests do not run) when a Caddyfile edit breaks one.
+        var caddyfile = File.ReadAllText(RepoFile("deploy-vm/Caddyfile")).Replace("\r\n", "\n");
+        var substitutions = Regex.Matches(ciStep, @"\(""(?<old>(?:[^""\\]|\\.)*)"",\s*""(?<new>(?:[^""\\]|\\.)*)""\),")
+            .Select(m => m.Groups["old"].Value.Replace("\\n", "\n").Replace("\\t", "\t").Replace("\\\"", "\"").Replace("\\\\", "\\")).ToList();
+        Assert.Equal(3, substitutions.Count);
+        foreach (var old in substitutions)
+            Assert.True(caddyfile.Split(old).Length == 2, $"the CI substitution {old.Replace("\n", "\\n").Replace("\t", "\\t")} does not occur exactly once in deploy-vm/Caddyfile");
+    }
+
     [Fact]
     public void The_deploy_documentation_names_only_subcommands_the_cli_has()
     {

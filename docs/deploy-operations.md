@@ -1,6 +1,6 @@
 # AWID Deploy VM — Operations Runbook (install, upgrade, rollback, backup, disaster recovery, monitoring)
 
-**Status: written in the repository during M1 Stage 1.5. Nothing in this document has been executed on a host.** Every procedure marked
+**Status: written in the repository during M1 Stage 1.5. Procedures that have since been carried out on the Deploy VM say so, with a dated production record; nothing else in this document has been executed on a host.** Every procedure marked
 **[LIVE]** is a validation gate that must be performed on the Deploy VM (and only the Deploy VM, `<deploy-vm-ip>`; never the Tunnel VM) under a
 separate infrastructure approval before any tenant is admitted. A procedure that has only been exercised against stubs or fakes says so.
 
@@ -40,7 +40,7 @@ Do not skip a step or reorder; each step has a verification that must pass befor
    memory/CPU/pids limits are applied (the Runtime inspects them after create and refuses to continue otherwise), `RepoDigests` is populated after a pull by digest.
 4. **Install M0 + M1 host files**: DOCKER-USER rules (byte-identical to `deploy-vm/firewall/docker-user.v4.rules`/`v6.rules`), host-input policy, `awid-firewall-verify.{service,timer}`.
    Verify with `deploy-vm/m0-install-rules.sh` idempotence, the verifier status file (`age < 90 s`), and a boot-order check (preload < docker < firewall unit).
-5. **Registry credential.** Operator creates `/etc/awid/acr-credential` (two lines: username, password/token; root-owned `0600`). **Claude/automation never reads or prints it.**
+5. **Registry credential.** Operator creates `/etc/awid/acr-credential` (two lines: username, password/token; root-owned `0600`). **No automation or assistant tool ever reads or prints it.**
    `awid-runtime.service` loads it with `LoadCredential=`; verify a pull of a digest-pinned image *through the Runtime Manager* works and that the credential does not appear in `docker inspect`, `ps`, the journal or the process environment.
 6. **Capacity configuration** in `/etc/awid/runtime.env` from `deploy-vm/runtime.env.example`. `Runtime__CapacityMode=Enforced` (default) refuses admission until **all six** limits are set:
    `MaxTenants`, `MaxTotalMemoryMb`, `MaxTotalCpuCores`, `MaxTotalDiskMb`, `MaxImageSizeMb`, `MaxTotalImageStorageMb`. Values come from measured VM capacity (section 8) — none are provided by the repository.
@@ -239,6 +239,15 @@ No metrics endpoint (Prometheus/OTel), no log shipping, no external uptime probe
 * Routes are re-pushed from container labels on every reconcile; a Caddy restart loses nothing durable.
 * Certificate: one wildcard via DNS-01 (Cloudflare token, from `.env`, **not** in the repository). Caddy renews automatically at ~⅔ lifetime; failures appear in the Caddy container log. **[LIVE]** verify the token has only `Zone:DNS:Edit` for the one zone, and test issuance against the staging CA first. Back up `caddy_data` (contains the ACME account key).
 * Known limitation: while a route push fails, only the affected tenant is unreachable; there is no fail-closed catch-all other than Caddy's default empty response.
+* **Custom domains (added 2026-12-01, OFF until configured).** A verified custom host name is an extra host matcher on the deployment's own route, written by the
+  Runtime Manager when the Deploy API sends the deployment's list of connected names (`PUT /deployments/{id}/hostnames`). Caddy's automatic HTTPS then obtains a
+  per-name certificate (HTTP-01/TLS-ALPN-01, Let's Encrypt, `ACME_EMAIL`); there is **no** `on_demand` TLS, so a name that is not on a route has no certificate and
+  fails at the TLS handshake. Certificate state is read by the Runtime Manager with a real TLS handshake to `127.0.0.1:443` against the system trust store. The
+  Runtime Manager drops custom names the Deploy API has not re-confirmed for 3 hours (a lease). Access logs: one filter for every site (the AWID names and a
+  catch-all that custom and unknown names fall under) drops the URI, request headers, client address, TLS details and response headers. Operators can release a
+  claim (`POST /api/admin/domains/{id}/release`, reason required, audited). Settings,
+  prerequisites (Azure NSG 80/443 from Internet, a static public IPv4, outbound HTTPS to the DoH resolvers and to Let's Encrypt), rollout and rollback:
+  [custom-domains.md](custom-domains.md#operations).
 
 ---
 
@@ -252,23 +261,45 @@ No metrics endpoint (Prometheus/OTel), no log shipping, no external uptime probe
 
 ---
 
-### Proposed capacity for the Deploy VM (measured 2026-11-17; NOT configured, admission stays disabled)
+### Proposed capacity for the Deploy VM (revised 2026-12-01 for the student-sized plans; NOT configured, admission stays disabled)
 
-Measured: 2 vCPU, 7881 MB RAM (no swap), 128 GB XFS data disk (about 125,700 MiB available, project quota on), 29 GB root. Proposal (MB means MiB, matching the fields): `Runtime__Capacity__MaxTotalMemoryMb=4096`, `MaxTotalCpuCores=1`,
-`MaxTotalDiskMb=61440`, `MaxTotalImageStorageMb=20480`, **`MaxImageSizeMb=2048` and `MaxTenants=4` (my derivations, to be approved)**. Nothing in the repository sets them; `CapacityProposalTests` shows what they admit and refuse.
+The VM is a Standard_B2s_v2. Measured 2026-11-17: 2 vCPU, 7881 MB RAM (no swap), 128 GB XFS data disk (about 125,700 MiB available, project quota on), 29 GB root.
+Proposal (MB means MiB, matching the fields): `Runtime__Capacity__MaxTenants=12`, `MaxTotalMemoryMb=4096`, `MaxTotalCpuCores=1.5`, `MaxTotalDiskMb=24576`,
+`MaxImageSizeMb=2048`, `MaxTotalImageStorageMb=49152` (to be approved). Nothing in the repository sets them; `CapacityProposalTests` shows what they admit and refuse.
+
+The capacity is GLOBAL (every customer together) and separate from the plans: plan numbers are per-deployment ceilings and per-user counts, not reservations. Only RUNNING
+deployments occupy it (a stopped deployment's container is removed). When it is full, a creation or a start is refused with a clear message; nothing that runs is stopped or
+removed to make room.
 
 | Field | Proposed | What it bounds | Interaction |
 |---|---|---|---|
-| `MaxTenants` | 4 | number of deployments | A safety net: at the default size (256 MB, 0.25 CPU, 512 MB) CPU allows exactly 4, so the count and CPU stop the fifth together. |
-| `MaxTotalMemoryMb` | 4096 | SUM of per-container memory limits | Leaves 3.7 GB of the 7.7 GB for the OS, PostgreSQL, Caddy, the Runtime Manager and the Deploy API. Never binds first: starter/beta tenants are at most 256 MB each, Pro 512. |
-| `MaxTotalCpuCores` | 1 | SUM of per-container CPU limits | **The binding limit.** One of the two vCPUs stays with the host services; nothing is oversubscribed. 4 default tenants, or 2 at the starter maximum (0.5), or ONE Pro tenant (1.0 CPU) fills it. |
-| `MaxTotalDiskMb` | 61440 | SUM of per-container writable-layer quotas (XFS project quota) | Starter 512 MB each, Pro 2048: 120 starter tenants would fit, so it never binds before CPU. It does NOT include image layers. |
-| `MaxImageSizeMb` | 2048 | ONE image, as the engine reports it after the pull | Image layers are outside every quota. Equal to the largest per-tenant disk limit (Pro 2048). |
-| `MaxTotalImageStorageMb` | 20480 | ALL tenant images together | Must hold each tenant's current image AND the previous one while an update waits for garbage collection: 4 tenants x 2048 x 2 = 16384 <= 20480. A pull can transiently exceed it by one image per concurrent start. |
+| `MaxTenants` | 12 | running deployments | Binds first for Free-sized deployments (256 MB, 0.1 vCPU): 12 x 256 MB = 3 GB and 1.2 vCPU still leave room. |
+| `MaxTotalMemoryMb` | 4096 | SUM of per-container memory limits | Hard limits, never overcommitted. Leaves 3.7 GB of the 7.7 GB for the OS, PostgreSQL, Caddy, the Runtime Manager and the Deploy API. 16 x 256 MB or 8 x 512 MB. |
+| `MaxTotalCpuCores` | 1.5 | SUM of per-container CPU limits | **Binds first for paid sizes**: 6 Starter- or Pro-sized (0.25) or 3 Business-sized (0.5) deployments. CPU limits are ceilings; their sum stays half a vCPU below the VM's two, which the host services always keep. One Business account at its limits needs exactly 1.5. |
+| `MaxTotalDiskMb` | 24576 | SUM of per-container writable-layer quotas (XFS project quota) | 12 tenants x the largest per-deployment quota (Business, 2048): every quota a tenant could fill fits, so disk is never overcommitted. It does NOT include image layers. |
+| `MaxImageSizeMb` | 2048 | ONE image, as the engine reports it after the pull | Image layers are outside every quota. Equal to the largest per-deployment disk limit. |
+| `MaxTotalImageStorageMb` | 49152 | ALL tenant images together | Holds each running tenant's current image AND the previous one while an update waits for garbage collection, at the maximum size: 12 x 2048 x 2 = 49152. A pull can transiently exceed it by one image per concurrent start. |
 
-Disk, all on the 128 GB volume: limits 60 GiB + images 20 GiB + one transient pull 2 GiB = 82 GiB, 65 % of the 125,700 MiB available, leaving about 43 GiB for container logs (10 MB x 3 per container), PostgreSQL, the build cache (1.7 GB now,
-mostly reclaimable) and a free-space margin. The limits are ceilings, not allocations: real usage is usually far lower. **The binding constraint is CPU**: with 1 CPU the VM serves about 4 small tenants. Raising `MaxTotalCpuCores` to 2 would
-put tenants and the host services on the same two vCPUs; that is a conscious later choice, not part of this proposal.
+Disk, all on the 128 GB volume: quotas 24 GiB + images 48 GiB + one transient pull 2 GiB = 74 GiB, 60 % of the 125,700 MiB available, leaving about 48 GiB for container
+logs (10 MB x 3 per container), PostgreSQL, the build cache and a free-space margin. The limits are ceilings, not allocations: real usage is usually far lower.
+
+**The 1.5 vCPU ceiling requires operational monitoring.** Standard_B2s_v2 is a BURSTABLE VM: it earns CPU credits below its baseline and spends them above it, and its
+sustained CPU is below two full vCPUs. If tenants use their CPU ceilings for long, the credits run out and Azure throttles the WHOLE VM (tenants, the Deploy API, the
+Runtime Manager and PostgreSQL) to the baseline. Before and after setting the proposal:
+
+* alert on the VM's **CPU Credits Remaining** (Azure Monitor metric) falling below a quarter of its maximum, and on sustained **Percentage CPU** above the baseline;
+* watch the Runtime Manager's reserved CPU (`GET /diagnostics`, the administration dashboard's **Capacity check**) against real usage;
+* when credits trend down, LOWER `Runtime__Capacity__MaxTotalCpuCores` (for example to 1.0) or `MaxTenants`: new deployments and starts are refused, nothing that runs is
+  touched. A larger VM is a separate infrastructure decision and is not part of this proposal.
+
+**Configuration safety.** None of the six settings has a default: the mode is `Enforced` unless `Runtime__CapacityMode=TestingUnlimited` is set, and in `Enforced` a
+setting that is missing, misspelled, zero, negative or not finite refuses EVERY admission and names the setting (`CapacityTests`, `CapacityConfigurationSafetyTests`); a
+value that is not a number stops the Runtime Manager from starting. `install-package.sh check` refuses `TestingUnlimited` unless `--allow-testing-capacity` is given
+for an isolated test, and requires all six to be positive numbers (`PackagingTests`). What no check can catch is a valid number that is larger than intended (for example
+40960 instead of 4096): compare the values with this table when setting them.
+
+The earlier proposal (2026-11-17: 4 tenants, 4096 MB, 1 vCPU, 61440 MB disk, 20480 MB images) was sized for the previous plans (up to 1 vCPU per deployment). With 1 vCPU, only
+4 default-sized tenants fit and one Business account at its new limits (1.5 vCPU) would not.
 
 ## 9. Mandatory live gates before tenant admission (all **[LIVE]**, all on the Deploy VM only)
 
@@ -285,5 +316,6 @@ put tenants and the host services on the same two vCPUs; that is a conscious lat
 | G9 Capacity numbers | six limits set from measured capacity; refusal at each limit observed | fakes |
 | G10 Monitoring & rollback | each alert in section 6 fired once deliberately; a binary rollback rehearsed | none (no monitoring stack exists) |
 | G11 Deploy API placement | `127.0.0.1:5432` reachable from the host only (not from another host, not from a tenant container); Caddy reaches `172.30.0.1:9090` and a tenant container cannot; the four AWID `ufw-before-input` rules are the first four; the firewall verifier still reports `hostInput: true` | netns test with real iptables; static compose/Caddyfile/snippet agreement |
+| G12 Custom domains (only before enabling them) | the Azure NSG allows TCP 80 and 443 from Internet; the public IPv4 is static; from the host, the DoH resolvers answer; with a test domain: TXT verified, CNAME connected, a Let's Encrypt certificate served and reported `issued`, removal takes the name off the route (TLS handshake fails), an apex A record connected; turning the feature off withdraws the names | real-Caddy integration test (multi-host route, routing and removal, internal CA reported untrusted); fakes for DNS |
 
 Admission is enabled only when every gate has a dated, recorded pass. Passing the repository test suite is **not** a gate.

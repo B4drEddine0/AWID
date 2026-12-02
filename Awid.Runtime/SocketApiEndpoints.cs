@@ -220,6 +220,37 @@ public static class SocketApiEndpoints
             }
         });
 
+        // PUT /deployments/{id}/hostnames  {"hostnames": ["app.example.com"]}  — the deployment's verified custom host names (the Deploy API's whole, current list; idempotent).
+        // 200 {"applied": true} when the running deployment's route was rewritten, {"applied": false} when it does not run here (applied at its next start). 400: a name
+        // that is not an acceptable custom host name (never under the public domain). 409: a name is served by another deployment's route, or a delete is under way.
+        app.MapPut("/deployments/{id}/hostnames", async (string id, HostnamesRequest request, CancellationToken ct) =>
+        {
+            if (!TenantNaming.IsValidDeploymentId(id)) return Results.BadRequest(new { error = "Invalid deployment ID" });
+            try
+            {
+                var applied = await deployments.SetCustomHostnamesAsync(id, request.Hostnames ?? [], ct);
+                return Results.Ok(new { applied });
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (CaddyClient.HostnameInUseException ex) { return Results.Problem(ex.Message, statusCode: 409); }
+            catch (DeploymentStoppingException ex) { return Results.Conflict(new { error = ex.Message }); }
+            catch (FirewallNotVerifiedException ex) { return Results.Problem(ex.Message, statusCode: 503); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Setting the custom host names of {DeploymentId} failed", id);
+                return Results.Problem("The custom host names could not be applied; retry.", statusCode: 500);
+            }
+        });
+
+        // GET /certificates/{hostname}  — whether Caddy serves a trusted certificate for a custom host name (see CertificateProbe). Only for a name a deployment carries:
+        // this is not a general TLS probe.
+        app.MapGet("/certificates/{hostname}", async (string hostname, CancellationToken ct) =>
+        {
+            if (!deployments.ServesCustomHostname(hostname)) return Results.NotFound(new { error = "No deployment carries this custom host name." });
+            var result = await CertificateProbe.ProbeAsync(hostname, options.Value.CaddyHttpsEndpoint, DateTimeOffset.UtcNow, TimeSpan.FromSeconds(10), ct);
+            return Results.Ok(result);
+        });
+
         // GET /deployments/{id}/logs?tail=100  — recent container logs
         app.MapGet("/deployments/{id}/logs", async (string id, int? tail, CancellationToken ct) =>
         {

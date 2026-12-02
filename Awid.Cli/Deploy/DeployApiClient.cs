@@ -137,6 +137,54 @@ public sealed class DeployApiClient(HttpClient http)
         return await SendChangeAsync<EnvironmentChangeResultDto>(request, ct);
     }
 
+    /// <summary>A deployment's custom domains and the account's allowance. Null: no such deployment of yours, or a platform without custom domains (the deployment lookup before tells them apart).</summary>
+    public async Task<DomainListDto?> GetDomainsAsync(string deploymentId, CancellationToken ct)
+    {
+        using var response = await http.GetAsync($"/api/deploy/deployments/{deploymentId}/domains", ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        await EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<DomainListDto>(JsonOptions, ct);
+    }
+
+    /// <summary>Claims a host name for a deployment (201). A refusal (invalid name, plan limit, already in use) is a <see cref="DeployException"/> with the platform's words.</summary>
+    public async Task<DomainDto> AddDomainAsync(string deploymentId, string hostname, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/deploy/deployments/{deploymentId}/domains") { Content = JsonContent.Create(new { hostname }, options: JsonOptions) };
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        using var response = await http.SendAsync(request, ct);
+        await EnsureSuccessAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<DomainDto>(JsonOptions, ct))!;
+    }
+
+    /// <summary>Checks a domain's DNS on the platform now; returns the domain as it is after the check.</summary>
+    public async Task<DomainDto> VerifyDomainAsync(string deploymentId, Guid domainId, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/deploy/deployments/{deploymentId}/domains/{domainId}/verify");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        using var response = await http.SendAsync(request, ct);
+        await EnsureSuccessAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<DomainDto>(JsonOptions, ct))!;
+    }
+
+    /// <summary>Suspends a domain (it stops being served; everything about it is kept) or resumes it (served again if the plan has room).</summary>
+    public async Task<DomainDto> ChangeDomainAsync(string deploymentId, Guid domainId, string action, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/deploy/deployments/{deploymentId}/domains/{domainId}/{action}");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        using var response = await http.SendAsync(request, ct);
+        await EnsureSuccessAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<DomainDto>(JsonOptions, ct))!;
+    }
+
+    /// <summary>Removes a domain; it stops being served at once.</summary>
+    public async Task RemoveDomainAsync(string deploymentId, Guid domainId, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"/api/deploy/deployments/{deploymentId}/domains/{domainId}");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        using var response = await http.SendAsync(request, ct);
+        await EnsureSuccessAsync(response, ct);
+    }
+
     /// <summary>The registry host and the caller's own image namespace, for <c>awid deploy init</c>. Null when the platform does not say (an older platform, or no registry configured).</summary>
     public async Task<RegistryInfoDto?> GetRegistryInfoAsync(CancellationToken ct)
     {
@@ -447,6 +495,40 @@ public sealed record EnvironmentVariableDto
 
     /// <summary>Only for a plain variable. A secret's value is never returned.</summary>
     [JsonPropertyName("value")] public string? Value { get; init; }
+}
+
+/// <summary>One DNS record to create for a custom domain.</summary>
+public sealed record DnsRecordDto(
+    [property: JsonPropertyName("purpose")] string Purpose,
+    [property: JsonPropertyName("type")] string Type,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("value")] string Value,
+    [property: JsonPropertyName("note")] string? Note);
+
+/// <summary>A custom domain as the platform reports it (see the Deploy API's DomainView).</summary>
+public sealed record DomainDto
+{
+    [JsonPropertyName("id")] public Guid Id { get; init; }
+    [JsonPropertyName("hostname")] public required string Hostname { get; init; }
+    [JsonPropertyName("status")] public required string Status { get; init; }
+    [JsonPropertyName("apex")] public bool? Apex { get; init; }
+    [JsonPropertyName("problem")] public string? Problem { get; init; }
+    [JsonPropertyName("suspension")] public string? Suspension { get; init; }
+    [JsonPropertyName("suspensionDetail")] public string? SuspensionDetail { get; init; }
+    [JsonPropertyName("certificateStatus")] public string CertificateStatus { get; init; } = "none";
+    [JsonPropertyName("certificateDetail")] public string? CertificateDetail { get; init; }
+    [JsonPropertyName("httpsReady")] public bool HttpsReady { get; init; }
+    [JsonPropertyName("url")] public string? Url { get; init; }
+    [JsonPropertyName("records")] public List<DnsRecordDto> Records { get; init; } = [];
+}
+
+/// <summary>A deployment's custom domains and the account's allowance.</summary>
+public sealed record DomainListDto
+{
+    [JsonPropertyName("available")] public bool Available { get; init; }
+    [JsonPropertyName("used")] public int Used { get; init; }
+    [JsonPropertyName("max")] public int? Max { get; init; }
+    [JsonPropertyName("domains")] public List<DomainDto> Domains { get; init; } = [];
 }
 
 public sealed record EnvironmentDto

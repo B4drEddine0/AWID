@@ -400,3 +400,10 @@ textarea { resize: vertical; }
 .admin-shell .brand::after { content: " admin"; font-size: 0.7em; color: var(--danger); margin-left: 4px; }
 .log-table td { vertical-align: top; overflow-wrap: anywhere; }
 .text-danger { color: var(--danger); }
+
+/* Custom domains (DomainsSection): one block per domain, and the DNS records to create. */
+.domain { border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25)); padding-top: 0.75rem; margin-top: 0.75rem; }
+.domain-name { font-size: 1rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+.dns-records { width: 100%; border-collapse: collapse; font-size: 0.875rem; margin: 0.5rem 0; }
+.dns-records th, .dns-records td { text-align: left; padding: 0.35rem 0.5rem; vertical-align: top; border-bottom: 1px solid var(--border, rgba(127, 127, 127, 0.2)); }
+.dns-records code { overflow-wrap: anywhere; word-break: break-all; }

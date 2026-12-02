@@ -41,6 +41,10 @@ public static class AdminEndpoints
         admin.MapPost("/deployments/{id}/{action:regex(^(stop|start|restart)$)}", DeploymentActionAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
         admin.MapPost("/deployments/{id}/delete", DeleteDeploymentAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
 
+        admin.MapGet("/domains", DomainsAsync);
+        admin.MapGet("/domains/{domainId:guid}", DomainAsync);
+        admin.MapPost("/domains/{domainId:guid}/release", ReleaseDomainAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
+
         admin.MapGet("/logs", LogsAsync);
         admin.MapPost("/billing/events/{id:long}/resolve", ResolveBillingEventAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
 
@@ -425,6 +429,88 @@ public static class AdminEndpoints
         var outcome = answer.Ok ? (answer.Status == 202 ? "pending" : "succeeded") : answer.Status == 504 ? "pending" : "failed";
         audit.Record(admin, $"deployment.{action}", "deployment", id, $"{name} (owner {owner:D}): {deployment.GetProperty("state").GetString()} -> {action}{(answer.Ok ? "" : $" refused: {answer.Problem}")}", reason, outcome);
         if (answer.Ok) userAudit.Record(AuditTypes.DeployAdminAction, owner, null, $"{action} {name}");
+        await db.SaveChangesAsync(ct);
+        return FromDeploy(answer);
+    }
+
+    // ---- custom domains ----------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// <c>GET /api/admin/domains</c>: the open custom domain claims, without verification values. <c>?hostname=app.example.com</c> looks up exactly that name;
+    /// otherwise <c>q</c> (part of the name), <c>status</c>, <c>offset</c> and <c>limit</c> page through all of them. Each claim carries its owner's email and account
+    /// status, as the deployment lists do.
+    /// </summary>
+    private static async Task<IResult> DomainsAsync(HttpContext http, AwidDbContext db, DeployAdminClient deploy, [FromQuery] string? hostname, [FromQuery] string? q,
+        [FromQuery] string? status, [FromQuery] int? offset, [FromQuery] int? limit, CancellationToken ct)
+    {
+        if (!deploy.Configured) return Results.Problem("AWID Deploy is not configured on this Gateway.", statusCode: 503);
+        var path = !string.IsNullOrWhiteSpace(hostname)
+            ? $"/domains?hostname={Uri.EscapeDataString(hostname.Trim())}"
+            : $"/domains?offset={Math.Max(0, offset ?? 0)}&limit={Math.Clamp(limit ?? 50, 1, 100)}"
+              + (string.IsNullOrWhiteSpace(q) ? "" : $"&q={Uri.EscapeDataString(q.Trim())}")
+              + (string.IsNullOrWhiteSpace(status) ? "" : $"&status={Uri.EscapeDataString(status.Trim())}");
+        var answer = await deploy.GetAsync(path, http.Caller(), ct);
+        if (!answer.Ok || answer.Body is not { } body) return FromDeploy(answer);
+
+        var claims = body.GetProperty("claims").EnumerateArray().ToList();
+        var owners = claims.Select(c => Guid.Parse(c.GetProperty("userId").GetString()!)).Distinct().ToList();
+        var users = await db.Users.AsNoTracking().Where(u => owners.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => new { u.Email, status = AccountStatus(u) }, ct);
+        return Results.Ok(new
+        {
+            hostname = body.TryGetProperty("hostname", out var h) ? h.GetString() : null,
+            total = body.GetProperty("total").GetInt32(),
+            offset = body.GetProperty("offset").GetInt32(),
+            limit = body.GetProperty("limit").GetInt32(),
+            items = claims.Select(c =>
+            {
+                var owner = Guid.Parse(c.GetProperty("userId").GetString()!);
+                var user = users.GetValueOrDefault(owner);
+                return new { domain = c, ownerEmail = user?.Email, ownerStatus = user?.status };
+            }),
+        });
+    }
+
+    /// <summary><c>GET /api/admin/domains/{domainId}</c>: one claim (also once released), its owner, and the administrative actions taken on it.</summary>
+    private static async Task<IResult> DomainAsync(Guid domainId, HttpContext http, AwidDbContext db, DeployAdminClient deploy, CancellationToken ct)
+    {
+        if (!deploy.Configured) return Results.Problem("AWID Deploy is not configured on this Gateway.", statusCode: 503);
+        var answer = await deploy.GetAsync($"/domains/{domainId:D}", http.Caller(), ct);
+        if (!answer.Ok || answer.Body is not { } body) return FromDeploy(answer);
+        var owner = Guid.Parse(body.GetProperty("userId").GetString()!);
+        var user = await db.Users.AsNoTracking().Where(u => u.Id == owner).Select(u => new { u.Id, u.Email }).FirstOrDefaultAsync(ct);
+        var target = domainId.ToString("D");
+        var adminActions = await db.AdminAuditEvents.AsNoTracking().Where(a => a.TargetType == "custom_domain" && a.TargetId == target).OrderByDescending(a => a.Id).Take(50)
+            .Select(a => new { a.Id, a.CreatedAt, a.AdminEmail, a.Action, a.Changes, a.Reason, a.Outcome }).ToListAsync(ct);
+        return Results.Ok(new { domain = body, owner = user, adminActions });
+    }
+
+    /// <summary>
+    /// <c>POST /api/admin/domains/{domainId}/release</c> <c>{"reason": "..."}</c>: releases a custom domain claim (for example when the name changed hands and its new
+    /// owner cannot claim it). The claim is removed, the name leaves its deployment's route (at once, or by the monitor if the Runtime Manager did not confirm), and
+    /// the release is recorded in the administrators' audit trail, the owner's activity and the deployment's history. A reason is required.
+    /// </summary>
+    private static async Task<IResult> ReleaseDomainAsync(Guid domainId, AdminReasonRequest? body, HttpContext http, AwidDbContext db, AdminAudit audit, AuditLog userAudit, DeployAdminClient deploy, CancellationToken ct)
+    {
+        var admin = http.Caller();
+        var reason = CleanReason(body?.Reason);
+        if (reason is null) return NeedReason();
+        if (!deploy.Configured) return Results.Problem("AWID Deploy is not configured on this Gateway.", statusCode: 503);
+
+        var answer = await deploy.PostAsync($"/domains/{domainId:D}/release", admin, ct);
+        if (answer.Ok && answer.Body is { ValueKind: JsonValueKind.Object } body2 && body2.TryGetProperty("released", out var released))
+        {
+            var hostname = released.GetProperty("hostname").GetString();
+            var owner = Guid.Parse(released.GetProperty("userId").GetString()!);
+            var routeUpdated = body2.TryGetProperty("routeUpdated", out var r) && r.ValueKind == JsonValueKind.True;
+            audit.Record(admin, "domain.release", "custom_domain", domainId.ToString("D"),
+                $"{hostname} released from deployment {released.GetProperty("deploymentId").GetString()} (owner {owner:D}); route {(routeUpdated ? "updated" : "update pending")}",
+                reason, routeUpdated ? "succeeded" : "pending");
+            userAudit.Record(AuditTypes.DeployAdminAction, owner, null, $"release custom domain {hostname}");
+        }
+        else
+        {
+            audit.Record(admin, "domain.release", "custom_domain", domainId.ToString("D"), $"refused: {answer.Problem ?? answer.Status.ToString(System.Globalization.CultureInfo.InvariantCulture)}", reason, "failed");
+        }
         await db.SaveChangesAsync(ct);
         return FromDeploy(answer);
     }

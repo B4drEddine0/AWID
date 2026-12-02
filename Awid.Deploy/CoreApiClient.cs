@@ -110,10 +110,35 @@ public sealed record UserIdentity
     public required DateTimeOffset ExpiresAt { get; init; }
 }
 
+/// <summary>
+/// A user's Deploy limits as the Core (Gateway) sends them. Two counts are enforced independently: <see cref="ActiveDeploymentLimit"/> (deployments that run; a creation and a
+/// start are refused above it) and <see cref="SavedProjectLimit"/> (deployments kept, running or stopped; a creation is refused above it).
+/// A Core that predates the two counts sends only <see cref="MaxDeployments"/>; both then fall back to it, which is exactly the earlier rule (every deployment that is not deleted
+/// counts, and all of them may run).
+/// </summary>
 public sealed record DeployEntitlements
 {
+    /// <summary>The original single count: every deployment that is not deleted (the saved-projects limit).</summary>
     public required int MaxDeployments { get; init; }
     public required int MaxMemoryMb { get; init; }
     public required double MaxCpuCores { get; init; }
     public required int MaxDiskMb { get; init; }
+
+    /// <summary>How many may run at once; absent from an older Core.</summary>
+    public int? MaxActiveDeployments { get; init; }
+
+    /// <summary>How many may be kept, running or stopped; absent from an older Core.</summary>
+    public int? MaxSavedProjects { get; init; }
+
+    /// <summary>How many custom domains the user may hold (any state, not removed); absent from an older Core, which grants none.</summary>
+    public int? MaxCustomDomains { get; init; }
+
+    /// <summary>The custom-domain allowance in force.</summary>
+    public int CustomDomainLimit => Math.Max(0, MaxCustomDomains ?? 0);
+
+    /// <summary>The saved-projects limit in force.</summary>
+    public int SavedProjectLimit => MaxSavedProjects ?? MaxDeployments;
+
+    /// <summary>The active-deployment limit in force (never above the saved-projects limit: a deployment must exist to run).</summary>
+    public int ActiveDeploymentLimit => Math.Min(MaxActiveDeployments ?? SavedProjectLimit, SavedProjectLimit);
 }

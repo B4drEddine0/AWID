@@ -80,24 +80,27 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
     /// The lock is released automatically when the transaction ends (commit or rollback),
     /// including on exception or cancellation, so no explicit unlock is required.
     /// </summary>
-    public async Task<bool> TryCreateAsync(Deployment deployment, int maxDeployments, CancellationToken ct)
+    public async Task<bool> TryCreateAsync(Deployment deployment, int maxDeployments, CancellationToken ct) =>
+        await TryCreateAsync(deployment, maxDeployments, maxDeployments, ct) == CreateOutcome.Created;
+
+    public async Task<CreateOutcome> TryCreateAsync(Deployment deployment, int maxSavedProjects, int maxActiveDeployments, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await LockUserAsync(deployment.UserId, ct);
 
-        // Acquire an exclusive advisory lock scoped to this user before counting.
-        // The lock key is the first 8 bytes of the GUID reinterpreted as a signed 64-bit
-        // integer — deterministic and stable for the same UserId across process restarts.
-        var lockKey = BitConverter.ToInt64(deployment.UserId.ToByteArray(), 0);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock({lockKey})", ct);
-
-        var currentCount = await db.Deployments
-            .CountAsync(d => d.UserId == deployment.UserId && d.StoppedAt == null, ct);
-
-        if (currentCount >= maxDeployments)
+        // Both counts after the lock: a concurrent creation or start of the same user has committed (or rolled back) by now.
+        var saved = await db.Deployments.CountAsync(d => d.UserId == deployment.UserId && d.StoppedAt == null, ct);
+        if (saved >= maxSavedProjects)
         {
             await tx.RollbackAsync(ct);
-            return false;
+            return CreateOutcome.SavedProjectLimitReached;
+        }
+
+        var running = await db.Deployments.Where(d => d.UserId == deployment.UserId).CountAsync(Lifecycle.OccupiesRunSlot, ct);
+        if (running >= maxActiveDeployments)
+        {
+            await tx.RollbackAsync(ct);
+            return CreateOutcome.ActiveDeploymentLimitReached;
         }
 
         // The user's own creates are serialised by the lock above, so this check is exact for them; the unique index (user, name, active) is the guarantee for everything else.
@@ -123,7 +126,18 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
         // The caller's instance is no longer needed in the tracker; later ExecuteUpdate calls
         // bypass tracking, so leaving it attached would only invite stale reads.
         db.Entry(deployment).State = EntityState.Detached;
-        return true;
+        return CreateOutcome.Created;
+    }
+
+    /// <summary>
+    /// The per-user lock under which a user's limits are counted (creations and starts take it, so they are serialised for one user and independent across users).
+    /// A transaction-level PostgreSQL advisory lock: released at commit or rollback, also on an exception. The key is the first 8 bytes of the user ID as a signed 64-bit
+    /// integer, stable across restarts.
+    /// </summary>
+    private async Task LockUserAsync(Guid userId, CancellationToken ct)
+    {
+        var lockKey = BitConverter.ToInt64(userId.ToByteArray(), 0);
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({lockKey})", ct);
     }
 
     /// <summary>
@@ -350,12 +364,23 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
                 .SetProperty(d => d.Status, StatusStopping)
                 .SetProperty(d => d.LastError, reason.Length > 2000 ? reason[..2000] : reason), ct);
 
-    public async Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, CancellationToken ct)
+    public Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, CancellationToken ct) =>
+        TryBeginStartAsync(deploymentId, ownerId, at, maxActiveDeployments: null, ct);
+
+    public async Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, int? maxActiveDeployments, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var limit = ownerId is { } owner && maxActiveDeployments is { } max ? (owner, max) : ((Guid, int)?)null;
+        if (limit is { } l) await LockUserAsync(l.Item1, ct);   // the user lock FIRST, then the row: the same order as a creation, so the two never deadlock
         var row = await LockRowAsync(deploymentId, ct);
         var refusal = Lifecycle.StartRefusal(row, ownerId);
         if (refusal is not null) return new LifecycleBeginResult(refusal.Value, row);
+
+        if (limit is { } lim)
+        {
+            var running = await db.Deployments.Where(d => d.UserId == lim.Item1 && d.DeploymentId != deploymentId).CountAsync(Lifecycle.OccupiesRunSlot, ct);
+            if (running >= lim.Item2) return new LifecycleBeginResult(LifecycleBeginOutcome.ActiveLimitReached, row);
+        }
 
         await db.Deployments
             .Where(d => d.DeploymentId == deploymentId)

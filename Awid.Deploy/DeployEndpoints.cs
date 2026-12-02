@@ -26,7 +26,8 @@ public static class DeployEndpoints
         group.MapGet("/deployments/{id}/logs", GetDeploymentLogsAsync);
         group.MapPost("/deployments/{id}/restart", RestartDeploymentAsync);
         EnvironmentApi.Map(group);   // GET and POST /deployments/{id}/env: names and plain values, and one atomic, health-checked change
-        LifecycleEndpoints.Map(group);   // POST /deployments/{id}/stop|start (never a delete), GET /deployments/{id}/events and /events (the activity history)
+        LifecycleEndpoints.Map(group);
+        DomainEndpoints.Map(group);   // custom domains: GET/POST /deployments/{id}/domains, GET/DELETE .../{domainId}, POST .../{domainId}/verify   // POST /deployments/{id}/stop|start (never a delete), GET /deployments/{id}/events and /events (the activity history)
         group.MapGet("/registry", GetRegistryAsync);
 
         // The operator's way to take a deployment down. Deliberately NOT under /api/deploy: the Gateway's user proxy only forwards that prefix, so no user request can reach it.
@@ -104,23 +105,34 @@ public static class DeployEndpoints
             BuildVarsJson = BuildVariableMeta.Serialize(body.BuildVariables),
         };
 
-        // Atomic limit and name check + insert (one transaction under a per-user lock in TryCreateAsync).
-        bool created;
+        // Atomic limit and name check + insert (one transaction under a per-user lock in TryCreateAsync): the saved-projects count (running and stopped) and the
+        // active count (running) are both checked; a new deployment counts against both. Nothing existing is stopped or deleted to make room.
+        CreateOutcome created;
         try
         {
-            created = await repo.TryCreateAsync(record, entitlements.MaxDeployments, ct);
+            created = await repo.TryCreateAsync(record, entitlements.SavedProjectLimit, entitlements.ActiveDeploymentLimit, ct);
         }
         catch (DeploymentNameInUseException)
         {
             return Results.Problem($"You already have a deployment named '{body.Name}'. Update it (awid deploy push), or delete it first and create the new one.", statusCode: 409, title: "Name already in use");
         }
 
-        if (!created)
+        if (created == CreateOutcome.SavedProjectLimitReached)
         {
             return Results.Json(new ProblemDetails
             {
                 Title = "Deployment limit reached",
-                Detail = $"You have reached your limit of {entitlements.MaxDeployments} deployment(s). Delete an existing deployment to create a new one.",
+                Detail = $"Your plan keeps up to {Plural(entitlements.SavedProjectLimit, "deployment")} (running or stopped), and you have reached it. Delete a deployment you no longer need, or upgrade your plan. Nothing was created.",
+                Status = 409,
+            }, statusCode: 409);
+        }
+
+        if (created == CreateOutcome.ActiveDeploymentLimitReached)
+        {
+            return Results.Json(new ProblemDetails
+            {
+                Title = "Running deployment limit reached",
+                Detail = ActiveLimitDetail(entitlements.ActiveDeploymentLimit, "Nothing was created."),
                 Status = 409,
             }, statusCode: 409);
         }
@@ -275,6 +287,13 @@ public static class DeployEndpoints
     /// access could not be checked (503 "Access could not be checked": a wrong service secret, the internal API off, the Core down - the platform's problem, logged with its cause).
     /// A lookup that fails never grants access.
     /// </summary>
+    /// <summary>"1 deployment", "3 deployments".</summary>
+    internal static string Plural(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
+
+    /// <summary>Why a creation or a start was refused at the plan's limit of RUNNING deployments, and what the user can do. <paramref name="outcome"/>: what did (not) happen.</summary>
+    internal static string ActiveLimitDetail(int limit, string outcome) =>
+        $"Your plan runs up to {Plural(limit, "deployment")} at a time, and that many are running or starting. Stop one (awid deploy stop) to make room, or upgrade your plan. {outcome}";
+
     internal static async Task<(DeployEntitlements? Entitlements, IResult? Refusal)> LookupEntitlementsAsync(
         CoreApiClient coreApi, Guid userId, string consequence, ILogger logger, CancellationToken ct)
     {
@@ -653,6 +672,7 @@ public static class DeployEndpoints
         string id,
         HttpContext http,
         IDeploymentRepository repo,
+        IDomainRepository domains,
         DeletionConfirmer confirmer,
         DeploymentHistory history,
         ILogger<DeploymentRepository> logger,
@@ -671,6 +691,9 @@ public static class DeployEndpoints
 
         // Record the intent first (idempotent; survives a crash between this write and the Runtime Manager call, because the retry loop picks it up).
         await repo.RequestDeletionAsync(id, DateTimeOffset.UtcNow, DeploymentRepository.StatusDeleting, null, ct);
+        // Its custom domains are released with it (the Runtime forgets them too), each recorded in the history.
+        foreach (var released in await domains.RemoveForDeploymentAsync(id, "deployment deleted", DateTimeOffset.UtcNow, ct))
+            await history.RecordAsync(deployment, DeploymentEventTypes.DomainRemoved, DeploymentActors.Owner, $"Custom domain {released.Hostname} released: the deployment was deleted.");
         if (deployment.StoppedAt is null) await history.RecordAsync(deployment, DeploymentEventTypes.DeleteRequested, DeploymentActors.Owner);
 
         if (await confirmer.TryConfirmAsync(id, ct))
@@ -698,6 +721,7 @@ public static class DeployEndpoints
         string idOrName,
         HttpContext http,
         IDeploymentRepository repo,
+        IDomainRepository domains,
         DeletionConfirmer confirmer,
         IRuntimeClient runtime,
         TimeProvider time,
@@ -730,6 +754,8 @@ public static class DeployEndpoints
 
         var id = target.DeploymentId;
         await repo.RequestDeletionAsync(id, time.GetUtcNow(), DeploymentRepository.StatusDeleting, "Taken down by the operator.", ct);
+        foreach (var released in await domains.RemoveForDeploymentAsync(id, "deployment taken down", time.GetUtcNow(), ct))
+            await history.RecordAsync(target, DeploymentEventTypes.DomainRemoved, DeploymentActors.Admin, $"Custom domain {released.Hostname} released: the deployment was taken down by the platform operator.");
         if (target.StoppedAt is null) await history.RecordAsync(target, DeploymentEventTypes.TakenDown, DeploymentActors.Admin, "The deployment was taken down by the platform operator.");
 
         string status;

@@ -1,21 +1,26 @@
+using Awid.Gateway.ControlPlane;
 using Awid.Runtime;
 
 namespace Awid.Tests.Runtime;
 
 /// <summary>
-/// The PROPOSED capacity for the Deploy VM, measured on 2026-11-17 (2 vCPU, 7881 MB RAM, 128 GB XFS data disk with about 125,700 MiB available): the numbers are not defaults and are not configured anywhere;
-/// these tests only show how the six fields interact when they are set to them, so the proposal can be judged by what it admits and refuses. Admission stays disabled until the operator sets them
-/// (docs/deploy-operations.md section 8).
+/// The PROPOSED capacity for the Deploy VM (Standard_B2s_v2, measured on 2026-11-17: 2 vCPU, 7881 MB RAM, 128 GB XFS data disk with about 125,700 MiB available), revised on
+/// 2026-12-01 for the student-sized plans. The numbers are not defaults and are not configured anywhere; these tests only show how the six fields interact when they are set to
+/// them, so the proposal can be judged by what it admits and refuses. Admission stays disabled until the operator sets them (docs/deploy-operations.md, "Proposed capacity").
+///
+/// The capacity is GLOBAL (every customer together) and separate from any plan: a plan's numbers are per-deployment ceilings and per-user counts, never reserved resources.
+/// Only RUNNING deployments occupy it (a stopped deployment has no container).
 /// </summary>
 public sealed class CapacityProposalTests
 {
-    // The proposal: 4 GiB / 1 CPU / 60 GiB of tenant limits, 20 GiB of tenant images, in the unit the fields use (MB = MiB here), plus the two fields the proposal derives.
-    private const long TotalMemoryMb = 4096, TotalDiskMb = 61_440, TotalImageStorageMb = 20_480, MaxImageMb = 2048;
-    private const double TotalCpu = 1.0;
-    private const int Tenants = 4;
+    // The proposal: 12 running deployments, 4 GiB of memory limits, 1.5 vCPU of CPU limits, 24 GiB of disk quotas and 48 GiB of tenant images (MB = MiB, as the fields use).
+    private const long TotalMemoryMb = 4096, TotalDiskMb = 24_576, TotalImageStorageMb = 49_152, MaxImageMb = 2048;
+    private const double TotalCpu = 1.5;
+    private const int Tenants = 12;
 
     // What the VM measured (read-only inspection): used only to show the headroom the proposal leaves.
     private const long VmMemoryMb = 7881, DataDiskAvailableMb = 125_693;
+    private const double VmCpu = 2;
 
     private static void Propose(RuntimeOptions o)
     {
@@ -25,9 +30,10 @@ public sealed class CapacityProposalTests
 
     private static string Id(int n) => n.ToString("x8") + new string((char)48, 24);
 
-    // The sizes the Deploy API really asks for (DeployEndpoints defaults: 256 MB, 0.25 CPU, 512 MB; capped by the plan: beta and starter 256/0.5/512 and 2 deployments per user; pro 512/1.0/2048 and 5).
     private static Task Start(Rig rig, int n, long memory, double cpu, long disk) =>
         rig.Deployments.StartAsync(Rig.Request(Id(n), $"app-{n}") with { MemoryMb = (int)memory, CpuCores = cpu, DiskMb = (int)disk }, default);
+
+    private static (int MemoryMb, double Cpu, int DiskMb) Size(string plan) { var l = PlanCatalog.Find(plan)!.Limits; return (l.MaxMemoryMb, l.MaxCpuCores, l.MaxDiskMb); }
 
     [Fact]
     public void All_six_fields_are_set_so_enforced_mode_has_nothing_missing()
@@ -39,53 +45,66 @@ public sealed class CapacityProposalTests
     }
 
     [Fact]
-    public async Task Four_default_sized_tenants_fit_and_the_fifth_is_refused_by_the_tenant_count_and_by_cpu_together()
+    public async Task Twelve_free_sized_deployments_fit_and_the_thirteenth_is_refused_by_the_count_alone()
     {
+        var (memory, cpu, disk) = Size(PlanCatalog.Free);   // 256 MB, 0.1 vCPU, 512 MB
         var rig = new Rig(Propose);
-        for (var i = 1; i <= 4; i++) await Start(rig, i, 256, 0.25, 512);
+        for (var i = 1; i <= 12; i++) await Start(rig, i, memory, cpu, disk);
 
-        var ex = await Assert.ThrowsAsync<CapacityException>(() => Start(rig, 5, 256, 0.25, 512));
+        var ex = await Assert.ThrowsAsync<CapacityException>(() => Start(rig, 13, memory, cpu, disk));
 
-        Assert.Contains("deployments 5 > 4", ex.Message);
-        Assert.Contains("CPU 1.25 > 1 cores", ex.Message);
-        Assert.DoesNotContain("memory", ex.Message);        // memory and disk are nowhere near their limits
+        Assert.Contains("deployments 13 > 12", ex.Message);
+        Assert.DoesNotContain("memory", ex.Message);   // 13 x 256 = 3328 MB, 1.3 vCPU, 6.5 GB: everything else still has room
+        Assert.DoesNotContain("CPU", ex.Message);
         Assert.DoesNotContain("disk", ex.Message);
     }
 
     [Fact]
-    public async Task Cpu_is_the_binding_resource_two_tenants_at_the_starter_maximum_fill_the_cpu_with_two_tenants_to_spare()
+    public async Task Cpu_binds_first_for_paid_sizes_six_starter_or_pro_sized_or_three_business_sized_deployments()
     {
+        var (memory, cpu, disk) = Size(PlanCatalog.Pro);   // 512 MB, 0.25 vCPU, 1 GB (Starter is the same size)
         var rig = new Rig(Propose);
-        await Start(rig, 1, 256, 0.5, 512);
-        await Start(rig, 2, 256, 0.5, 512);
+        for (var i = 1; i <= 6; i++) await Start(rig, i, memory, cpu, disk);
+        var ex = await Assert.ThrowsAsync<CapacityException>(() => Start(rig, 7, memory, cpu, disk));
+        Assert.Contains("CPU 1.75 > 1.5 cores", ex.Message);
+        Assert.DoesNotContain("memory", ex.Message);   // 7 x 512 = 3584 MB: memory would hold 8
 
-        var ex = await Assert.ThrowsAsync<CapacityException>(() => Start(rig, 3, 256, 0.5, 512));
-
-        Assert.Contains("CPU 1.5 > 1 cores", ex.Message);
-        Assert.DoesNotContain("deployments", ex.Message);   // the count (4) is not what stopped it
+        var (bMemory, bCpu, bDisk) = Size(PlanCatalog.Business);   // 512 MB, 0.5 vCPU, 2 GB
+        var business = new Rig(Propose);
+        for (var i = 1; i <= 3; i++) await Start(business, i, bMemory, bCpu, bDisk);
+        Assert.Contains("CPU 2 > 1.5 cores", (await Assert.ThrowsAsync<CapacityException>(() => Start(business, 4, bMemory, bCpu, bDisk))).Message);
     }
 
     [Fact]
-    public async Task One_pro_sized_tenant_takes_the_whole_cpu_ceiling()
+    public async Task A_full_host_refuses_the_newcomer_and_leaves_every_running_deployment_running()
     {
+        var (memory, cpu, disk) = Size(PlanCatalog.Business);
         var rig = new Rig(Propose);
-        await Start(rig, 1, 512, 1.0, 2048);
+        for (var i = 1; i <= 3; i++) await Start(rig, i, memory, cpu, disk);
+        Dictionary<string, bool> before;
+        lock (rig.Docker.Sync) before = rig.Docker.Containers.Values.ToDictionary(c => c.Name, c => c.Running);
+        var mutations = rig.Mutations.Count();
 
-        var ex = await Assert.ThrowsAsync<CapacityException>(() => Start(rig, 2, 256, 0.25, 512));
+        await Assert.ThrowsAsync<CapacityException>(() => Start(rig, 4, memory, cpu, disk));
 
-        Assert.Contains("CPU 1.25 > 1 cores", ex.Message);
+        // Refused BEFORE anything was created, and nothing that ran was stopped, removed or changed to make room.
+        Assert.Equal(mutations, rig.Mutations.Count());
+        lock (rig.Docker.Sync) Assert.Equal(before, rig.Docker.Containers.Values.ToDictionary(c => c.Name, c => c.Running));
+        Assert.All(before.Values, Assert.True);
+        Assert.Empty(rig.Docker.RemovedWithVolumes);
     }
 
     [Fact]
-    public void Memory_and_disk_have_room_to_spare_at_every_plan_size_so_only_cpu_decides_how_many_tenants_fit()
+    public void One_account_at_each_plans_running_limit_fits_the_proposal_saved_projects_cost_nothing()
     {
-        // tenants that fit by each resource, per tenant size: floor(total / size)
-        foreach (var (memory, cpu, disk) in new[] { (256L, 0.25, 512L), (256L, 0.5, 512L), (512L, 1.0, 2048L) })
+        foreach (var plan in PlanCatalog.All)
         {
-            var byMemory = TotalMemoryMb / memory; var byCpu = (long)Math.Floor(TotalCpu / cpu + 1e-9); var byDisk = TotalDiskMb / disk;
-            Assert.True(byCpu <= byMemory && byCpu <= byDisk, $"{memory} MB / {cpu} CPU / {disk} MB: cpu {byCpu}, memory {byMemory}, disk {byDisk}");
+            var l = plan.Limits;
+            var (memory, cpu, disk) = ((long)l.MaxActiveDeployments * l.MaxMemoryMb, l.MaxActiveDeployments * l.MaxCpuCores, (long)l.MaxActiveDeployments * l.MaxDiskMb);
+            Assert.True(l.MaxActiveDeployments <= Tenants && memory <= TotalMemoryMb && cpu <= TotalCpu + 1e-9 && disk <= TotalDiskMb,
+                $"{plan.Name}: {l.MaxActiveDeployments} running = {memory} MB, {cpu} vCPU, {disk} MB");
+            Assert.True(l.MaxSavedProjects >= l.MaxActiveDeployments, $"{plan.Name}: a plan keeps at least as many deployments as it runs");
         }
-        Assert.Equal(4, (long)Math.Floor(TotalCpu / 0.25));   // at the default size CPU allows exactly the proposed tenant count, so MaxTenants is a safety net, not a second limit
     }
 
     [Fact]
@@ -96,23 +115,29 @@ public sealed class CapacityProposalTests
     }
 
     [Fact]
-    public void The_proposal_leaves_the_vm_memory_and_disk_headroom_it_needs_for_everything_else()
+    public void The_proposal_leaves_the_vm_memory_cpu_and_disk_headroom_it_needs_for_everything_else_and_never_overcommits_memory_or_disk()
     {
-        // Memory: PostgreSQL, Caddy, the Runtime Manager, the Deploy API (.NET) and the OS live outside the tenant ceiling. Keep at least 3 GiB for them.
+        // Memory: hard container limits, never overcommitted. PostgreSQL, Caddy, the Runtime Manager, the Deploy API (.NET) and the OS keep at least 3 GiB.
         Assert.True(VmMemoryMb - TotalMemoryMb >= 3 * 1024, $"{VmMemoryMb - TotalMemoryMb} MB left for the host");
-        // Disk: tenant limits + image budget are 80 GiB of the ~122.7 GiB available; the rest is logs (10 MB x 3 per container), PostgreSQL, build cache, the transient overshoot of one
-        // pull per concurrent start (<= MaxImageSizeMb) and a 20 % free-space margin.
+        // Disk: the sum of every quota a tenant could fill, the image budget and one transient pull stay under 80 % of the space available, so quotas are never overcommitted;
+        // the rest is logs (10 MB x 3 per container), PostgreSQL, the build cache and a free-space margin.
+        Assert.True(Tenants * 2048 <= TotalDiskMb, "every tenant at the largest per-deployment disk ceiling fits the disk total");
         var committed = TotalDiskMb + TotalImageStorageMb + MaxImageMb;
         Assert.True(committed <= DataDiskAvailableMb * 0.8, $"{committed} MB committed of {DataDiskAvailableMb} MB available (80 % ceiling {DataDiskAvailableMb * 0.8:0})");
-        // CPU: the sum of tenant limits (1) leaves one of the two vCPUs to the host services: nothing is oversubscribed.
-        Assert.True(TotalCpu <= 2 - 1);
+        // CPU: the sum of tenant CEILINGS (1.5) leaves at least half a vCPU that tenants can never take from the host services.
+        Assert.True(VmCpu - TotalCpu >= 0.5);
     }
 
     [Fact]
-    public void Per_deployment_limits_of_the_deploy_api_stay_inside_the_runtime_managers_per_tenant_bounds_and_inside_the_totals()
+    public void Every_plans_per_deployment_ceilings_stay_inside_the_runtime_managers_per_tenant_bounds()
     {
-        var limits = new RuntimeOptions();    // the Runtime Manager's per-tenant minimum and maximum
-        Assert.True(limits.MaxMemoryMb <= TotalMemoryMb && limits.MaxDiskMb <= TotalDiskMb && limits.MaxCpuCores <= TotalCpu, "one tenant at the per-tenant maximum must fit alone");
-        Assert.True(256 >= limits.MinMemoryMb && 0.25 >= limits.MinCpuCores && 512 >= limits.MinDiskMb, "the default request is above the per-tenant minimum");
+        var bounds = new RuntimeOptions();    // the Runtime Manager's per-tenant minimum and maximum
+        Assert.True(bounds.MaxMemoryMb <= TotalMemoryMb && bounds.MaxDiskMb <= TotalDiskMb && bounds.MaxCpuCores <= TotalCpu, "one tenant at the per-tenant maximum must fit alone");
+        Assert.All(PlanCatalog.All, p =>
+        {
+            Assert.InRange(p.Limits.MaxMemoryMb, bounds.MinMemoryMb, bounds.MaxMemoryMb);
+            Assert.InRange(p.Limits.MaxCpuCores, bounds.MinCpuCores, bounds.MaxCpuCores);   // 0.1 vCPU (Free) is above the 0.05 minimum
+            Assert.InRange(p.Limits.MaxDiskMb, bounds.MinDiskMb, bounds.MaxDiskMb);
+        });
     }
 }

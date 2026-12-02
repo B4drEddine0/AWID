@@ -30,6 +30,8 @@ const AdminDeploymentsPage = lazy(() => import("./admin/AdminPages").then((m) =>
 const AdminDeploymentPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminDeploymentPage })));
 const AdminLogsPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminLogsPage })));
 const AdminSettingsPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminSettingsPage })));
+const AdminDomainsPage = lazy(() => import("./admin/AdminDomains").then((m) => ({ default: m.AdminDomainsPage })));
+const AdminDomainPage = lazy(() => import("./admin/AdminDomains").then((m) => ({ default: m.AdminDomainPage })));
 
 const pageFallback = <div className="centered"><Loading /></div>;
 
@@ -80,6 +82,8 @@ export function App() {
           <Route path="users/:id" element={<AdminUserPage />} />
           <Route path="deployments" element={<AdminDeploymentsPage />} />
           <Route path="deployments/:id" element={<AdminDeploymentPage />} />
+          <Route path="domains" element={<AdminDomainsPage />} />
+          <Route path="domains/:id" element={<AdminDomainPage />} />
           <Route path="logs" element={<AdminLogsPage />} />
           <Route path="settings" element={<AdminSettingsPage />} />
         </Route>

@@ -14,11 +14,19 @@ public sealed record ValidateTokenResponse(
     bool EmailVerified,
     DateTimeOffset? ExpiresAt);
 
+/// <param name="MaxDeployments">The original single count, still sent for a Deploy API that predates <paramref name="MaxSavedProjects"/>: every deployment that is not deleted,
+/// i.e. the saved-projects limit. Such a Deploy API enforces it as before (and does not limit starts).</param>
+/// <param name="MaxActiveDeployments">How many may run at once (creations and starts are refused above it).</param>
+/// <param name="MaxSavedProjects">How many the user may keep, running or stopped (creations are refused above it).</param>
+/// <param name="MaxCustomDomains">How many custom domains the user may hold, any state, across deployments (an older Deploy API ignores it).</param>
 public sealed record DeployEntitlement(
     int MaxDeployments,
     int MaxMemoryMb,
     double MaxCpuCores,
-    int MaxDiskMb);
+    int MaxDiskMb,
+    int MaxActiveDeployments,
+    int MaxSavedProjects,
+    int MaxCustomDomains);
 
 /// <summary><c>Access</c> says where the entitlement comes from: "beta", "subscription", "preview" or "none" (then <c>Deploy</c> is null).</summary>
 public sealed record EntitlementsResponse(
@@ -99,7 +107,8 @@ public static class InternalEndpoints
         var limits = entitlement.Limits;
         return Results.Ok(new EntitlementsResponse(
             UserId: userId,
-            Deploy: limits is null ? null : new DeployEntitlement(limits.MaxDeployments, limits.MaxMemoryMb, limits.MaxCpuCores, limits.MaxDiskMb),
+            Deploy: limits is null ? null : new DeployEntitlement(limits.MaxDeployments, limits.MaxMemoryMb, limits.MaxCpuCores, limits.MaxDiskMb,
+                limits.MaxActiveDeployments, limits.MaxSavedProjects, limits.MaxCustomDomains),
             Access: entitlement.Access));
     }
 

@@ -35,4 +35,13 @@ public interface IRuntimeClient
 
     /// <summary>The IDs of every deployment the Runtime Manager holds anything for (containers, networks, routes). Throws <see cref="RuntimeException"/> when it cannot say.</summary>
     Task<IReadOnlyList<string>> ListDeploymentIdsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Sets a deployment's custom host names, the WHOLE current list (<c>PUT /deployments/{id}/hostnames</c>; idempotent). True when its running route was rewritten,
+    /// false when it does not run (the list applies at its next start). Throws <see cref="RuntimeException"/> (409: a name is served by another deployment).
+    /// </summary>
+    Task<bool> SetHostnamesAsync(string deploymentId, IReadOnlyList<string> hostnames, CancellationToken ct);
+
+    /// <summary>Whether Caddy serves a trusted certificate for a custom host name; null when no deployment carries it there.</summary>
+    Task<CertificateStatusResponse?> GetCertificateAsync(string hostname, CancellationToken ct);
 }

@@ -4,8 +4,9 @@ namespace Awid.Gateway.ControlPlane;
 public sealed record PlanPrice(string Currency, long AmountMinor);
 
 /// <summary>
-/// One AWID Deploy plan: what it costs and what it allows. Every number in <see cref="Limits"/> is ENFORCED by the platform (the Deploy API refuses a deployment over the count and clamps
-/// memory, CPU and disk; the Runtime Manager applies them to the container). The words in <see cref="Policies"/> describe what is NOT metered (yet), so that no plan promises
+/// One AWID Deploy plan: what it costs and what it allows. Every number in <see cref="Limits"/> is ENFORCED by the platform: the Deploy API refuses a creation or a start over the
+/// ACTIVE count, a creation over the SAVED count (stopped deployments keep their slot; nothing is deleted to make room), and clamps memory, CPU and disk; the Runtime Manager applies
+/// those to the container. The words in <see cref="Policies"/> describe what is NOT metered (yet), so that no plan promises
 /// something the infrastructure cannot enforce.
 /// </summary>
 public sealed record PlanDefinition(
@@ -31,7 +32,11 @@ public sealed record PlanPolicies(string Support, string Logs, string Traffic, s
 /// two identical, and the Paddle catalog's prices (<c>Billing:Paddle</c>) must be these amounts.
 ///
 /// Per-deployment ceilings never exceed what the Runtime Manager allows a container (512 MB, 1 vCPU, 2 GB disk by default): a higher plan buys MORE deployments and better support,
-/// not a container larger than the platform can run.
+/// not a container larger than the platform can run. The limits are ceilings, not reservations: what the VM can host is decided separately, for everyone at once, by the Runtime
+/// Manager's admission control (docs/deploy-operations.md, "Proposed capacity"), so a plan never promises reserved CPU or memory.
+///
+/// Sized for students and small budgets (2026-12-01): small CPU shares (0.1-0.5 vCPU) let one modest VM host many small apps, and "saved projects" let people keep stopped work
+/// without paying for it to run.
 /// </summary>
 public static class PlanCatalog
 {
@@ -45,33 +50,60 @@ public static class PlanCatalog
 
     private const string LogsPolicy = "Live logs of the running version (up to the last 5,000 lines); older output is not kept.";
     private const string BuildsPolicy = "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.";
-    private const string NoCustomDomains = "Not available yet: every deployment gets https://<name>.awid.tech.";
+    private const string NoCustomDomains = "Not included: every deployment gets its own https://<name>.awid.tech address.";
+    private static string CustomDomains(int n) => $"{(n == 1 ? "1 custom domain" : $"Up to {n} custom domains")} (your own name, such as app.example.com or example.com) with automatic HTTPS, besides https://<name>.awid.tech.";
 
     public static readonly IReadOnlyList<PlanDefinition> All =
     [
         new(Free, "Free", "Learning, experiments and small personal apps",
             [new PlanPrice(ChargeCurrency, 0)],
-            new DeployLimits(MaxDeployments: 2, MaxMemoryMb: 256, MaxCpuCores: 0.5, MaxDiskMb: 512),
+            new DeployLimits(MaxActiveDeployments: 1, MaxSavedProjects: 2, MaxMemoryMb: 256, MaxCpuCores: 0.1, MaxDiskMb: 512, MaxCustomDomains: 0),
             new PlanPolicies("Documentation and community", LogsPolicy, "Fair use, not metered; abusive traffic is suspended.", BuildsPolicy, NoCustomDomains),
             Paid: false),
         new(Starter, "Starter", "Personal projects and small applications",
             [new PlanPrice(ChargeCurrency, 500)],
-            new DeployLimits(MaxDeployments: 3, MaxMemoryMb: 512, MaxCpuCores: 0.5, MaxDiskMb: 1024),
-            new PlanPolicies("Email support, best effort", LogsPolicy, "Fair use, not metered.", BuildsPolicy, NoCustomDomains),
+            new DeployLimits(MaxActiveDeployments: 1, MaxSavedProjects: 3, MaxMemoryMb: 512, MaxCpuCores: 0.25, MaxDiskMb: 1024, MaxCustomDomains: 1),
+            new PlanPolicies("Email support, best effort", LogsPolicy, "Fair use, not metered.", BuildsPolicy, CustomDomains(1)),
             Paid: true),
         new(Pro, "Pro", "Serious projects and small businesses",
             [new PlanPrice(ChargeCurrency, 1500)],
-            new DeployLimits(MaxDeployments: 6, MaxMemoryMb: 512, MaxCpuCores: 1.0, MaxDiskMb: 2048),
-            new PlanPolicies("Email support, answer within 2 business days", LogsPolicy, "Fair use, not metered.", BuildsPolicy, NoCustomDomains),
+            new DeployLimits(MaxActiveDeployments: 2, MaxSavedProjects: 5, MaxMemoryMb: 512, MaxCpuCores: 0.25, MaxDiskMb: 1024, MaxCustomDomains: 3),
+            new PlanPolicies("Email support, answer within 2 business days", LogsPolicy, "Fair use, not metered.", BuildsPolicy, CustomDomains(3)),
             Paid: true),
         new(Business, "Business", "Growing applications and professional workloads",
             [new PlanPrice(ChargeCurrency, 2900)],
-            new DeployLimits(MaxDeployments: 15, MaxMemoryMb: 512, MaxCpuCores: 1.0, MaxDiskMb: 2048),
-            new PlanPolicies("Priority email support, answer within 1 business day", LogsPolicy, "Fair use, not metered.", BuildsPolicy, NoCustomDomains),
+            new DeployLimits(MaxActiveDeployments: 3, MaxSavedProjects: 10, MaxMemoryMb: 512, MaxCpuCores: 0.5, MaxDiskMb: 2048, MaxCustomDomains: 10),
+            new PlanPolicies("Priority email support, answer within 1 business day", LogsPolicy, "Fair use, not metered.", BuildsPolicy, CustomDomains(10)),
             Paid: true),
     ];
 
     public static PlanDefinition? Find(string? id) => id is null ? null : All.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The limits each plan granted BEFORE the 2026-12-01 revision: one count that every deployment counted against and all could run, and the larger CPU and disk ceilings of
+    /// the time. Only for LEGACY grants (<see cref="LimitsFor"/>); never offered, priced or shown on the pricing page.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, DeployLimits> LegacyLimits = new Dictionary<string, DeployLimits>(StringComparer.OrdinalIgnoreCase)
+    {
+        // Custom domains did not exist before the revision; a legacy grant gets what its plan includes now, so it is never behind a new customer.
+        [Free] = new(MaxActiveDeployments: 2, MaxSavedProjects: 2, MaxMemoryMb: 256, MaxCpuCores: 0.5, MaxDiskMb: 512, MaxCustomDomains: 0),
+        [Starter] = new(MaxActiveDeployments: 3, MaxSavedProjects: 3, MaxMemoryMb: 512, MaxCpuCores: 0.5, MaxDiskMb: 1024, MaxCustomDomains: 1),
+        [Pro] = new(MaxActiveDeployments: 6, MaxSavedProjects: 6, MaxMemoryMb: 512, MaxCpuCores: 1.0, MaxDiskMb: 2048, MaxCustomDomains: 3),
+        [Business] = new(MaxActiveDeployments: 15, MaxSavedProjects: 15, MaxMemoryMb: 512, MaxCpuCores: 1.0, MaxDiskMb: 2048, MaxCustomDomains: 10),
+    };
+
+    /// <summary>
+    /// The limits a subscription to <paramref name="plan"/> grants: the catalog's, except for a LEGACY grant, which keeps what its plan granted before the revision
+    /// (<see cref="LegacyLimits"/>) until it ends or is replaced. A legacy grant is one positively identified as a subscription from before plans existed: marked once by the
+    /// migration <c>MarkLegacyPlanGrants</c> (<c>legacy_entitlement</c>) and still an administrator's grant. Any other grant, whenever it was made, and every PAID subscription
+    /// get the catalog's limits. Null for a plan this build does not know.
+    /// </summary>
+    public static DeployLimits? LimitsFor(string? plan, bool legacyEntitlement, string? source)
+    {
+        var current = Find(plan)?.Limits;
+        if (current is null) return null;
+        return legacyEntitlement && string.Equals(source, "admin", StringComparison.Ordinal) && LegacyLimits.TryGetValue(plan!, out var legacy) ? legacy : current;
+    }
 
     public static bool IsKnown(string? id) => Find(id) is not null;
 

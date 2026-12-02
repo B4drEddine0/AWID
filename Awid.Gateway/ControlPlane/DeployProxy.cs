@@ -118,6 +118,18 @@ public sealed class DeployProxy(
                 return;
             }
         }
+        else if (IsDomainChangeRequest(method, context.Request.Path))   // a custom-domain change or DNS check: its own per-user budget
+        {
+            using var lease = deployRateLimiter.TryAcquireForDomain(caller.UserId);
+            if (!lease.IsAcquired)
+            {
+                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                context.Response.Headers.RetryAfter = "60";
+                context.Response.ContentType = "text/plain; charset=utf-8";
+                await context.Response.WriteAsync("Too many domain changes or checks. Try again in a minute.", context.RequestAborted);
+                return;
+            }
+        }
         else if (isUpdate || lifecycleAction == "start")   // a start uses resources like an update: the same per-user budget (a stop is never throttled: stopping must always work)
         {
             using var lease = deployRateLimiter.TryAcquireForUpdate(caller.UserId);
@@ -302,6 +314,22 @@ public sealed class DeployProxy(
             if (isUpdate) await RecordUpdateAuditAsync(context, upstreamPath, upstreamStatus, noAnswer, userId, isRestart);
             if (lifecycleAction is not null) await RecordLifecycleAuditAsync(context, upstreamPath, lifecycleAction, upstreamStatus, userId);
         }
+    }
+
+    /// <summary>
+    /// A custom-domain CHANGE or DNS check, which has its own per-user budget: <c>POST .../deployments/{id}/domains</c> (a claim),
+    /// <c>POST .../domains/{domainId}/verify|suspend|resume</c> and <c>DELETE .../domains/{domainId}</c>. Matched ignoring case, exactly as the Deploy API's
+    /// router matches its routes, so a path spelled in other letters (<c>/DOMAINS/{id}/Verify</c>) cannot reach the endpoint without being counted.
+    /// </summary>
+    public static bool IsDomainChangeRequest(string method, PathString path)
+    {
+        var parts = (path.Value ?? "").Trim('/').Split('/');
+        if (parts.Length < 5 || !Is(parts[0], "api") || !Is(parts[1], "deploy") || !Is(parts[2], "deployments") || parts[3].Length == 0 || !Is(parts[4], "domains")) return false;
+        if (HttpMethods.IsPost(method))
+            return parts.Length == 5 || (parts.Length == 7 && parts[5].Length > 0 && (Is(parts[6], "verify") || Is(parts[6], "suspend") || Is(parts[6], "resume")));
+        return HttpMethods.IsDelete(method) && parts.Length == 6 && parts[5].Length > 0;
+
+        static bool Is(string segment, string name) => segment.Equals(name, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Only <c>/api/deploy/deployments/{id}</c>: exactly one non-empty segment after the collection (not <c>/logs</c>, not the collection itself).</summary>

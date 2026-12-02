@@ -235,6 +235,13 @@ public sealed class Subscription
     /// <summary>Where it comes from: <c>admin</c> (granted by an administrator, no payment) or <c>payment</c> (a verified payment through a provider).</summary>
     public string Source { get; set; } = SubscriptionSources.Admin;
 
+    /// <summary>
+    /// True ONLY for a subscription that existed before plans did and that the migration <c>AddAdministrationAndBilling</c> turned into an administrator's grant; marked once,
+    /// by the migration <c>MarkLegacyPlanGrants</c>, and never set by application code. Such a grant keeps the limits its plan had before the 2026-12-01 revision
+    /// (<c>PlanCatalog.LegacyLimits</c>) until it ends or is replaced. Every other grant, and every paid subscription, gets the current catalog's limits.
+    /// </summary>
+    public bool LegacyEntitlement { get; set; }
+
     /// <summary>The payment provider's name (e.g. a Moroccan provider chosen later); null for an administrator's grant.</summary>
     public string? Provider { get; set; }
 

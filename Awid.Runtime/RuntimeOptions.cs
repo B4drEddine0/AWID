@@ -103,6 +103,24 @@ public sealed class RuntimeOptions
     /// <summary>Largest request body Caddy accepts on a tenant route (the same 64 MB as the Caddyfile's site block).</summary>
     public long MaxRequestBodyBytes { get; set; } = 64L * 1024 * 1024;
 
+    /// <summary>Most custom host names one deployment's route may carry (a backstop: the plans allow far fewer).</summary>
+    public int MaxCustomHostnamesPerDeployment { get; set; } = 25;
+
+    /// <summary>
+    /// How long a list of custom host names the Deploy API sent holds without being sent again (its monitor sends it every few minutes). When it ends, the names are
+    /// no longer served: a custom domain is never served without the Deploy API's ongoing ownership checks (it was rolled back, switched off or is down).
+    /// </summary>
+    public TimeSpan CustomHostnameLease { get; set; } = TimeSpan.FromHours(3);
+
+    /// <summary>After a restart of this process: how long the custom names still on Caddy's routes are kept before the Deploy API confirms them.</summary>
+    public TimeSpan CustomHostnameAdoptionGrace { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Where Caddy's HTTPS listener is reached from this host, to check a custom host name's certificate (a TLS handshake with that name as SNI, validated against
+    /// the system's trusted roots). Caddy publishes 443 on the host (deploy-vm/docker-compose.yml).
+    /// </summary>
+    public string CaddyHttpsEndpoint { get; set; } = "127.0.0.1:443";
+
     /// <summary>SHA-256 of the installed <c>docker-user.v4.rules</c> the status must be bound to. Empty means "not configured": the Runtime Manager then refuses to start.</summary>
     public string FirewallExpectedV4Sha256 { get; set; } = "";
 

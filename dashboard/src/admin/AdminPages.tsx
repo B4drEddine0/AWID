@@ -218,7 +218,7 @@ export function AdminUserPage() {
       <Card title="Plan and entitlement">
         <dl className="details">
           <dt>Deploy access</dt><dd>{d.entitlement.access}{d.entitlement.plan && ` (${d.entitlement.plan})`}</dd>
-          {d.entitlement.limits && (<><dt>Limits</dt><dd>{d.entitlement.limits.maxDeployments} deployments · {d.entitlement.limits.maxMemoryMb} MB · {cpuCoresText(d.entitlement.limits.maxCpuCores)} · {d.entitlement.limits.maxDiskMb} MB disk</dd></>)}
+          {d.entitlement.limits && (<><dt>Limits</dt><dd>{d.entitlement.limits.maxActiveDeployments} running · {d.entitlement.limits.maxSavedProjects} kept · {d.entitlement.limits.maxMemoryMb} MB · {cpuCoresText(d.entitlement.limits.maxCpuCores)} · {d.entitlement.limits.maxDiskMb} MB disk</dd></>)}
         </dl>
         {d.subscriptions.length > 0 && (
           <div className="table-wrap">

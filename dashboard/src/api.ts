@@ -26,9 +26,12 @@ export interface PublicConfig { turnstileEnabled: boolean; turnstileSiteKey: str
 
 /** Where a user's Deploy access comes from ("none": no access, and the limits are all zero). */
 export type DeployAccess = "beta" | "subscription" | "preview" | "suspended" | "none";
-/** `GET /api/me/deploy`: what the account may deploy. The same decision the Deploy API enforces. */
+/**
+ * `GET /api/me/deploy`: what the account may deploy. The same decision the Deploy API enforces. Two counts: `maxActiveDeployments` may RUN at once, `maxSavedProjects` may be
+ * KEPT (running or stopped); `maxDeployments` is the older single count and equals `maxSavedProjects`.
+ */
 export interface DeployStatus {
-  betaAccess: boolean; maxDeployments: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number; access: DeployAccess;
+  betaAccess: boolean; maxDeployments: number; maxActiveDeployments: number; maxSavedProjects: number; maxCustomDomains?: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number; access: DeployAccess;
   /** The plan id (free, starter, pro, business) or "beta"; absent without access. */
   plan?: string | null; planName?: string | null;
   /** Why the account is suspended (only when access is "suspended"). */
@@ -64,7 +67,8 @@ export interface DeploymentEvent {
 export interface Plan {
   id: string; name: string; audience: string; paid: boolean;
   prices: Record<string, number>;
-  limits: { maxDeployments: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number };
+  /** `maxActiveDeployments` run at once; `maxSavedProjects` are kept (running or stopped). The JSON from the API also carries the older `maxDeployments` (= saved). */
+  limits: { maxActiveDeployments: number; maxSavedProjects: number; maxDeployments?: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number; maxCustomDomains?: number };
   support: string; logs: string; traffic: string; builds: string; customDomains: string;
   /** False when the administrators do not offer the plan right now. */
   available?: boolean;
@@ -77,13 +81,30 @@ export interface MadDisplay { currency: "MAD"; symbol: string; approximate: true
 export interface PlanCatalogView { plans: Plan[]; paymentsAvailable: boolean; currency: string; display?: MadDisplay | null }
 export interface BillingView {
   access: DeployAccess; plan: string | null;
-  limits: { maxDeployments: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number } | null;
+  limits: { maxActiveDeployments: number; maxSavedProjects: number; maxDeployments?: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number } | null;
   subscription: { plan: string; status: string; source: string; startsAt: string; endsAt: string; scheduledPlan: string | null } | null;
   invoices: { number: string; status: string; plan: string; amountMinor: number; currency: string; periodStart: string; periodEnd: string; createdAt: string; paidAt: string | null }[];
   /** A checkout started and not paid yet: it grants nothing until the payment provider confirms a payment. */
   pendingCheckout?: { plan: string; createdAt: string } | null;
   catalog: { plans: (Omit<Plan, "prices" | "support" | "logs" | "traffic" | "builds" | "customDomains"> & { prices: { currency: string; amountMinor: number }[] })[]; paymentsAvailable: boolean; currency: string };
 }
+/** One DNS record a user must create for a custom domain (ownership: the TXT record; routing: a CNAME, or A records for an apex domain). */
+export interface DnsRecordInstruction { purpose: "ownership" | "routing"; type: string; name: string; value: string; note?: string | null }
+/**
+ * A custom domain of a deployment. `status`: pending_verification (the TXT record is not seen yet), verified (ownership proven; the routing record is not pointing to AWID
+ * yet) or active (routed). `httpsReady` is true ONLY when a trusted certificate is served; only then is `url` given.
+ */
+export interface CustomDomain {
+  id: string; deploymentId: string; hostname: string; status: "pending_verification" | "verified" | "active" | "suspended"; apex: boolean | null;
+  /** Why it is not served although it could be (older platforms omit it). */
+  suspension?: "plan_limit" | "plan_lapsed" | "owner" | "ownership_lost" | null; suspensionDetail?: string | null; ownershipLostSince?: string | null;
+  createdAt: string; verifiedAt: string | null; activatedAt: string | null; lastCheckedAt: string | null; problem: string | null;
+  certificateStatus: string; certificateNotAfter: string | null; certificateCheckedAt: string | null; certificateDetail: string | null;
+  httpsReady: boolean; url: string | null; records: DnsRecordInstruction[];
+}
+/** `available`: the platform offers custom domains; `used` / `max`: the account's allowance (max null when it could not be read). */
+export interface DomainList { available: boolean; used: number; max: number | null; domains: CustomDomain[] }
+
 export interface CheckoutConfig { provider: "paddle"; environment: "sandbox"; clientToken: string }
 export interface PlanChangeResult { kind: "coming_soon" | "checkout" | "processing" | "declined" | "scheduled" | "unchanged" | "unavailable" | "invalid"; message: string; redirectUrl?: string | null }
 export interface BuildVariables { args: string[]; secrets: string[] }
@@ -251,6 +272,18 @@ export const api = {
   },
   /** Starts a stopped deployment from its saved configuration and environment. A failed start leaves it stopped (status "failed"), with the reason. */
   startDeployment: (id: string) => request<Deployment>("POST", `/deploy/deployments/${encodeURIComponent(id)}/start`),
+  /** The custom domains of a deployment, with their DNS records and status, and the account's allowance. */
+  deploymentDomains: (id: string) => request<DomainList>("GET", `/deploy/deployments/${encodeURIComponent(id)}/domains`),
+  /** Claims a host name for a deployment; it is routed only after its DNS proves ownership and points to AWID. */
+  addDomain: (id: string, hostname: string) => request<CustomDomain>("POST", `/deploy/deployments/${encodeURIComponent(id)}/domains`, { hostname }),
+  /** Checks a domain's DNS now (the platform also checks every few minutes). */
+  verifyDomain: (id: string, domainId: string) => request<CustomDomain>("POST", `/deploy/deployments/${encodeURIComponent(id)}/domains/${encodeURIComponent(domainId)}/verify`),
+  /** Removes a domain; it stops being served at once. */
+  removeDomain: (id: string, domainId: string) => request<void>("DELETE", `/deploy/deployments/${encodeURIComponent(id)}/domains/${encodeURIComponent(domainId)}`),
+  /** Stops serving a domain, keeping everything about it. */
+  suspendDomain: (id: string, domainId: string) => request<CustomDomain>("POST", `/deploy/deployments/${encodeURIComponent(id)}/domains/${encodeURIComponent(domainId)}/suspend`),
+  /** Serves a suspended domain again, if the plan has room (409 otherwise). */
+  resumeDomain: (id: string, domainId: string) => request<CustomDomain>("POST", `/deploy/deployments/${encodeURIComponent(id)}/domains/${encodeURIComponent(domainId)}/resume`),
   /** The deployment's activity history, newest first. */
   deploymentEvents: (id: string, before?: number) => request<DeploymentEvent[]>("GET", `/deploy/deployments/${encodeURIComponent(id)}/events${before ? `?before=${before}` : ""}`),
   /** The account's NOTABLE events of the last 30 days (failures, updates, stops, starts, recoveries), newest first; `after`: only newer ones. The notifications are made of these. */
@@ -308,6 +341,19 @@ export interface AdminSetting { key: string; kind: "bool" | "text"; label: strin
 export type AdminOverview = any;
 export type AdminUserDetail = any;
 export type AdminDeploymentDetail = { detail: { deployment: AdminDeploymentView; runtime: any; events: (DeploymentEvent & { userId?: string })[] }; owner: { id: string; email: string } | null; adminActions: AdminAction[] };
+/** A custom domain claim as an administrator sees it. The server never sends its verification value. */
+export interface AdminDomain {
+  id: string; hostname: string; deploymentId: string; deploymentName: string | null; deploymentState: string | null; userId: string;
+  status: "pending_verification" | "verified" | "active" | "suspended";
+  suspension: "plan_limit" | "plan_lapsed" | "owner" | "ownership_lost" | null; suspendedAt: string | null;
+  createdAt: string; verifiedAt: string | null; activatedAt: string | null; ownershipConfirmedAt: string | null; ownershipLostSince: string | null;
+  routingConfirmedAt: string | null; lastCheckedAt: string | null; problem: string | null;
+  certificateStatus: string; certificateNotAfter: string | null; certificateCheckedAt: string | null; certificateDetail: string | null; httpsReady: boolean;
+  removedAt: string | null; removedReason: string | null;
+}
+export interface AdminDomainRow { domain: AdminDomain; ownerEmail: string | null; ownerStatus: string | null }
+export interface AdminDomainList { hostname: string | null; total: number; offset: number; limit: number; items: AdminDomainRow[] }
+export interface AdminDomainDetail { domain: AdminDomain; owner: { id: string; email: string } | null; adminActions: AdminAction[] }
 
 function query(params: Record<string, string | number | boolean | undefined | null>): string {
   const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "");
@@ -328,6 +374,11 @@ export const adminApi = {
   deleteDeployment: (id: string, confirmName: string, reason: string) => request<unknown>("POST", `/admin/deployments/${encodeURIComponent(id)}/delete`, { confirmName, reason }),
   logs: (p: { source: "account" | "admin" | "deployment" | "billing"; q?: string; type?: string; userId?: string; before?: number; limit?: number; attention?: boolean }) => request<Record<string, unknown>[]>("GET", `/admin/logs${query(p)}`),
   resolveBillingEvent: (id: number, reason: string) => request<unknown>("POST", `/admin/billing/events/${id}/resolve`, { reason }),
+  /** Custom domain claims: `hostname` looks up exactly one name; otherwise `q` (part of a name), `status`, `offset`, `limit` page through all of them. */
+  domains: (p: { hostname?: string; q?: string; status?: string; offset?: number; limit?: number }) => request<AdminDomainList>("GET", `/admin/domains${query(p)}`),
+  domain: (id: string) => request<AdminDomainDetail>("GET", `/admin/domains/${encodeURIComponent(id)}`),
+  /** Releases a claim. 200: the Runtime confirmed the route change; 202: released, route update still pending (the platform retries). */
+  releaseDomain: (id: string, reason: string) => request<{ released: AdminDomain; routeUpdated: boolean }>("POST", `/admin/domains/${encodeURIComponent(id)}/release`, { reason }),
   settings: () => request<{
     settings: AdminSetting[];
     configuration: { freePreviewEnabled: boolean; registryEnabled: boolean; administrators: number };

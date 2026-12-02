@@ -112,7 +112,7 @@ export function BillingPage() {
             <dl className="details">
               <dt>Plan</dt>
               <dd><strong>{planName ?? "No plan"}</strong>{data.access === "suspended" && <span className="small"> — the account is suspended</span>}</dd>
-              {data.limits && (<><dt>Includes</dt><dd>{data.limits.maxDeployments} deployments, each up to {data.limits.maxMemoryMb} MB memory, {data.limits.maxCpuCores} CPU and {data.limits.maxDiskMb} MB disk</dd></>)}
+              {data.limits && (<><dt>Includes</dt><dd>{data.limits.maxActiveDeployments} running and {data.limits.maxSavedProjects} kept (running or stopped), each up to {data.limits.maxMemoryMb} MB memory, {data.limits.maxCpuCores} CPU and {data.limits.maxDiskMb} MB disk</dd></>)}
               {data.subscription && (
                 <>
                   <dt>Status</dt><dd>{statusWords[data.subscription.status] ?? data.subscription.status}{data.subscription.source === "admin" && " (set by the AWID team)"}</dd>

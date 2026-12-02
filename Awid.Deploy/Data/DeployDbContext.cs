@@ -6,6 +6,7 @@ public sealed class DeployDbContext(DbContextOptions<DeployDbContext> options) :
 {
     public DbSet<Deployment> Deployments => Set<Deployment>();
     public DbSet<DeploymentEvent> DeploymentEvents => Set<DeploymentEvent>();
+    public DbSet<CustomDomain> CustomDomains => Set<CustomDomain>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -45,6 +46,27 @@ public sealed class DeployDbContext(DbContextOptions<DeployDbContext> options) :
             e.HasIndex(x => new { x.DeploymentId, x.Id });
             e.HasIndex(x => new { x.UserId, x.Id });
             e.HasIndex(x => x.CreatedAt);
+        });
+
+        model.Entity<CustomDomain>(e =>
+        {
+            e.ToTable("custom_domains");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DeploymentId).HasMaxLength(64);
+            e.Property(x => x.Hostname).HasMaxLength(253);
+            e.Property(x => x.VerificationToken).HasMaxLength(64);
+            e.Property(x => x.Status).HasMaxLength(32);
+            e.Property(x => x.RemovedReason).HasMaxLength(256);
+            e.Property(x => x.LastError).HasMaxLength(1024);
+            e.Property(x => x.CertificateStatus).HasMaxLength(16);
+            e.Property(x => x.CertificateDetail).HasMaxLength(512);
+            e.Property(x => x.Suspension).HasMaxLength(32);
+
+            // ONE verified owner per name at a time, whoever it is: the guarantee against two tenants serving the same name (TryMarkVerifiedAsync checks it too).
+            e.HasIndex(x => x.Hostname).IsUnique().HasFilter("removed_at IS NULL AND verified_at IS NOT NULL").HasDatabaseName("ux_custom_domains_verified_hostname");
+            // One open claim per user per name.
+            e.HasIndex(x => new { x.UserId, x.Hostname }).IsUnique().HasFilter("removed_at IS NULL").HasDatabaseName("ux_custom_domains_user_hostname_open");
+            e.HasIndex(x => new { x.DeploymentId, x.RemovedAt });
         });
     }
 }

@@ -89,9 +89,13 @@ public sealed class SubscriptionTests
 
         using var deployResponse = await user.Http.GetAsync("/api/me/deploy");
         var deploy = JsonDocument.Parse(await deployResponse.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal(6, deploy.GetProperty("maxDeployments").GetInt32());   // the Pro plan (PlanCatalog)
+        // The Pro plan (PlanCatalog): 2 running, 5 saved, 512 MB, 0.25 CPU, 1 GB each.
+        Assert.Equal(2, deploy.GetProperty("maxActiveDeployments").GetInt32());
+        Assert.Equal(5, deploy.GetProperty("maxSavedProjects").GetInt32());
+        Assert.Equal(5, deploy.GetProperty("maxDeployments").GetInt32());   // the older single count is the saved count
         Assert.Equal(512, deploy.GetProperty("maxMemoryMb").GetInt32());
-        Assert.Equal(2048, deploy.GetProperty("maxDiskMb").GetInt32());
+        Assert.Equal(0.25, deploy.GetProperty("maxCpuCores").GetDouble());
+        Assert.Equal(1024, deploy.GetProperty("maxDiskMb").GetInt32());
     }
 
     [PostgresFact]

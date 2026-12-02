@@ -35,6 +35,9 @@ public sealed class DeployOptions
     /// <summary>Public domain suffix (e.g. <c>awid.tech</c>).</summary>
     public string PublicDomain { get; set; } = "awid.tech";
 
+    /// <summary>Custom domains (users' own host names for their deployments). Off by default.</summary>
+    public CustomDomainOptions CustomDomains { get; set; } = new();
+
     /// <summary>Maximum deployments allowed per user (enforced after checking entitlements).</summary>
     public int DefaultMaxDeployments { get; set; } = 2;
 

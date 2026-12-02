@@ -74,7 +74,7 @@ The gateway never opens a connection to the developer's machine. The original `/
 
 ## Known limitations
 
-* **No email verification or password reset.** There is no email provider yet. Accounts are verified only by the operator's trust in sign-ups. Before opening public registration, add an email sender and the verification and reset flows.
+* **Email verification and password reset are off by default.** Both flows are implemented, but they send email only when the operator enables delivery through Azure Communication Services (`docs/deployment.md`, "Email (optional)"). With email off, no message is sent: accounts stay unverified and a forgotten password cannot be reset. Before opening public registration, enable email and test real delivery.
 * **Open registration.** Anyone who can reach the dashboard can create an account.
 * **Anonymous tunnels are a public relay by design.** When enabled, anyone can publish content under your domain for up to `MaxDuration`, for example a phishing page. The limits slow abuse down but do not prevent it.
   * There is no content scanning, no abuse-report form and no persistent ban list. Blocks made through the operator endpoint, and the quarantine, last until restart; durable blocks belong in `BlockedNetworks`.

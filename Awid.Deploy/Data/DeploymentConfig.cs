@@ -88,6 +88,19 @@ public enum LifecycleBeginOutcome
     StillStopping,
     /// <summary>An owner's start of a deployment an administrator stopped.</summary>
     StoppedByAdmin,
+    /// <summary>An owner's start that would put the owner over the plan's limit of running deployments (the deployment stays stopped; nothing else changes).</summary>
+    ActiveLimitReached,
+}
+
+/// <summary>What a creation did (see <see cref="IDeploymentRepository.TryCreateAsync(Deployment, int, int, CancellationToken)"/>).</summary>
+public enum CreateOutcome
+{
+    /// <summary>The record was inserted.</summary>
+    Created,
+    /// <summary>The user already keeps as many deployments (running or stopped) as the plan allows. Nothing was inserted; nothing was deleted to make room.</summary>
+    SavedProjectLimitReached,
+    /// <summary>The user already runs as many deployments as the plan allows. Nothing was inserted.</summary>
+    ActiveDeploymentLimitReached,
 }
 
 /// <param name="Deployment">The row as it was read under the lock, before this transition (for <see cref="LifecycleBeginOutcome.Started"/> and the refusals that found it).</param>

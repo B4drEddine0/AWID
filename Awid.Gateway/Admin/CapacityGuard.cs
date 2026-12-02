@@ -33,24 +33,27 @@ public static class CapacityGuard
 
     public static PlanCapacityFit Evaluate(PlanDefinition plan, RuntimeCapacity? capacity)
     {
+        // Only RUNNING deployments occupy the host: a stopped one has no container (no memory, CPU or disk quota), so an account at its plan's limits is its ACTIVE
+        // deployments at the per-deployment ceilings. Saved (stopped) projects cost nothing here.
         var l = plan.Limits;
-        long memory = (long)l.MaxDeployments * l.MaxMemoryMb, disk = (long)l.MaxDeployments * l.MaxDiskMb;
-        var cpu = Math.Round(l.MaxDeployments * l.MaxCpuCores, 3);
-        string Need() => $"one account at the {plan.Name} limit needs {l.MaxDeployments} deployment(s), {memory} MB memory, {cpu.ToString(CultureInfo.InvariantCulture)} vCPU and {disk} MB disk reserved";
+        var active = l.MaxActiveDeployments;
+        long memory = (long)active * l.MaxMemoryMb, disk = (long)active * l.MaxDiskMb;
+        var cpu = Math.Round(active * l.MaxCpuCores, 3);
+        string Need() => $"one account at the {plan.Name} limit runs {active} deployment(s) at up to {memory} MB memory, {cpu.ToString(CultureInfo.InvariantCulture)} vCPU and {disk} MB disk in total";
 
         if (capacity is null)
-            return new PlanCapacityFit(plan.Id, false, l.MaxDeployments, memory, cpu, disk, $"The Runtime's capacity could not be read, so it cannot be shown that {Need()}.");
+            return new PlanCapacityFit(plan.Id, false, active, memory, cpu, disk, $"The Runtime's capacity could not be read, so it cannot be shown that {Need()}.");
         if (!string.Equals(capacity.Mode, "Enforced", StringComparison.Ordinal))
-            return new PlanCapacityFit(plan.Id, false, l.MaxDeployments, memory, cpu, disk, $"The Runtime is not in Enforced capacity mode ({capacity.Mode}): no plan is offered from a host whose capacity is not enforced.");
+            return new PlanCapacityFit(plan.Id, false, active, memory, cpu, disk, $"The Runtime is not in Enforced capacity mode ({capacity.Mode}): no plan is offered from a host whose capacity is not enforced.");
 
         var short_ = new List<string>();
-        if (capacity.MaxTenants is not { } tenants || l.MaxDeployments > tenants) short_.Add($"deployments {l.MaxDeployments} > {capacity.MaxTenants?.ToString(CultureInfo.InvariantCulture) ?? "unset"}");
+        if (capacity.MaxTenants is not { } tenants || active > tenants) short_.Add($"deployments {active} > {capacity.MaxTenants?.ToString(CultureInfo.InvariantCulture) ?? "unset"}");
         if (capacity.MaxMemoryMb is not { } mem || memory > mem) short_.Add($"memory {memory} MB > {capacity.MaxMemoryMb?.ToString(CultureInfo.InvariantCulture) ?? "unset"} MB");
         if (capacity.MaxCpuCores is not { } cores || cpu > cores + 1e-9) short_.Add($"CPU {cpu.ToString(CultureInfo.InvariantCulture)} > {capacity.MaxCpuCores?.ToString(CultureInfo.InvariantCulture) ?? "unset"} vCPU");
         if (capacity.MaxDiskMb is not { } dsk || disk > dsk) short_.Add($"disk {disk} MB > {capacity.MaxDiskMb?.ToString(CultureInfo.InvariantCulture) ?? "unset"} MB");
 
         return short_.Count == 0
-            ? new PlanCapacityFit(plan.Id, true, l.MaxDeployments, memory, cpu, disk, $"Fits: {Need()}, within the configured tenant capacity.")
-            : new PlanCapacityFit(plan.Id, false, l.MaxDeployments, memory, cpu, disk, $"Does not fit: {Need()}, but the configured tenant capacity is smaller ({string.Join("; ", short_)}).");
+            ? new PlanCapacityFit(plan.Id, true, active, memory, cpu, disk, $"Fits: {Need()}, within the configured tenant capacity.")
+            : new PlanCapacityFit(plan.Id, false, active, memory, cpu, disk, $"Does not fit: {Need()}, but the configured tenant capacity is smaller ({string.Join("; ", short_)}).");
     }
 }

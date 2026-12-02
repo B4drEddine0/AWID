@@ -121,12 +121,35 @@ public sealed class CaddyBoundaryTests
     }
 
     [Fact]
-    public void Request_headers_uris_and_tls_details_are_kept_out_of_the_access_log()
+    public void Every_site_logs_through_the_one_filter_that_drops_uris_headers_addresses_tls_details_and_response_headers()
     {
         var code = CaddyfileCode;
-        Assert.Contains("request>headers delete", code);
-        Assert.Contains("request>uri delete", code);
-        Assert.Contains("request>tls delete", code);
+
+        // Exactly one log block, in the snippet; no site may define its own (it could forget a field).
+        Assert.Single(Regex.Matches(code, @"(?m)^\s*log\s*\{"));
+        var snippet = Regex.Match(code, @"\(access_log\)\s*\{(?<body>.*?)\n\}", RegexOptions.Singleline);
+        Assert.True(snippet.Success, "the access_log snippet is missing");
+        foreach (var field in new[] { "request>uri", "request>headers", "request>tls", "request>remote_ip", "request>remote_port", "request>client_ip", "resp_headers" })
+            Assert.Matches($@"\n\s*{Regex.Escape(field)} delete\n", snippet.Groups["body"].Value);
+
+        // Every site block imports it: the AWID names AND the catch-all that custom domains and unknown names are logged under.
+        // A site block opens at column 0 with "<addresses> {"; the global options ("{" alone) and the snippet ("(name) {") are not sites.
+        var sites = Regex.Matches(code, @"(?m)^(?<head>(?!\{\s*$)[^\s#(][^\n]*?)\s*\{[ \t]*$").Select(m => m.Groups["head"].Value.Trim()).ToList();
+        Assert.Equal(["{$DEPLOY_DOMAIN}, *.{$DEPLOY_DOMAIN}", "https://"], sites);
+        Assert.Equal(sites.Count, Regex.Matches(code, @"(?m)^\s*import access_log\s*$").Count);
+    }
+
+    [Fact]
+    public void The_deploy_vm_caddyfile_never_enables_on_demand_tls_and_the_catch_all_site_has_no_tls_of_its_own()
+    {
+        var code = CaddyfileCode;
+        Assert.DoesNotContain("on_demand", code);
+        Assert.DoesNotContain("on-demand", code);
+        Assert.DoesNotContain("ask ", code);   // the on-demand permission endpoint
+        var catchAll = code[code.IndexOf("\nhttps:// {", StringComparison.Ordinal)..];
+        Assert.DoesNotContain("tls", catchAll);
+        Assert.DoesNotContain("reverse_proxy", catchAll);
+        Assert.Matches(@"https:// \{\s+import access_log\s+respond ""No deployment at this address"" 503\s+\}", catchAll);
     }
 
     [Fact]

@@ -49,6 +49,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                                                   Without an id (stop, start): the deployment named in awid.toml in the current directory.
           awid deploy delete <id>                 Remove a deployment for good (to pause it instead, use stop)
           awid deploy env list|set|remove         Manage a deployment's runtime environment variables (see 'awid deploy env')
+          awid deploy domains list|add|verify|remove|suspend|resume   Serve a deployment at your own domain too (see 'awid deploy domains')
           awid deploy init [--name <name>]        Recognise the project in the current directory and write awid.toml, plus a
                                                   Dockerfile and .dockerignore unless it has them. Only creates files.
                            [--image <repo>]       Image repository base (e.g. myregistry.azurecr.io/<your-user-id>/my-app); default: yours, when logged in
@@ -138,6 +139,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                 "start" => await StartAsync(rest, ct),
                 "init" => await InitAsync(rest, ct),
                 "env" => await EnvAsync(rest, ct),
+                "domains" => await DomainsAsync(rest, ct),
                 "push" => await PushAsync(rest, ct),
                 "registry" => await RegistryAsync(rest, ct),
                 _ => Usage($"Unknown deploy subcommand '{subcommand}'. Run 'awid deploy --help'."),

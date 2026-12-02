@@ -18,6 +18,28 @@
 	}
 }
 
+# The access log of EVERY request this server handles: the AWID names below, custom domains (extra hosts on a tenant's route, added by the
+# Runtime Manager) and any other name (the catch-all site at the end). It keeps the method, host, status, size and timing; it never keeps the
+# path and query string (tokens travel there), any request header (cookies, authorization, API keys), the client's address, the TLS details or
+# the response headers (Set-Cookie). Both sites import it, so a custom domain is logged exactly like <name>.awid.tech.
+(access_log) {
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>tls delete
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				resp_headers delete
+			}
+		}
+	}
+}
+
 # Wildcard TLS for all *.awid.tech subdomains (and the apex).
 {$DEPLOY_DOMAIN}, *.{$DEPLOY_DOMAIN} {
 	tls {
@@ -51,15 +73,14 @@
 		max_size 64MB
 	}
 
-	log {
-		output stdout
-		format filter {
-			wrap json
-			fields {
-				request>uri delete
-				request>headers delete
-				request>tls delete
-			}
-		}
-	}
+	import access_log
+}
+
+# Every other name: custom domains that are on a tenant's route are matched by that route (inserted ahead of everything here), so this site
+# only answers names nothing serves, with the same static 503. It exists so that such requests, and the custom domains' requests, use the
+# filtered access log above (Caddy's default access log would keep the full URI, the headers and the client address). It has no host, so it
+# obtains no certificate and enables no on-demand TLS: a TLS handshake for a name without a certificate still fails.
+https:// {
+	import access_log
+	respond "No deployment at this address" 503
 }

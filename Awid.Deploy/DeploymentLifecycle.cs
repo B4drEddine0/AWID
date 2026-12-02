@@ -91,7 +91,8 @@ public sealed class DeploymentLifecycle(
         if (!tracker.TryEnter(deploymentId)) return new LifecycleResult(LifecycleKind.Refused, LifecycleBeginOutcome.Busy);
         try
         {
-            var begin = await repo.TryBeginStartAsync(deploymentId, ownerId, time.GetUtcNow(), CancellationToken.None);
+            // An owner's start counts against the plan's ACTIVE limit (checked atomically with the user's other creations and starts); an administrator's does not.
+            var begin = await repo.TryBeginStartAsync(deploymentId, ownerId, time.GetUtcNow(), limits?.ActiveDeploymentLimit, CancellationToken.None);
             if (begin.Outcome != LifecycleBeginOutcome.Started) return new LifecycleResult(LifecycleKind.Refused, begin.Outcome, begin.Deployment);
 
             var row = begin.Deployment!;

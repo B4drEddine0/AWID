@@ -8,12 +8,14 @@ import { CommandBlock, ErrorBanner } from "./ui";
  * Creates a deployment from an image that is already in the registry. The image is pushed with the AWID CLI, not from this page: the form says so first,
  * and checks the image reference against the platform's image policy (the registry's digest and namespace rules) before anything is sent.
  */
-export function DeploymentForm({ userId, limits, emailVerified, atLimit, onCreated, onUncertainOutcome }: {
+export function DeploymentForm({ userId, limits, emailVerified, atLimit, limitMessage, onCreated, onUncertainOutcome }: {
   userId: string;
   limits: DeploymentLimits;
   emailVerified: boolean;
   /** The account already has as many deployments as its plan allows. */
   atLimit: boolean;
+  /** Why a creation is not possible now (the plan's running or saved limit), shown next to the disabled button. */
+  limitMessage?: string;
   onCreated: (deployment: Deployment) => void;
   /** The request failed in a way that does not say whether the deployment was created: the caller refreshes its list. */
   onUncertainOutcome?: () => void;
@@ -82,7 +84,7 @@ export function DeploymentForm({ userId, limits, emailVerified, atLimit, onCreat
         <div className="row">
           <button className="button button-primary" disabled={busy || !emailVerified || atLimit}>{busy ? "Creating…" : "Create deployment"}</button>
           {!emailVerified && <span className="small muted">Verify your email address to create deployments.</span>}
-          {emailVerified && atLimit && <span className="small muted">Your plan's deployments are all in use. Delete one to create another.</span>}
+          {emailVerified && atLimit && <span className="small muted">{limitMessage ?? "Your plan's deployments are all in use. Delete one to create another."}</span>}
         </div>
       </form>
     </div>

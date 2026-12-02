@@ -125,6 +125,26 @@ public sealed class RuntimeClient(IHttpClientFactory httpClientFactory, IOptions
         return body.DeploymentIds;
     }
 
+    /// <summary>Sets a deployment's custom host names (see <see cref="IRuntimeClient.SetHostnamesAsync"/>).</summary>
+    public async Task<bool> SetHostnamesAsync(string deploymentId, IReadOnlyList<string> hostnames, CancellationToken ct)
+    {
+        using var response = await SendAsync("hostnames", options.Value.RuntimeRequestTimeout, ct,
+            (client, token) => client.PutAsJsonAsync($"http://runtime/deployments/{deploymentId}/hostnames", new HostnamesRequest { Hostnames = hostnames }, JsonOptions, token));
+        if (!response.IsSuccessStatusCode) throw await FailureAsync("hostnames", response, ct);
+        using var doc = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.TryGetProperty("applied", out var applied) && applied.GetBoolean();
+    }
+
+    /// <summary>What Caddy serves for a custom host name (see <see cref="IRuntimeClient.GetCertificateAsync"/>).</summary>
+    public async Task<CertificateStatusResponse?> GetCertificateAsync(string hostname, CancellationToken ct)
+    {
+        using var response = await SendAsync("certificate", options.Value.RuntimeRequestTimeout, ct,
+            (client, token) => client.GetAsync($"http://runtime/certificates/{Uri.EscapeDataString(hostname)}", token));
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!response.IsSuccessStatusCode) throw await FailureAsync("certificate", response, ct);
+        return await response.Content.ReadFromJsonAsync<CertificateStatusResponse>(JsonOptions, ct);
+    }
+
     /// <summary>Returns true if the Runtime Manager is reachable.</summary>
     public async Task<bool> IsAvailableAsync(CancellationToken ct)
     {

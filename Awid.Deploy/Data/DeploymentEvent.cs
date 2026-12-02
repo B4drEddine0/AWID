@@ -51,10 +51,22 @@ public static class DeploymentEventTypes
     public const string Deleted = "deleted";
     public const string TakenDown = "taken_down";
 
-    /// <summary>The kinds a user is NOTIFIED of in the dashboard (the rest only appear in the timeline): failures, successful updates, stops and recoveries.</summary>
+    // Custom domains. The message names the host name, never a verification token.
+    public const string DomainAdded = "domain_added";
+    public const string DomainVerified = "domain_verified";
+    public const string DomainActivated = "domain_activated";
+    public const string DomainDeactivated = "domain_deactivated";
+    public const string DomainRemoved = "domain_removed";
+    /// <summary>A custom domain stopped being served without being removed: the plan's allowance, a lapsed plan, its owner, or its ownership record missing for a day.</summary>
+    public const string DomainSuspended = "domain_suspended";
+    /// <summary>A suspended custom domain may be served again (an upgrade, a renewal, its owner, or its ownership record found again).</summary>
+    public const string DomainResumed = "domain_resumed";
+
+    /// <summary>The kinds a user is NOTIFIED of in the dashboard (the rest only appear in the timeline): failures, successful updates, stops and recoveries, and a custom domain that starts or stops being served.</summary>
     public static readonly IReadOnlySet<string> Notable = new HashSet<string>(StringComparer.Ordinal)
     {
         CreateFailed, Updated, UpdateFailed, RolledBack, RestartFailed, Stopped, StopFailed, Started, StartFailed, Recovered, CrashLooping, Failed, TakenDown,
+        DomainActivated, DomainDeactivated, DomainRemoved, DomainSuspended, DomainResumed,
     };
 
     /// <summary>The kinds that are failures (the dashboard shows them as errors).</summary>

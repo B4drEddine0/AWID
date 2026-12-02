@@ -159,9 +159,19 @@ public sealed class RuntimeReconciler(
             }
 
             if (!caddyReadable) return;
+
+            // After a restart of this process the custom host names are unknown. Those Caddy's route still carries are kept for a short grace (under this
+            // deployment's lock, so a list the Deploy API sends meanwhile always wins), so a route rebuilt now keeps them until the Deploy API confirms its list.
+            if (route is { Hosts.Count: > 1 } && caddy.CustomHostnamesOf(id) is null && caddy.AdoptCustomHostnames(id, route.Hosts.Skip(1)))
+                logger.LogInformation("{DeploymentId}: custom host names kept from its route until the Deploy API confirms them", id);
+            if (caddy.LeaseEnded(id) && route is { Hosts.Count: > 1 })
+                report.Problems.Add($"{id}: the Deploy API has not confirmed its custom host names for {options.Value.CustomHostnameLease.TotalHours:0} hours; they are taken off its route");
+
             var host = $"{container.DeploymentName}.{options.Value.PublicDomain}";
             var correct = route is not null
                 && string.Equals(route.Host, host, StringComparison.OrdinalIgnoreCase)
+                && route.Hosts.Select(h => h.ToLowerInvariant()).Order(StringComparer.Ordinal)
+                    .SequenceEqual(caddy.HostsFor(id, container.DeploymentName!).Select(h => h.ToLowerInvariant()).Order(StringComparer.Ordinal))
                 && route.Dial == $"{ip}:{port}"
                 && route.MaxBodyBytes == options.Value.MaxRequestBodyBytes;
             if (!correct)

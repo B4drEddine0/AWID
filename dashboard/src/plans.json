@@ -7,12 +7,12 @@
       "audience": "Learning, experiments and small personal apps",
       "paid": false,
       "prices": { "USD": 0 },
-      "limits": { "maxDeployments": 2, "maxMemoryMb": 256, "maxCpuCores": 0.5, "maxDiskMb": 512 },
+      "limits": { "maxActiveDeployments": 1, "maxSavedProjects": 2, "maxMemoryMb": 256, "maxCpuCores": 0.1, "maxDiskMb": 512, "maxCustomDomains": 0 },
       "support": "Documentation and community",
       "logs": "Live logs of the running version (up to the last 5,000 lines); older output is not kept.",
       "traffic": "Fair use, not metered; abusive traffic is suspended.",
       "builds": "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.",
-      "customDomains": "Not available yet: every deployment gets https://<name>.awid.tech."
+      "customDomains": "Not included: every deployment gets its own https://<name>.awid.tech address."
     },
     {
       "id": "starter",
@@ -20,12 +20,12 @@
       "audience": "Personal projects and small applications",
       "paid": true,
       "prices": { "USD": 500 },
-      "limits": { "maxDeployments": 3, "maxMemoryMb": 512, "maxCpuCores": 0.5, "maxDiskMb": 1024 },
+      "limits": { "maxActiveDeployments": 1, "maxSavedProjects": 3, "maxMemoryMb": 512, "maxCpuCores": 0.25, "maxDiskMb": 1024, "maxCustomDomains": 1 },
       "support": "Email support, best effort",
       "logs": "Live logs of the running version (up to the last 5,000 lines); older output is not kept.",
       "traffic": "Fair use, not metered.",
       "builds": "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.",
-      "customDomains": "Not available yet: every deployment gets https://<name>.awid.tech."
+      "customDomains": "1 custom domain (your own name, such as app.example.com or example.com) with automatic HTTPS, besides https://<name>.awid.tech."
     },
     {
       "id": "pro",
@@ -33,12 +33,12 @@
       "audience": "Serious projects and small businesses",
       "paid": true,
       "prices": { "USD": 1500 },
-      "limits": { "maxDeployments": 6, "maxMemoryMb": 512, "maxCpuCores": 1.0, "maxDiskMb": 2048 },
+      "limits": { "maxActiveDeployments": 2, "maxSavedProjects": 5, "maxMemoryMb": 512, "maxCpuCores": 0.25, "maxDiskMb": 1024, "maxCustomDomains": 3 },
       "support": "Email support, answer within 2 business days",
       "logs": "Live logs of the running version (up to the last 5,000 lines); older output is not kept.",
       "traffic": "Fair use, not metered.",
       "builds": "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.",
-      "customDomains": "Not available yet: every deployment gets https://<name>.awid.tech."
+      "customDomains": "Up to 3 custom domains (your own name, such as app.example.com or example.com) with automatic HTTPS, besides https://<name>.awid.tech."
     },
     {
       "id": "business",
@@ -46,12 +46,12 @@
       "audience": "Growing applications and professional workloads",
       "paid": true,
       "prices": { "USD": 2900 },
-      "limits": { "maxDeployments": 15, "maxMemoryMb": 512, "maxCpuCores": 1.0, "maxDiskMb": 2048 },
+      "limits": { "maxActiveDeployments": 3, "maxSavedProjects": 10, "maxMemoryMb": 512, "maxCpuCores": 0.5, "maxDiskMb": 2048, "maxCustomDomains": 10 },
       "support": "Priority email support, answer within 1 business day",
       "logs": "Live logs of the running version (up to the last 5,000 lines); older output is not kept.",
       "traffic": "Fair use, not metered.",
       "builds": "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.",
-      "customDomains": "Not available yet: every deployment gets https://<name>.awid.tech."
+      "customDomains": "Up to 10 custom domains (your own name, such as app.example.com or example.com) with automatic HTTPS, besides https://<name>.awid.tech."
     }
   ]
 }

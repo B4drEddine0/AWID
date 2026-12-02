@@ -46,6 +46,8 @@ public sealed record AuditDto(string Type, DateTimeOffset CreatedAt, string? IpA
 /// <summary>
 /// Returned by <c>GET /api/me/deploy</c>: the user's Deploy entitlements. <c>Access</c> is where they come from: "beta", "subscription", "preview" or "none"
 /// (the limits are then all zero). <c>BetaAccess</c> is kept for existing clients and is true only for "beta"; new clients should read the limits and <c>Access</c>.
+/// <c>MaxActiveDeployments</c> is how many may run at once, <c>MaxSavedProjects</c> how many may be kept (running or stopped); <c>MaxDeployments</c> is the older single count
+/// and equals <c>MaxSavedProjects</c>.
 /// </summary>
 public sealed record DeployStatusDto(
     bool BetaAccess,
@@ -56,7 +58,10 @@ public sealed record DeployStatusDto(
     string Access = "none",
     string? Plan = null,
     string? PlanName = null,
-    string? SuspensionReason = null);
+    string? SuspensionReason = null,
+    int MaxActiveDeployments = 0,
+    int MaxSavedProjects = 0,
+    int MaxCustomDomains = 0);
 
 public static class ApiEndpoints
 {
@@ -268,7 +273,10 @@ public static class ApiEndpoints
             Access: entitlement.Access,
             Plan: entitlement.Plan,
             PlanName: entitlement.Plan == "beta" ? "Beta" : PlanCatalog.Find(entitlement.Plan)?.Name,
-            SuspensionReason: suspension));
+            SuspensionReason: suspension,
+            MaxActiveDeployments: limits?.MaxActiveDeployments ?? 0,
+            MaxSavedProjects: limits?.MaxSavedProjects ?? 0,
+            MaxCustomDomains: limits?.MaxCustomDomains ?? 0));
     }
 
     private static async Task<IResult> ChangePasswordAsync(ChangePasswordRequest body, HttpContext context, AccountService accounts, CancellationToken ct)

@@ -35,6 +35,15 @@ builder.Services.AddDbContext<DeployDbContext>(db => db
 builder.Services.AddScoped<DeploymentRepository>();
 builder.Services.AddScoped<IDeploymentRepository>(sp => sp.GetRequiredService<DeploymentRepository>());
 builder.Services.AddScoped<IDeploymentEventStore, DeploymentEventStore>();
+// Custom domains (off unless Deploy:CustomDomains:Enabled and the VM's public addresses are configured).
+builder.Services.AddScoped<DomainRepository>();
+builder.Services.AddScoped<IDomainRepository>(sp => sp.GetRequiredService<DomainRepository>());
+builder.Services.AddHttpClient(DohDnsLookup.ClientName, c => c.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton<IDnsLookup, DohDnsLookup>();
+builder.Services.AddScoped<DomainChecks>();
+builder.Services.AddScoped<DomainService>();
+builder.Services.AddSingleton<DomainLocks>();   // one lock per deployment for every change of its custom domains (DomainService)
+builder.Services.AddHostedService<DomainMonitor>();
 builder.Services.AddHostedService<ReconciliationService>();
 builder.Services.AddHostedService<DeletionRetryService>();
 builder.Services.AddHostedService<UsageReporter>();

@@ -6,6 +6,23 @@ public static class Lifecycle
     public const string ByOwner = "owner";
     public const string ByAdmin = "admin";
 
+    /// <summary>
+    /// Whether a deployment counts against the plan's ACTIVE limit: it is not deleted, and it runs or is meant to (running, starting, updating, failing or crash-looping),
+    /// or its stop has not been confirmed yet ("stopping": the container still exists), or a start of it is in progress. A STOPPED deployment does not count: its container
+    /// is removed and it uses nothing. Every deployment that is not deleted counts against the SAVED limit (see <see cref="IsSaved"/>).
+    /// One expression, used by the database (translated to SQL) and by the in-memory repository the tests use, so both decide the same.
+    /// </summary>
+    public static readonly System.Linq.Expressions.Expression<Func<Deployment, bool>> OccupiesRunSlot = d =>
+        d.StoppedAt == null && (d.StopRequestedAt == null || d.StartRequestedAt != null || d.Status == DeploymentRepository.StatusStopping);
+
+    private static readonly Func<Deployment, bool> OccupiesRunSlotCompiled = OccupiesRunSlot.Compile();
+
+    /// <summary><see cref="OccupiesRunSlot"/> for one row in memory.</summary>
+    public static bool IsActive(Deployment d) => OccupiesRunSlotCompiled(d);
+
+    /// <summary>Whether a deployment counts against the plan's SAVED limit: every deployment that is not deleted (running or stopped).</summary>
+    public static bool IsSaved(Deployment d) => d.StoppedAt == null;
+
     /// <summary>Null when a stop may begin; otherwise why not. A stop of a deployment whose stop was not confirmed ("stopping") may begin again.</summary>
     public static LifecycleBeginOutcome? StopRefusal(Deployment? row, Guid? ownerId)
     {

@@ -36,7 +36,7 @@ Status as of 2026-10-29. ✅ = done and verified, ⚠️ = done but not verified
 
 ## Before opening public sign-ups
 
-- [ ] Email verification and password reset (needs an email provider). **Not implemented.**
+- [ ] Email verification and password reset: implemented, but **off by default** (`EMAIL_ENABLED`). Enable email delivery (Azure Communication Services, `docs/deployment.md`) and test real delivery of both messages.
 - [ ] Decide on open versus invite-only registration. Registration is currently open.
 - [ ] Separate the tunnel domain from the dashboard domain and consider the Public Suffix List (`docs/deployment.md` §2).
 - [ ] Terms of use and an abuse-report contact. Public tunnels will be used for phishing if unattended.

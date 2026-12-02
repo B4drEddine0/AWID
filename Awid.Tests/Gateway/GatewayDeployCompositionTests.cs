@@ -167,10 +167,13 @@ public sealed class GatewayDeployCompositionTests
         /// A creation sent straight to the Deploy API as the Gateway sends it (its service token and the caller's identity headers): the Deploy API still asks the real Gateway for
         /// the caller's entitlements. It skips only the Gateway proxy's per-user creation rate limit, so a plan's whole allowance can be used in one test.
         /// </summary>
-        public async Task<HttpResponseMessage> DeployDirectCreateAsync(Guid userId, object body)
+        public Task<HttpResponseMessage> DeployDirectCreateAsync(Guid userId, object body) => DeployDirectPostAsync(userId, "/api/deploy/deployments", body);
+
+        /// <summary>A POST sent straight to the Deploy API as the Gateway sends it (for example <c>/api/deploy/deployments/{id}/stop</c> or <c>/start</c>).</summary>
+        public async Task<HttpResponseMessage> DeployDirectPostAsync(Guid userId, string path, object? body = null)
         {
             using var http = new HttpClient { BaseAddress = new Uri(DeployApi.Address) };
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/deploy/deployments") { Content = JsonContent.Create(body) };
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = body is null ? null : JsonContent.Create(body) };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", GatewayToDeploySecret);
             request.Headers.Add("X-Awid-User-Id", userId.ToString());
             request.Headers.Add("X-Awid-Email", "direct@example.invalid");
@@ -378,7 +381,9 @@ public sealed class GatewayDeployCompositionTests
             var body = await JsonAsync(raw);
             Assert.Equal(betaId.ToString(), body.GetProperty("userId").GetString());
             var deploy = body.GetProperty("deploy");
-            Assert.Equal(2, deploy.GetProperty("maxDeployments").GetInt32());
+            Assert.Equal(2, deploy.GetProperty("maxDeployments").GetInt32());          // the older single count, for an older Deploy API
+            Assert.Equal(2, deploy.GetProperty("maxActiveDeployments").GetInt32());    // beta: both deployments may run (its allowance before stop/start existed)
+            Assert.Equal(2, deploy.GetProperty("maxSavedProjects").GetInt32());
             Assert.Equal(256, deploy.GetProperty("maxMemoryMb").GetInt32());
             Assert.Equal(0.5, deploy.GetProperty("maxCpuCores").GetDouble());
             Assert.Equal(512, deploy.GetProperty("maxDiskMb").GetInt32());
@@ -395,7 +400,7 @@ public sealed class GatewayDeployCompositionTests
         {
             var core = scope.ServiceProvider.GetRequiredService<CoreApiClient>();
             var entitlements = await core.GetEntitlementsAsync(betaId, CancellationToken.None);
-            Assert.Equal(new DeployEntitlements { MaxDeployments = 2, MaxMemoryMb = 256, MaxCpuCores = 0.5, MaxDiskMb = 512 }, entitlements);
+            Assert.Equal(new DeployEntitlements { MaxDeployments = 2, MaxMemoryMb = 256, MaxCpuCores = 0.5, MaxDiskMb = 512, MaxActiveDeployments = 2, MaxSavedProjects = 2, MaxCustomDomains = 0 }, entitlements);
             Assert.Null(await core.GetEntitlementsAsync(plainId, CancellationToken.None));
             // An unknown user is not an entitlement decision (the Gateway answers 404, as it does when its internal API is off): a lookup error, never "no access".
             Assert.Equal(HttpStatusCode.NotFound, (await Assert.ThrowsAsync<CoreApiException>(() => core.GetEntitlementsAsync(Guid.NewGuid(), CancellationToken.None))).StatusCode);
@@ -426,10 +431,10 @@ public sealed class GatewayDeployCompositionTests
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         }
 
-        // The Deploy API enforced what the Gateway's real answer said: the preview's 256 MB, 0.5 CPU and 512 MB disk, not what the request asked for.
+        // The Deploy API enforced what the Gateway's real answer said: the Free plan's 256 MB, 0.1 CPU and 512 MB disk, not what the request asked for.
         var row = Assert.Single(stack.DeployApi.Repo.All);
         Assert.Equal(userId, row.UserId);
-        Assert.Equal((256, 0.5, 512), (row.MemoryMb, row.CpuCores, row.DiskMb));
+        Assert.Equal((256, 0.1, 512), (row.MemoryMb, row.CpuCores, row.DiskMb));
         Assert.Single(stack.DeployApi.Runtime.StartCalls);
     }
 

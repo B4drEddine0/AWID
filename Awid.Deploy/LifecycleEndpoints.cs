@@ -39,7 +39,7 @@ public static class LifecycleEndpoints
 
     private static async Task<IResult> StartAsync(
         string id, HttpContext http, IDeploymentRepository repo, IRuntimeClient runtime, CoreApiClient coreApi, DeploymentLifecycle lifecycle, IEnvironmentProtector protector,
-        IHostApplicationLifetime lifetime, ILogger<DeploymentLifecycle> logger, CancellationToken ct)
+        DomainService domains, IHostApplicationLifetime lifetime, ILogger<DeploymentLifecycle> logger, CancellationToken ct)
     {
         var identity = DeployEndpoints.IdentityOf(http);
         if (identity is null) return Results.Unauthorized();
@@ -58,6 +58,9 @@ public static class LifecycleEndpoints
 
         ct.ThrowIfCancellationRequested();
         var result = await lifecycle.StartAsync(id, identity.UserId, DeploymentActors.Owner, entitlements, lifetime.ApplicationStopping);
+        if (result is { Kind: LifecycleKind.Refused, Refusal: LifecycleBeginOutcome.ActiveLimitReached })
+            return Results.Problem(DeployEndpoints.ActiveLimitDetail(entitlements.ActiveDeploymentLimit, "Your deployment is still stopped."), statusCode: 409, title: "Running deployment limit reached");
+        if (result.Kind == LifecycleKind.Started) await domains.RestoreAfterStartAsync(id, CancellationToken.None);   // its custom domains are served again at once
         return await ResultAsync(result, id, repo, protector, logger);
     }
 
@@ -75,6 +78,7 @@ public static class LifecycleEndpoints
                     LifecycleBeginOutcome.NotStopped => Results.Problem("This deployment is not stopped. Use Restart to restart it.", statusCode: 409, title: "Deployment not stopped"),
                     LifecycleBeginOutcome.StillStopping => Results.Problem("This deployment is still being stopped. Try again in a moment.", statusCode: 409, title: "Deployment still stopping"),
                     LifecycleBeginOutcome.StoppedByAdmin => Results.Problem("This deployment was stopped by an administrator and cannot be started by its owner. Contact support.", statusCode: 403, title: "Stopped by an administrator"),
+                    LifecycleBeginOutcome.ActiveLimitReached => Results.Problem("The plan's limit of running deployments is reached. Stop another deployment first. The deployment is still stopped.", statusCode: 409, title: "Running deployment limit reached"),
                     _ => Results.Problem("Another change of this deployment (an update, restart, stop or start) is still in progress. Check its status and try again.", statusCode: 409, title: "Deployment busy"),
                 };
 

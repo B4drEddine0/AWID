@@ -104,7 +104,7 @@ public sealed class DeployFreePreviewTests
     /// Asks both endpoints and requires the same answer from them: the access source, and for every field of the limits the same number
     /// (all zero in the dashboard's answer, no <c>deploy</c> object in the internal one, when there is no access).
     /// </summary>
-    private static async Task AssertBothAsync(ControlPlaneHost host, Person person, string access, (int Deployments, int MemoryMb, double Cpu, int DiskMb)? limits, bool betaAccess = false)
+    private static async Task AssertBothAsync(ControlPlaneHost host, Person person, string access, (int Running, int Saved, int MemoryMb, double Cpu, int DiskMb)? limits, bool betaAccess = false)
     {
         var status = await StatusAsync(person);
         var inner = await InternalAsync(host, person.Id);
@@ -113,10 +113,12 @@ public sealed class DeployFreePreviewTests
         Assert.Equal(access, inner.GetProperty("access").GetString());
         Assert.Equal(betaAccess, status.GetProperty("betaAccess").GetBoolean());   // kept for existing clients: true only for "beta"
 
-        var expected = limits ?? (0, 0, 0.0, 0);
+        // (running, saved, memory, CPU, disk). The older single count "maxDeployments" is the saved count, in both answers.
+        var expected = limits ?? (0, 0, 0, 0.0, 0);
         Assert.Equal(expected, (
-            status.GetProperty("maxDeployments").GetInt32(), status.GetProperty("maxMemoryMb").GetInt32(),
+            status.GetProperty("maxActiveDeployments").GetInt32(), status.GetProperty("maxSavedProjects").GetInt32(), status.GetProperty("maxMemoryMb").GetInt32(),
             status.GetProperty("maxCpuCores").GetDouble(), status.GetProperty("maxDiskMb").GetInt32()));
+        Assert.Equal(expected.Saved, status.GetProperty("maxDeployments").GetInt32());
 
         var deploy = inner.GetProperty("deploy");
         if (limits is null)
@@ -126,14 +128,17 @@ public sealed class DeployFreePreviewTests
         else
         {
             Assert.Equal(expected, (
-                deploy.GetProperty("maxDeployments").GetInt32(), deploy.GetProperty("maxMemoryMb").GetInt32(),
+                deploy.GetProperty("maxActiveDeployments").GetInt32(), deploy.GetProperty("maxSavedProjects").GetInt32(), deploy.GetProperty("maxMemoryMb").GetInt32(),
                 deploy.GetProperty("maxCpuCores").GetDouble(), deploy.GetProperty("maxDiskMb").GetInt32()));
+            Assert.Equal(expected.Saved, deploy.GetProperty("maxDeployments").GetInt32());   // what an older Deploy API enforces: the saved count
         }
     }
 
-    private static readonly (int, int, double, int) PreviewLimits = (2, 256, 0.5, 512);
-    private static readonly (int, int, double, int) ProLimits = (6, 512, 1.0, 2048);
-    private static readonly (int, int, double, int) StarterLimits = (3, 512, 0.5, 1024);
+    // (running, saved, memory MB, CPU, disk MB): the Free plan (what the preview grants), the beta allowlist (unchanged since before the plans), and two paid plans.
+    private static readonly (int, int, int, double, int) PreviewLimits = (1, 2, 256, 0.1, 512);
+    private static readonly (int, int, int, double, int) BetaLimits = (2, 2, 256, 0.5, 512);
+    private static readonly (int, int, int, double, int) ProLimits = (2, 5, 512, 0.25, 1024);
+    private static readonly (int, int, int, double, int) StarterLimits = (1, 3, 512, 0.25, 1024);
 
     // ---- the preview is off unless configured ---------------------------------------------------------------------------------------------
 
@@ -210,7 +215,7 @@ public sealed class DeployFreePreviewTests
         var never = await NewUserAsync(host, "never-beta@example.com");
 
         await GrantBetaAsync(host, revoked.Id);
-        await AssertBothAsync(host, revoked, "beta", PreviewLimits, betaAccess: true);
+        await AssertBothAsync(host, revoked, "beta", BetaLimits, betaAccess: true);
 
         await RevokeBetaAsync(host, revoked.Id);
 
@@ -227,7 +232,7 @@ public sealed class DeployFreePreviewTests
         var person = await NewUserAsync(host, "beta-wins@example.com");
         await GrantBetaAsync(host, person.Id);
 
-        await AssertBothAsync(host, person, "beta", PreviewLimits, betaAccess: true);
+        await AssertBothAsync(host, person, "beta", BetaLimits, betaAccess: true);
     }
 
     [PostgresFact]
@@ -242,7 +247,7 @@ public sealed class DeployFreePreviewTests
         await AssertBothAsync(host, person, "subscription", ProLimits);           // the subscription, not the preview, and not downgraded to its limits
 
         await GrantBetaAsync(host, person.Id);
-        await AssertBothAsync(host, person, "beta", PreviewLimits, betaAccess: true);   // beta before the subscription, as before (2 deployments, not 5)
+        await AssertBothAsync(host, person, "beta", BetaLimits, betaAccess: true);   // beta before the subscription, as before (2 deployments, not 5)
 
         await RevokeBetaAsync(host, person.Id);
         await AssertBothAsync(host, person, "subscription", ProLimits);           // the revoked row blocks the preview only; the subscription still stands
@@ -270,7 +275,7 @@ public sealed class DeployFreePreviewTests
         await host.VerifyEmailAsync("journey@example.com");
         await AssertBothAsync(host, person, "preview", PreviewLimits);                       // verified
         await GrantBetaAsync(host, person.Id);
-        await AssertBothAsync(host, person, "beta", PreviewLimits, betaAccess: true);        // beta allowlist
+        await AssertBothAsync(host, person, "beta", BetaLimits, betaAccess: true);        // beta allowlist
         await RevokeBetaAsync(host, person.Id);
         await AssertBothAsync(host, person, "none", null);                                   // revoked: refused, not the preview
         await GrantSubscriptionAsync(host, person.Id, "pro");

@@ -91,7 +91,8 @@ export function PricingTable({ variant = "site", currentPlan, onChoose, signedIn
                 <p className="pricing-approx">≈ {approximateMad(price, display.perUsd)} <MadSymbol display={display} /> (MAD) a month, approximate</p>
               )}
               <ul className="pricing-features">
-                <li><strong>{plan.limits.maxDeployments}</strong> {plan.limits.maxDeployments === 1 ? "deployment" : "deployments"}</li>
+                <li><strong>{plan.limits.maxActiveDeployments}</strong> running {plan.limits.maxActiveDeployments === 1 ? "deployment" : "deployments"}</li>
+                <li><strong>{plan.limits.maxSavedProjects}</strong> saved {plan.limits.maxSavedProjects === 1 ? "project" : "projects"} (running or stopped)</li>
                 <li>Up to <strong>{memoryText(plan.limits.maxMemoryMb)}</strong> memory and <strong>{cpuCoresText(plan.limits.maxCpuCores)}</strong> per deployment</li>
                 <li>Up to <strong>{memoryText(plan.limits.maxDiskMb)}</strong> disk per deployment</li>
                 <li>HTTPS address on awid.tech, stop and start any time</li>
@@ -126,12 +127,15 @@ export function PricingTable({ variant = "site", currentPlan, onChoose, signedIn
           <dt>Custom domains</dt><dd>{bundledPlans[0].customDomains}</dd>
           <dt>At a limit</dt>
           <dd>
-            A new deployment is refused, with the reason, once your plan's deployments are all in use (a stopped deployment keeps its slot until you delete it). Memory, CPU and disk
-            above your plan are lowered to its limits. Nothing that already runs is stopped, and moving to a smaller plan never deletes anything.</dd>
+            Two counts are enforced. Running deployments: a new deployment or a start is refused, with the reason, once that many run; stop one to make room. Saved projects:
+            every deployment you keep, running or stopped, counts; a new deployment is refused once that many are kept, and a stopped one keeps its slot until you delete it.
+            Memory, CPU and disk above your plan are lowered to its limits. Nothing that already runs is stopped, and moving to a smaller plan never stops or deletes anything: the
+            new limits apply to new deployments and starts.</dd>
           <dt>Capacity</dt>
           <dd>
-            Every deployment's memory, CPU and disk are reserved for it, never oversubscribed. Plans open as platform capacity is added; while the platform is full, a new deployment
-            or a start is refused with a clear message instead of slowing everyone down.
+            A plan's numbers are per-deployment ceilings, not reserved hardware. The platform admits a deployment only while every running deployment's memory and disk limits
+            fit the servers (they are never oversubscribed) and their CPU ceilings stay within the share kept for customers. While the platform is full, a new deployment or a
+            start is refused with a clear message instead of slowing everyone down; nothing that already runs is touched.
           </dd>
           <dt>Currency</dt>
           <dd>Plans are charged in US dollars (USD).{display && <> <MadNote display={display} /></>}</dd>

@@ -410,12 +410,46 @@ const eventWords: Record<string, string> = {
   delete_requested: "Deletion requested",
   deleted: "Deleted",
   taken_down: "Taken down by the platform",
+  domain_added: "Custom domain added",
+  domain_verified: "Custom domain ownership verified",
+  domain_activated: "Custom domain connected",
+  domain_deactivated: "Custom domain disconnected",
+  domain_removed: "Custom domain removed",
+  domain_suspended: "Custom domain suspended",
+  domain_resumed: "Custom domain resumed",
 };
 
 /** The words for one history entry: what happened, and by whom when it was not the owner. */
 export function eventText(e: Pick<DeploymentEvent, "type" | "actor">): string {
   const what = eventWords[e.type] ?? e.type.replace(/_/g, " ");
   return e.actor === "admin" ? `${what} by an administrator` : e.actor === "system" ? `${what} (automatic)` : what;
+}
+
+/**
+ * The plan's two counts for a user's deployments: how many are KEPT (every deployment listed, running or stopped) and how many RUN. A creation needs room in both (a new
+ * deployment is kept AND runs); a start needs room in the running count only. Mirrors the Deploy API's rule, which is what actually decides.
+ */
+export function planCounts(deployments: Deployment[], limits: { maxActiveDeployments?: number; maxSavedProjects?: number; maxDeployments?: number }) {
+  const savedMax = limits.maxSavedProjects ?? limits.maxDeployments ?? 0;
+  const runningMax = limits.maxActiveDeployments ?? savedMax;
+  const saved = deployments.length;
+  const running = deployments.filter((d) => !isStopped(d)).length;
+  const savedQuota = quota(saved, savedMax);
+  const runningQuota = quota(running, runningMax);
+  const createBlockedBy: "saved" | "running" | null = savedQuota.atLimit ? "saved" : runningQuota.atLimit ? "running" : null;
+  return { saved, savedMax, running, runningMax, savedQuota, runningQuota, createBlockedBy };
+}
+
+/** "1 deployment", "3 deployments". */
+export function deploymentsText(n: number): string {
+  return `${n} ${n === 1 ? "deployment" : "deployments"}`;
+}
+
+/** Why a new deployment cannot be created now, and what to do; null when it can. */
+export function createBlockedText(by: "saved" | "running" | null, counts: { savedMax: number; runningMax: number }): string | null {
+  if (by === "saved") return `Your plan keeps up to ${deploymentsText(counts.savedMax)} (running or stopped). Delete one you no longer need, or move to a larger plan.`;
+  if (by === "running") return `Your plan runs up to ${deploymentsText(counts.runningMax)} at a time. Stop one to make room, or move to a larger plan.`;
+  return null;
 }
 
 /** How many more deployments the plan allows (never negative), and whether a new one would be refused. */

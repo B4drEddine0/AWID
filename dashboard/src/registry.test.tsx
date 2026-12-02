@@ -26,8 +26,8 @@ const pending = contract.pending as unknown as RegistryStatus;
 const paused = contract.paused as unknown as RegistryStatus;
 
 const user = { id: USER_ID, email: "dev@example.test", displayName: "Dev", createdAt: "2026-11-01T10:00:00Z", emailVerifiedAt: "2026-11-01T10:05:00Z" };
-const plan: DeployStatus = { betaAccess: true, maxDeployments: 2, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512, access: "beta" };
-const noAccess: DeployStatus = { betaAccess: false, maxDeployments: 0, maxMemoryMb: 0, maxCpuCores: 0, maxDiskMb: 0, access: "none" };
+const plan: DeployStatus = { betaAccess: true, maxDeployments: 2, maxActiveDeployments: 2, maxSavedProjects: 2, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512, access: "beta" };
+const noAccess: DeployStatus = { betaAccess: false, maxDeployments: 0, maxActiveDeployments: 0, maxSavedProjects: 0, maxMemoryMb: 0, maxCpuCores: 0, maxDiskMb: 0, access: "none" };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 type Handler = (init?: RequestInit) => Response | Promise<Response>;
@@ -262,7 +262,7 @@ describe("registry card", () => {
     renderDeploy();
 
     expect(await screen.findByText("Create a deployment", {}, slow)).toBeTruthy();   // the rest of the page is intact
-    expect(await screen.findByText("Your deployments (0 of 2)", {}, slow)).toBeTruthy();
+    expect(await screen.findByText("Your deployments (0 of 2 kept)", {}, slow)).toBeTruthy();
     const c = within(await card());
     expect(c.getByRole("alert").textContent).toMatch(/registry down/);   // the server's own explanation, shown in the card only
 

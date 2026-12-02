@@ -33,6 +33,9 @@ The first CLI release with **AWID Deploy**. Tunnels, `awid login` and the tunnel
   while `awid` is running on Windows); the previous version is kept as `awid.old` / `awid.exe.old` and restored if the new one does not report the right version. A .NET tool
   install, a package manager's copy and a development build are told how to update instead. Earlier CLIs (0.1.x) update once more with the installer.
 * **`awid deploy stop`** stops a deployment WITHOUT deleting it (it stops answering and uses no resources; its configuration, environment variables, address and history are kept) and **`awid deploy start`** runs it again from that configuration. Without an id, both use the deployment named in `awid.toml`. A stop or start whose answer was lost is never repeated; an older platform without them is said plainly. Needs the Deploy API with the stop/start endpoints.
+* **`awid deploy domains list | add | verify | remove`:** serve a deployment at your own domain (`app.example.com`,
+  `www.example.com` or `example.com`) as well as at its `https://<name>.awid.tech` address, which keeps working.
+* **`awid deploy domains suspend | resume`:** choose which domains stay served after a downgrade.
 * **`awid deploy registry status` / `revoke`**: the short-lived registry credential the platform issues for a push.
   Where the platform issues none, `awid deploy push` uses your own Docker login.
 * Clear messages for a delete that is still pending, an update whose outcome is not yet known (the CLI waits and
@@ -54,13 +57,39 @@ The source of the CLI carried these commands under the version label 0.1.4 from 
 
 ## Unreleased
 
+### Custom domains for AWID Deploy
+
+* Ownership is proven with a TXT record `_awid-challenge.<domain>` holding a per-claim random token, checked by the
+  platform; a subdomain points to AWID with a CNAME to `<name>.awid.tech`, an apex domain with an A record.
+* HTTPS: a certificate is obtained per domain only after both checks pass; the domain is shown as HTTPS-ready only
+  once a browser-trusted certificate is actually served.
+* Plan allowance: Free 0, Starter 1, Pro 3, Business 10 custom domains; prices and resource limits are unchanged.
+* The dashboard's deployment page has a Domains section with the exact DNS records, status and what to fix.
+* A downgrade suspends the newest domains beyond the allowance, a lapsed plan suspends all of them (the deployment and its
+  AWID address are not affected), and an upgrade or renewal resumes what the plan suspended; records are never deleted.
+* A domain whose ownership TXT record disappears is taken off its deployment a day after it is first found missing and
+  released after three; resolver failures never count.
+* Requests to custom domains are logged without paths, query strings, headers, client addresses or TLS details, exactly
+  like `<name>.awid.tech` (which now also drops client addresses and response headers).
+* Off by default on the platform (`Deploy:CustomDomains:Enabled`); see `docs/custom-domains.md`.
+
 ### Plans, pricing and billing (Paddle sandbox)
 
 These ship with the gateway and the dashboard, not with the CLI; the CLI is unchanged. Online payment runs against the
 **Paddle sandbox only**: no real payment can be taken, and a production gateway refuses any Paddle setting.
 
-* **Prices in US dollars:** Free $0, Starter $5, Pro $15 and Business $29 a month, each with the deployment, memory,
-  CPU and disk limits the platform enforces. Paid plans stay "coming soon" until an administrator offers them.
+* **Prices in US dollars:** Free $0, Starter $5, Pro $15 and Business $29 a month. Paid plans stay "coming soon" until an
+  administrator offers them.
+* **Plans sized for students and small budgets**, with two limits the platform enforces independently: **running
+  deployments** (Free 1, Starter 1, Pro 2, Business 3) and **saved projects**, running or stopped (2, 3, 5, 10). A
+  stopped deployment frees its running slot but keeps its saved one; nothing is ever stopped or deleted to make room.
+  Per deployment: 256 MB / 0.1 vCPU / 512 MB disk on Free, 512 MB / 0.25 vCPU / 1 GB on Starter and Pro, 512 MB /
+  0.5 vCPU / 2 GB on Business. A downgrade only limits new creations and starts. Subscriptions from before plans
+  existed (marked once by a migration) keep their earlier limits until they end or are replaced; ordinary grants and
+  paid plans get the new ones. Beta users are unchanged.
+* **Global capacity stays separate from the plans:** plan numbers are ceilings, not reserved hardware; the platform
+  refuses a new deployment or a start when the servers are full and never touches what already runs. A revised
+  capacity proposal for the Deploy VM is in `docs/deploy-operations.md`.
 * **Approximate amounts in Moroccan dirhams** on the pricing and billing pages, labelled as approximate, with the
   rate's source and date (a configurable fixed rate when no recent rate is known). Plans are never charged in MAD.
 * **Paddle sandbox checkout:** a first paid plan opens Paddle's checkout on `/dashboard/checkout`, for a transaction the
@@ -97,7 +126,8 @@ These ship with the gateway, not with the CLI; the CLI is unchanged.
   visitor's machine. A scroll-through of five commands (install to CI) follows.
 * One theme for the whole site: plum and apricot, Space Grotesk and IBM Plex Mono (both OFL, self-hosted),
   dark and warm-light variants.
-* The sign-in page has a "Forgot password?" note: password reset is not available yet, and the note says so.
+* The sign-in page links to password reset ("Forgot password?"). Reset and email verification send email only when the
+  gateway's operator has enabled email delivery (`docs/deployment.md`).
 * Favicons for all platforms, a social preview image, a description, `robots.txt` and `sitemap.xml`.
 
 ## 0.1.1

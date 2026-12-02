@@ -19,9 +19,14 @@ public interface IDeploymentRepository
     Task<List<Deployment>> GetByIdsAsync(IReadOnlyCollection<string> deploymentIds, CancellationToken ct);
 
     /// <summary>
-    /// Inserts the deployment unless the user is at the limit (false). Throws <see cref="DeploymentNameInUseException"/> when the user already has an ACTIVE deployment of that
-    /// name (a deleted one does not count): checked under the same per-user lock as the limit, and enforced by a unique index for anything that gets past it.
+    /// Inserts the deployment unless the user is at a limit: <paramref name="maxSavedProjects"/> counts every deployment that is not deleted (running or stopped),
+    /// <paramref name="maxActiveDeployments"/> those that run (<see cref="Lifecycle.OccupiesRunSlot"/>); a new deployment counts against both. Both are read under one
+    /// per-user lock (the same one a start takes), so concurrent creations and starts cannot overshoot. Throws <see cref="DeploymentNameInUseException"/> when the user already
+    /// has an ACTIVE deployment of that name (a deleted one does not count): checked under the same lock, and enforced by a unique index for anything that gets past it.
     /// </summary>
+    Task<CreateOutcome> TryCreateAsync(Deployment deployment, int maxSavedProjects, int maxActiveDeployments, CancellationToken ct);
+
+    /// <summary>The original single limit (every deployment that is not deleted counts, and all may run): <c>maxSavedProjects = maxActiveDeployments = maxDeployments</c>.</summary>
     Task<bool> TryCreateAsync(Deployment deployment, int maxDeployments, CancellationToken ct);
 
     /// <summary>The ACTIVE deployments (of any user) with this name, for the operator: normally none or one, because the Runtime Manager refuses a second tenant on a name.</summary>
@@ -97,6 +102,13 @@ public interface IDeploymentRepository
 
     /// <summary>Begins a start of a STOPPED deployment. <paramref name="ownerId"/>: the row must be this user's and not stopped by an administrator (null: an administrator).</summary>
     Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, CancellationToken ct);
+
+    /// <summary>
+    /// As <see cref="TryBeginStartAsync(string, Guid?, DateTimeOffset, CancellationToken)"/>, and refuses with <see cref="LifecycleBeginOutcome.ActiveLimitReached"/> when the owner
+    /// already runs <paramref name="maxActiveDeployments"/> other deployments (<see cref="Lifecycle.OccupiesRunSlot"/>). Counted under the same per-user lock as a creation.
+    /// Null (or an administrator's start, <paramref name="ownerId"/> null): no plan limit; the platform's global capacity still applies in the Runtime Manager.
+    /// </summary>
+    Task<LifecycleBeginResult> TryBeginStartAsync(string deploymentId, Guid? ownerId, DateTimeOffset at, int? maxActiveDeployments, CancellationToken ct);
 
     /// <summary>The Runtime Manager started it: it is meant to run again ("starting"; the reconciliation copies its status from then on). Usage is counted from <paramref name="at"/>.</summary>
     Task<bool> CompleteStartAsync(string deploymentId, DateTimeOffset at, CancellationToken ct);

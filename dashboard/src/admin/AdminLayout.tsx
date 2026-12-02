@@ -8,6 +8,7 @@ const links: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: "/admin", label: "Overview", icon: "overview", end: true },
   { to: "/admin/users", label: "Users", icon: "account" },
   { to: "/admin/deployments", label: "Deployments", icon: "deploy" },
+  { to: "/admin/domains", label: "Custom domains", icon: "globe" },
   { to: "/admin/logs", label: "Logs and audit", icon: "book" },
   { to: "/admin/settings", label: "Platform settings", icon: "shield" },
 ];

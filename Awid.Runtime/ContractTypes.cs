@@ -100,3 +100,18 @@ public sealed record DeploymentInventoryResponse
 {
     public required IReadOnlyList<string> DeploymentIds { get; init; }
 }
+
+/// <summary><c>PUT /deployments/{id}/hostnames</c>: a deployment's verified custom host names (normalised; the whole current list).</summary>
+public sealed record HostnamesRequest
+{
+    public IReadOnlyList<string>? Hostnames { get; init; }
+}
+
+/// <summary><c>GET /certificates/{hostname}</c>: see <see cref="CertificateProbe.Result"/>.</summary>
+public sealed record CertificateStatusResponse
+{
+    public required string Status { get; init; }
+    public DateTimeOffset? NotAfter { get; init; }
+    public string? Issuer { get; init; }
+    public string? Detail { get; init; }
+}

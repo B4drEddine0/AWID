@@ -610,7 +610,7 @@ export const docPages: DocPage[] = [
         title: "Stopping and starting",
         body: (
           <>
-            <p>With <code>awid deploy stop</code> / <code>awid deploy start</code>, or on a deployment's page in the dashboard, <strong>Stop</strong> stops the app without deleting it: its address stops answering and it uses no resources, but its configuration, environment variables, address and history are kept. <strong>Start</strong> runs it again from that saved configuration. A stopped deployment keeps its place in your plan; delete it to free the place.</p>
+            <p>With <code>awid deploy stop</code> / <code>awid deploy start</code>, or on a deployment's page in the dashboard, <strong>Stop</strong> stops the app without deleting it: its address stops answering and it uses no resources, but its configuration, environment variables, address and history are kept. <strong>Start</strong> runs it again from that saved configuration. A stopped deployment no longer counts as running, so it frees a running slot for another one, but it keeps its place among your plan's saved projects; delete it to free that place.</p>
             <p>While a deployment is stopped it cannot be updated, restarted or given new environment variables: start it first. If a start fails, the deployment stays stopped and its page says why and what to do. Delete is separate and is the only way to remove a deployment for good.</p>
           </>
         ),

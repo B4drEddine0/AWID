@@ -27,6 +27,7 @@ function gateway(extra: Record<string, Handler> = {}, deployment: () => Deployme
     [`GET /api/deploy/deployments/${ID}`]: () => json(deployment()),
     [`GET /api/deploy/deployments/${ID}/logs?tail=100`]: () => new Response("", { status: 200 }),
     [envKey]: initialEnv,
+    [`GET /api/deploy/deployments/${ID}/domains`]: () => new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } }),
     ...extra,
   };
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {

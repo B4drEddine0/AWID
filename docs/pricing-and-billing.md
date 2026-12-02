@@ -2,12 +2,28 @@
 
 ## Plans (charged in US dollars)
 
-| Plan | Price / month | For | Deployments | Per deployment | Support |
-|---|---:|---|---:|---|---|
-| Free | $0 | learning, experiments, small personal apps | 2 | 256 MB, 0.5 vCPU, 512 MB disk | documentation and community |
-| Starter | $5 | personal projects and small applications | 3 | 512 MB, 0.5 vCPU, 1 GB disk | email, best effort |
-| Pro | $15 | serious projects and small businesses | 6 | 512 MB, 1 vCPU, 2 GB disk | email, within 2 business days |
-| Business | $29 | growing applications and professional workloads | 15 | 512 MB, 1 vCPU, 2 GB disk | priority email, within 1 business day |
+| Plan | Price / month | For | Running deployments | Saved projects | Custom domains | Per deployment | Support |
+|---|---:|---|---:|---:|---:|---|---|
+| Free | $0 | learning, experiments, small personal apps | 1 | 2 | 0 | 256 MB, 0.1 vCPU, 512 MB disk | documentation and community |
+| Starter | $5 | personal projects and small applications | 1 | 3 | 1 | 512 MB, 0.25 vCPU, 1 GB disk | email, best effort |
+| Pro | $15 | serious projects and small businesses | 2 | 5 | 3 | 512 MB, 0.25 vCPU, 1 GB disk | email, within 2 business days |
+| Business | $29 | growing applications and professional workloads | 3 | 10 | 10 | 512 MB, 0.5 vCPU, 2 GB disk | priority email, within 1 business day |
+
+Revised on 2026-12-01 to keep AWID Deploy affordable for students and small budgets on a modest host: small CPU shares, and **two counts**
+instead of one:
+
+* **Running deployments** (`maxActiveDeployments`): deployments that run, start, update or are still being stopped. A **stopped** deployment does not count: its container is
+  removed and it uses no CPU, memory or disk quota.
+* **Saved projects** (`maxSavedProjects`): every deployment the user keeps, running or stopped (a deleted one does not count).
+* **Custom domains** (`maxCustomDomains`, added 2026-12-01): host names of the user's own (`app.example.com`, `example.com`) claimed across all of the user's deployments,
+  pending or connected; every deployment keeps its own `https://<name>.awid.tech` address whatever the count. Enforced by the Deploy API under a per-user lock, so
+  concurrent claims cannot overshoot. The beta grant and an older Gateway that does not send the field mean 0; a grandfathered (legacy) grant gets the current plan's
+  allowance; combining grants takes the larger. See [custom-domains.md](custom-domains.md).
+
+Both are enforced independently by the Deploy API: a **creation** needs room in both (a new deployment is kept and runs), a **start** needs room in the running count. The two
+counts are read under one per-user lock (the same PostgreSQL advisory lock for creations and starts), so concurrent requests cannot overshoot. The older single count
+`maxDeployments` is still sent in every answer, equal to `maxSavedProjects`, so an older Deploy API keeps enforcing a correct (saved) limit; a newer Deploy API that talks to an
+older Gateway falls back to the old rule (every kept deployment may run).
 
 **Plans are charged in USD** (`PlanCatalog.ChargeCurrency`). The payment provider being prepared, Paddle, does not support the Moroccan dirham (MAD), so MAD is **never** a
 transaction currency: a payment event in any other currency never activates a plan. The pricing page shows an **approximate** dirham amount next to each dollar price, for
@@ -60,30 +76,38 @@ Free has no Paddle price. Each price is monthly, without a trial, for a quantity
 
 ### What is enforced, and what is not promised
 
-* **Enforced** (by the Deploy API and the Runtime Manager): the number of deployments; memory, CPU and disk per deployment (requests above the plan are lowered to it);
+* **Enforced** (by the Deploy API and the Runtime Manager): the number of running deployments and of saved projects; memory, CPU and disk per deployment (requests above
+  the plan are lowered to it; the Runtime Manager applies them as Docker limits and reads them back);
   128 processes per container; non-root, no VOLUME, all capabilities dropped.
 * **The same for every plan, stated as a policy, not metered:** logs are the live output of the running version (up to the last 5,000 lines; older output is not kept);
   traffic is fair use (not metered or billed; abusive traffic is suspended); builds run on the user's machine with the CLI (5 creations and 5 updates, restarts or starts per
-  minute per user); **custom domains are not available yet**.
-* Per-deployment ceilings never exceed the Runtime Manager's own (512 MB, 1 vCPU, 2 GB disk by default): larger plans buy more deployments and better support, not a bigger
-  container than the platform runs.
+  minute per user); custom domains per the table above, once the platform enables them ([custom-domains.md](custom-domains.md)).
+* Per-deployment ceilings never exceed the Runtime Manager's own (512 MB, 1 vCPU, 2 GB disk by default; minimum 0.05 vCPU): larger plans buy more deployments and better
+  support, not a bigger container than the platform runs.
 
 ### Capacity: no plan is offered that the host cannot hold
 
-The Runtime Manager **reserves** every deployment's full memory, CPU and disk limits (nothing is oversubscribed) and refuses a deployment or a start (503, "the platform has no
-room") once the configured totals (`Runtime:Capacity:*`) are reached. One account using all of its plan's deployments at their maximum needs:
+**Capacity is global and separate from the plans.** A plan's numbers are per-deployment CEILINGS and per-user counts, never reserved hardware. The Runtime Manager admits a
+deployment (a creation or a start) only while the totals of every RUNNING deployment of every customer stay within the configured capacity (`Runtime:Capacity:*`): the number
+of deployments and the SUM of their memory, CPU and disk limits. Memory and disk quotas are hard limits and are never overcommitted; CPU limits are ceilings and their sum is
+kept below the host's CPUs so that the host services always keep a share. When the platform is full the deployment or start is refused (503, "the platform has no room") and
+nothing that runs is touched: no running deployment is ever stopped or deleted to make room. Stopped deployments take no capacity (their containers are removed).
 
-| Plan | Deployments | Memory | vCPU | Container disk |
+One account running all of its plan's deployments at their ceilings needs:
+
+| Plan | Running | Memory | vCPU | Container disk |
 |---|---:|---:|---:|---:|
-| Free | 2 | 512 MB | 1 | 1 GB |
-| Starter | 3 | 1.5 GB | 1.5 | 3 GB |
-| Pro | 6 | 3 GB | 6 | 12 GB |
-| Business | 15 | 7.5 GB | 15 | 30 GB |
+| Free | 1 | 256 MB | 0.1 | 512 MB |
+| Starter | 1 | 512 MB | 0.25 | 1 GB |
+| Pro | 2 | 1 GB | 0.5 | 2 GB |
+| Business | 3 | 1.5 GB | 1.5 | 6 GB |
 
-The Deploy VM today is **2 vCPU, 7.7 GB RAM** (measured), and the documented capacity proposal reserves **1 vCPU, 4 GB, 4 deployments** for tenants (the rest is for
-PostgreSQL, Caddy, the Runtime Manager, the Deploy API and the OS; `docs/deploy-operations.md`). With that, **only Free fits one account at its limits**; Starter needs 1.5 vCPU,
-Pro 6 and Business 15. Selling Pro or Business needs a **larger Runtime host** (the Runtime is one host: vertical scaling only) or a deliberate change of the plans' CPU, which is a
-pricing decision.
+The Deploy VM is a **Standard_B2s_v2 (2 vCPU, 8 GiB; 7.7 GB measured)**. The revised capacity proposal in `docs/deploy-operations.md` ("Proposed capacity") gives tenants
+**12 running deployments, 4 GB of memory limits, 1.5 vCPU of CPU limits and 24 GB of disk quotas** (the rest is for PostgreSQL, Caddy, the Runtime Manager, the Deploy API and the
+OS). With it **every plan fits one account at its limits**, and the whole VM runs, for example, 12 Free deployments, 6 Starter- or Pro-sized ones, or 3 Business-sized ones
+(CPU is the binding limit for paid sizes). The proposal is not configured yet: until the operator sets it, admission stays closed. **The 1.5 vCPU ceiling needs operational
+monitoring:** a B-series VM is burstable, its sustained CPU is below two full vCPUs, and once the CPU credits are spent the whole VM (tenants and host services) is
+throttled to its baseline. See the monitoring rules in `docs/deploy-operations.md`.
 
 This is enforced, not just documented:
 
@@ -97,16 +121,34 @@ This is enforced, not just documented:
 
 ### At a limit
 
-A new deployment is refused, with the reason and the plan's numbers, once the plan's deployments are all in use. A **stopped** deployment keeps its slot (its name, address and
-configuration are kept) until it is deleted. Memory, CPU and disk above the plan are lowered to its limits on create, update and start. **Nothing that already runs is stopped or
-deleted because of a plan:** a downgrade only affects what is created or changed next.
+* **Running limit reached:** a new deployment or a start is refused (409 "Running deployment limit reached") with the plan's number and what to do (stop one, or move to a
+  larger plan). The deployment stays as it was.
+* **Saved limit reached:** a new deployment is refused (409 "Deployment limit reached"), also when nothing runs: a **stopped** deployment keeps its saved slot (its name,
+  address and configuration are kept) until the user deletes it. Nothing is ever deleted to make room.
+* Memory, CPU and disk above the plan are lowered to its limits on create and start.
+* **Nothing that already runs is stopped or deleted because of a plan.** A downgrade (or a subscription that ends) affects only what is created or started next: deployments
+  over the new limits keep running with the resources they were started with, stopped ones are kept, and a later start gets the new plan's ceilings. An upgrade opens the
+  higher limits at once. An administrator's start is not bound by the plan (only by the platform's capacity).
 
 ### Compatibility with existing users
 
-* Beta users keep exactly their limits (2 deployments, 256 MB, 0.5 vCPU, 512 MB disk).
-* The Free plan has exactly the old free-preview limits.
-* Existing `starter` and `pro` subscriptions only gain (Starter 2 -> 3 deployments and 256 -> 512 MB; Pro 5 -> 6 deployments). The migration marks every existing subscription
-  `active` / source `admin`, so each keeps granting what it did.
+* Beta users keep exactly their limits: 2 deployments that may all run, 256 MB, 0.5 vCPU, 512 MB disk (`DeployEntitlementResolver.BetaLimits`).
+* **Grandfathering (2026-12-01 revision), for legacy customers only.** A subscription that existed **before plans did** keeps what its plan granted before the revision
+  (`PlanCatalog.LegacyLimits`: Starter 3, Pro 6, Business 15 deployments that may all run, at 0.5 / 1 / 1 vCPU and 1 / 2 / 2 GB) until it ends or is replaced.
+  * **Identification is explicit**, never by date: the migration `MarkLegacyPlanGrants` sets `subscriptions.legacy_entitlement` ONCE, on the rows that
+    `AddAdministrationAndBilling` converted into administrator's grants (source `admin`, no provider, no amount, `created_at = starts_at` as that migration set it, and not
+    an `admin grant by ...` row of the administration API). In production both migrations run in the same upgrade, so every row present then predates the plans. No
+    application code sets the flag, and the flag counts only on an administrator's grant (`PlanCatalog.LimitsFor`).
+  * **Not grandfathered:** an ordinary administrator's grant, however early it was made; an operator's grant made since; every paid subscription (none existed before the
+    revision: the payment provider was never live in production).
+  * **Ends** when the grant expires (`ends_at`), is cancelled (`DELETE /api/operator/subscriptions/{id}`), or is replaced by an administrator (the administration API
+    cancels it and writes an ordinary grant, which gets the revised limits).
+  * **Combined with another subscription**, each limit is the larger of the two (`DeployEntitlementResolver.Combine`): buying a plan never takes away what a legacy grant
+    gave. For the current plans, which grow in every limit, this is simply "the highest plan wins".
+  * Before the upgrade, `SELECT id, user_id, plan, starts_at, ends_at, external_ref FROM subscriptions` lists the rows that will be marked; after it,
+    `... WHERE legacy_entitlement` shows exactly those.
+* The Free plan (the free preview) moves from 2 deployments at 0.5 vCPU to 1 running and 2 saved at 0.1 vCPU. It is off by default in production, so no account is expected to
+  hold it; if one does, its running deployments keep running and only new creations and starts follow the new numbers.
 * The Free plan stays **off by default** (`DEPLOY_FREE_PREVIEW_ENABLED` and the administrators' switch are both off).
 * Paid plans are **not offered** by default (see Capacity). Administrators can still grant any plan to a person (with a capacity warning when it does not fit).
 

@@ -34,12 +34,14 @@ describe("the pricing table", () => {
     const cards = Array.from(document.querySelectorAll<HTMLElement>(".pricing-card"));
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Free", "Starter", "Pro", "Business"]);
     expect(cards.map((c) => c.querySelector(".pricing-amount")?.textContent)).toEqual(["$0", "$5", "$15", "$29"]);
-    expect(within(cards[2]).getByText("6")).toBeTruthy();
+    expect(within(cards[2]).getByText("2")).toBeTruthy();   // Pro: 2 running ...
+    expect(within(cards[2]).getByText("5")).toBeTruthy();   // ... and 5 saved projects
+    expect(within(cards[0]).getByText(/0.1 CPU/)).toBeTruthy();   // Free: a tenth of a CPU per deployment
     // Offered once the server says so (the bundled fallback offers no paid plan).
     expect((await within(cards[1]).findByRole("link", { name: "Choose Starter" }, slow)).getAttribute("href")).toBe("/register?plan=starter");
     expect(await within(cards[3]).findByText("Coming soon", {}, slow)).toBeTruthy();   // not offered (capacity) by the administrators' switch
     expect(screen.getByText(/Online payment is coming soon/)).toBeTruthy();
-    expect(screen.getByText(/Not available yet/)).toBeTruthy();   // custom domains are not promised
+    expect(screen.getByText(/Not included: every deployment gets its own/)).toBeTruthy();   // Free has no custom domains
   });
 
   it("shows dirhams only as an approximation next to the charged dollar price, with the rate's source and date", async () => {
@@ -77,7 +79,7 @@ describe("the billing page", () => {
   it("says an upgrade is coming soon, changes nothing and never asks for payment details", async () => {
     const spy = gateway({
       "GET /api/me": () => json(user),
-      "GET /api/billing": () => json({ access: "preview", plan: "free", limits: { maxDeployments: 2, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512 }, subscription: null, invoices: [], catalog: { plans: [], paymentsAvailable: false, currency: "USD" } }),
+      "GET /api/billing": () => json({ access: "preview", plan: "free", limits: { maxDeployments: 2, maxActiveDeployments: 2, maxSavedProjects: 2, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512 }, subscription: null, invoices: [], catalog: { plans: [], paymentsAvailable: false, currency: "USD" } }),
       "GET /api/plans": () => json(catalog),
       "POST /api/billing/plan": () => json({ kind: "coming_soon", message: "Online payment is coming soon. The Pro plan cannot be bought yet; no payment was taken and nothing was changed." }),
     });
@@ -95,7 +97,7 @@ describe("plan changes of a paid plan", () => {
     let answer = { kind: "processing", message: "Your upgrade to Pro was accepted. It applies as soon as the payment provider confirms the payment for the rest of this period, usually within a minute." };
     gateway({
       "GET /api/me": () => json(user),
-      "GET /api/billing": () => json({ access: "subscription", plan: "starter", limits: { maxDeployments: 3, maxMemoryMb: 512, maxCpuCores: 0.5, maxDiskMb: 1024 }, subscription: { plan: "starter", status: "active", source: "payment", startsAt: "2026-11-01T00:00:00Z", endsAt: "2026-12-01T00:00:00Z", scheduledPlan: null }, invoices: [], catalog: { plans: [], paymentsAvailable: true, currency: "USD" } }),
+      "GET /api/billing": () => json({ access: "subscription", plan: "starter", limits: { maxDeployments: 3, maxActiveDeployments: 3, maxSavedProjects: 3, maxMemoryMb: 512, maxCpuCores: 0.5, maxDiskMb: 1024 }, subscription: { plan: "starter", status: "active", source: "payment", startsAt: "2026-11-01T00:00:00Z", endsAt: "2026-12-01T00:00:00Z", scheduledPlan: null }, invoices: [], catalog: { plans: [], paymentsAvailable: true, currency: "USD" } }),
       "GET /api/plans": () => json({ ...catalog, paymentsAvailable: true }),
       "POST /api/billing/plan": () => json(answer),
     });

@@ -7,7 +7,7 @@ import { Onboarding } from "../components/Onboarding";
 import { PlanUsage } from "../components/PlanUsage";
 import { RegistryCard } from "../components/RegistryCard";
 import { Card, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
-import { cpuCoresText, describeLoadError, displayStatus, pollInterval, resourcesText, statusInfo } from "../deploy";
+import { cpuCoresText, createBlockedText, describeLoadError, displayStatus, planCounts, pollInterval, resourcesText, statusInfo } from "../deploy";
 import { formatDate } from "../format";
 import { activeCredentialOf, credentialPollMs } from "../registry";
 
@@ -135,7 +135,7 @@ export function DeployPage() {
           {!noAccess && deployments.length === 0 && <Onboarding />}
 
           {(!noAccess || deployments.length > 0) && (
-            <Card title={noAccess ? `Your deployments (${deployments.length})` : `Your deployments (${deployments.length} of ${limits.maxDeployments})`}>
+            <Card title={noAccess ? `Your deployments (${deployments.length})` : `Your deployments (${deployments.length} of ${limits.maxSavedProjects} kept)`}>
               {!noAccess && (
                 <p className="section-note">
                   Each deployment may use up to {limits.maxMemoryMb} MB of memory, {cpuCoresText(limits.maxCpuCores)} and {limits.maxDiskMb} MB of disk; the table shows what each one is set to use. This list refreshes while the page is open.
@@ -164,7 +164,8 @@ export function DeployPage() {
                 userId={user?.id ?? ""}
                 limits={limits}
                 emailVerified={Boolean(user?.emailVerifiedAt)}
-                atLimit={deployments.length >= limits.maxDeployments}
+                atLimit={planCounts(deployments, limits).createBlockedBy !== null}
+                limitMessage={createBlockedText(planCounts(deployments, limits).createBlockedBy, planCounts(deployments, limits)) ?? undefined}
                 onCreated={(d) => navigate(`/dashboard/deploy/${encodeURIComponent(d.deploymentId)}`, { state: { notice: `Deployment "${d.name}" was created and is starting.` } })}
                 onUncertainOutcome={() => void reload()}
               />
