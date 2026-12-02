@@ -20,6 +20,7 @@ const UsagePage = lazy(() => import("./pages/UsagePage").then((m) => ({ default:
 const AccountPage = lazy(() => import("./pages/AccountPage").then((m) => ({ default: m.AccountPage })));
 const ActivatePage = lazy(() => import("./pages/ActivatePage").then((m) => ({ default: m.ActivatePage })));
 const BillingPage = lazy(() => import("./pages/BillingPage").then((m) => ({ default: m.BillingPage })));
+const CheckoutPage = lazy(() => import("./pages/CheckoutPage").then((m) => ({ default: m.CheckoutPage })));
 // The administration area is its own chunk: only administrators ever download it (and the server authorizes every request it makes).
 const AdminLayout = lazy(() => import("./admin/AdminLayout").then((m) => ({ default: m.AdminLayout })));
 const AdminOverviewPage = lazy(() => import("./admin/AdminPages").then((m) => ({ default: m.AdminOverviewPage })));
@@ -67,6 +68,7 @@ export function App() {
             <Route path="tokens" element={<TokensPage />} />
             <Route path="usage" element={<UsagePage />} />
             <Route path="billing" element={<BillingPage />} />
+            <Route path="checkout" element={<CheckoutPage />} />
             <Route path="account" element={<AccountPage />} />
           </Route>
           {/* The gateway builds this URL for 'awid login' (verificationUriComplete); it must not move. */}

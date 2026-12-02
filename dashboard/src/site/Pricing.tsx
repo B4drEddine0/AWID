@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type Plan } from "../api";
-import { cpuCoresText, priceText } from "../deploy";
+import { api, type MadDisplay, type Plan } from "../api";
+import { approximateMad, cpuCoresText, priceText } from "../deploy";
+import { formatDate } from "../format";
 import bundled from "../plans.json";
 
 /** The plans as the platform enforces them. The bundled copy is kept identical to the server's catalog by a test; the server adds whether each plan is offered right now. */
@@ -10,8 +11,10 @@ export const bundledPlans: Plan[] = bundled.plans as Plan[];
 /** Until the server says otherwise, a paid plan is not offered: it is turned on only once the platform has the capacity for it (the server's default too). */
 const offline: Plan[] = bundledPlans.map((p) => ({ ...p, available: !p.paid }));
 
-function useCatalog(): { plans: Plan[]; paymentsAvailable: boolean } {
-  const [catalog, setCatalog] = useState<{ plans: Plan[]; paymentsAvailable: boolean }>({ plans: offline, paymentsAvailable: false });
+interface Catalog { plans: Plan[]; paymentsAvailable: boolean; display: MadDisplay | null }
+
+function useCatalog(): Catalog {
+  const [catalog, setCatalog] = useState<Catalog>({ plans: offline, paymentsAvailable: false, display: null });
   useEffect(() => {
     let alive = true;
     api.plans()
@@ -19,7 +22,9 @@ function useCatalog(): { plans: Plan[]; paymentsAvailable: boolean } {
         if (!alive) return;
         // The words and numbers come from the bundled copy (identical); availability comes from the server.
         const available = new Map(live.plans.map((p) => [p.id, p.available !== false]));
-        setCatalog({ plans: bundledPlans.map((p) => ({ ...p, available: available.get(p.id) ?? !p.paid })), paymentsAvailable: live.paymentsAvailable });
+        // The dirham conversion is the server's (it reads the rate); without it, only the charged dollar price is shown.
+        const display = live.display && live.display.perUsd > 0 ? live.display : null;
+        setCatalog({ plans: bundledPlans.map((p) => ({ ...p, available: available.get(p.id) ?? !p.paid })), paymentsAvailable: live.paymentsAvailable, display });
       })
       .catch(() => { /* the bundled catalog is shown as it is */ });
     return () => { alive = false; };
@@ -27,13 +32,37 @@ function useCatalog(): { plans: Plan[]; paymentsAvailable: boolean } {
   return catalog;
 }
 
+/** The dirham symbol, isolated so that the right-to-left script does not reorder the text around it. */
+function MadSymbol({ display }: { display: MadDisplay }) {
+  return <bdi dir="rtl" lang="ar">{display.symbol}</bdi>;
+}
+
+/** Where the approximate dirham amounts come from: the published rate (with the credit its source asks for) or the configured fixed approximation. */
+function MadNote({ display }: { display: MadDisplay }) {
+  const rate = display.perUsd.toFixed(2);
+  return (
+    <>
+      Amounts in Moroccan dirhams (MAD, <MadSymbol display={display} />) are approximate and for information only; you are never charged in dirhams.{" "}
+      {display.live ? (
+        <>
+          They use 1 USD ≈ {rate} MAD, the rate published on {formatDate(display.asOf)} (
+          {display.sourceUrl ? <a href={display.sourceUrl} target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a> : display.source}), updated daily.
+        </>
+      ) : (
+        <>They use a fixed approximate rate of 1 USD ≈ {rate} MAD, not a live exchange rate.</>
+      )}{" "}
+      Your bank's rate and fees may differ.
+    </>
+  );
+}
+
 function memoryText(mb: number): string {
   return mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`;
 }
 
 /**
- * The AWID Deploy pricing: four plans in Moroccan dirhams, each with the limits the platform ENFORCES and the policies it does not meter. Used on the public landing page (dark art
- * direction, "nx" classes) and in the dashboard's billing page.
+ * The AWID Deploy pricing: four plans charged in US dollars, with an APPROXIMATE dirham amount for orientation (never charged), each with the limits the platform ENFORCES and the
+ * policies it does not meter. Used on the public landing page (dark art direction, "nx" classes) and in the dashboard's billing page.
  */
 export function PricingTable({ variant = "site", currentPlan, onChoose, signedIn }: {
   variant?: "site" | "dashboard";
@@ -42,14 +71,14 @@ export function PricingTable({ variant = "site", currentPlan, onChoose, signedIn
   onChoose?: (plan: Plan) => void;
   signedIn?: boolean;
 }) {
-  const { plans, paymentsAvailable } = useCatalog();
+  const { plans, paymentsAvailable, display } = useCatalog();
   const site = variant === "site";
 
   return (
     <div className={site ? "pricing pricing-site" : "pricing pricing-dashboard"}>
       <div className="pricing-grid" role="list">
         {plans.map((plan) => {
-          const price = plan.prices.MAD ?? 0;
+          const price = plan.prices.USD ?? 0;
           const current = currentPlan === plan.id;
           const featured = plan.id === "pro";
           return (
@@ -58,6 +87,9 @@ export function PricingTable({ variant = "site", currentPlan, onChoose, signedIn
               <h3 id={`plan-${plan.id}`}>{plan.name}</h3>
               <p className="pricing-audience">{plan.audience}</p>
               <p className="pricing-price"><span className="pricing-amount">{priceText(price)}</span>{plan.paid && <span className="pricing-period"> / month</span>}</p>
+              {display && price > 0 && (
+                <p className="pricing-approx">≈ {approximateMad(price, display.perUsd)} <MadSymbol display={display} /> (MAD) a month, approximate</p>
+              )}
               <ul className="pricing-features">
                 <li><strong>{plan.limits.maxDeployments}</strong> {plan.limits.maxDeployments === 1 ? "deployment" : "deployments"}</li>
                 <li>Up to <strong>{memoryText(plan.limits.maxMemoryMb)}</strong> memory and <strong>{cpuCoresText(plan.limits.maxCpuCores)}</strong> per deployment</li>
@@ -101,10 +133,12 @@ export function PricingTable({ variant = "site", currentPlan, onChoose, signedIn
             Every deployment's memory, CPU and disk are reserved for it, never oversubscribed. Plans open as platform capacity is added; while the platform is full, a new deployment
             or a start is refused with a clear message instead of slowing everyone down.
           </dd>
+          <dt>Currency</dt>
+          <dd>Plans are charged in US dollars (USD).{display && <> <MadNote display={display} /></>}</dd>
           <dt>Payment</dt>
           <dd>
             {paymentsAvailable
-              ? "Paid plans are billed monthly in Moroccan dirhams. You can cancel at any time; a downgrade takes effect at the end of the period you paid for."
+              ? "Paid plans are billed monthly in US dollars. You can cancel at any time; a downgrade takes effect at the end of the period you paid for."
               : "Online payment is coming soon. Until then, paid plans are activated by the AWID team on request; no payment details are collected here."}
           </dd>
         </dl>

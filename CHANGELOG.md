@@ -54,6 +54,33 @@ The source of the CLI carried these commands under the version label 0.1.4 from 
 
 ## Unreleased
 
+### Plans, pricing and billing (Paddle sandbox)
+
+These ship with the gateway and the dashboard, not with the CLI; the CLI is unchanged. Online payment runs against the
+**Paddle sandbox only**: no real payment can be taken, and a production gateway refuses any Paddle setting.
+
+* **Prices in US dollars:** Free $0, Starter $5, Pro $15 and Business $29 a month, each with the deployment, memory,
+  CPU and disk limits the platform enforces. Paid plans stay "coming soon" until an administrator offers them.
+* **Approximate amounts in Moroccan dirhams** on the pricing and billing pages, labelled as approximate, with the
+  rate's source and date (a configurable fixed rate when no recent rate is known). Plans are never charged in MAD.
+* **Paddle sandbox checkout:** a first paid plan opens Paddle's checkout on `/dashboard/checkout`, for a transaction the
+  gateway created; card details are entered only in Paddle's frame. A plan becomes active only from Paddle's verified
+  event, never from the browser's redirect; the billing page waits for that confirmation.
+* **Webhooks:** `POST /api/billing/webhooks/paddle` verifies `Paddle-Signature` on the raw body, records each event
+  once (a redelivery changes nothing), applies events received out of order safely, and refuses payments in another
+  currency, at another price or plan, or for another customer.
+* **Subscription lifecycle:** upgrades change the existing subscription (charged and applied only when the payment
+  succeeds), downgrades take effect at the next renewal, Free stops the renewal at the end of the paid period, failed
+  renewals keep access until the period ends, and full refunds or chargebacks end access. A replaced checkout that is
+  paid late never runs as a second subscription.
+* **Entitlements:** the active subscription decides the AWID Deploy limits; when several apply, the highest plan wins.
+  A missed webhook is caught by a periodic reconciliation with Paddle.
+* **Administration:** a billing log of every payment event, with the problems that need an administrator (marked
+  resolved with a reason, audited).
+* Two gateway database migrations: `ChargeInUsd` and `AddPaymentProviderEvents`.
+* Setup and a local end-to-end test: [`docs/paddle-sandbox.md`](docs/paddle-sandbox.md); plans and rules:
+  [`docs/pricing-and-billing.md`](docs/pricing-and-billing.md).
+
 ### Website and dashboard
 
 These ship with the gateway, not with the CLI; the CLI is unchanged.

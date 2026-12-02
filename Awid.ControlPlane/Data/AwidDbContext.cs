@@ -32,6 +32,7 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
     public DbSet<Invoice> Invoices => Set<Invoice>();
 
     public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<PaymentProviderEvent> PaymentProviderEvents => Set<PaymentProviderEvent>();
 
     public DbSet<AdminAuditEvent> AdminAuditEvents => Set<AdminAuditEvent>();
 
@@ -172,8 +173,10 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
             e.Property(s => s.Source).HasMaxLength(16).HasDefaultValue(SubscriptionSources.Admin);
             e.Property(s => s.Provider).HasMaxLength(32);
             e.Property(s => s.ProviderSubscriptionRef).HasMaxLength(128);
-            e.Property(s => s.Currency).HasMaxLength(3).HasDefaultValue("MAD");
+            e.Property(s => s.Currency).HasMaxLength(3).HasDefaultValue("USD");   // the charged currency (see PlanCatalog.ChargeCurrency); MAD is never charged
             e.Property(s => s.ScheduledPlan).HasMaxLength(32);
+            e.Property(s => s.ProviderCustomerRef).HasMaxLength(128);
+            e.Property(s => s.StatusReason).HasMaxLength(32);
             // Index for fast active-subscription lookup by user.
             e.HasIndex(s => new { s.UserId, s.Product, s.EndsAt });
             e.HasIndex(s => new { s.Provider, s.ProviderSubscriptionRef }).IsUnique().HasFilter("provider_subscription_ref IS NOT NULL");
@@ -206,6 +209,25 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
             e.Property(p => p.Currency).HasMaxLength(3);
             e.Property(p => p.FailureReason).HasMaxLength(256);
             e.HasIndex(p => new { p.UserId, p.CreatedAt });
+        });
+
+        model.Entity<PaymentProviderEvent>(e =>
+        {
+            e.ToTable("payment_provider_events");
+            e.Property(p => p.Id).UseIdentityAlwaysColumn();
+            e.Property(p => p.Provider).HasMaxLength(32);
+            e.Property(p => p.EventId).HasMaxLength(128);
+            e.HasIndex(p => new { p.Provider, p.EventId }).IsUnique();   // an event delivered twice is processed once
+            e.Property(p => p.EventType).HasMaxLength(64);
+            e.Property(p => p.Outcome).HasMaxLength(16);
+            e.Property(p => p.Detail).HasMaxLength(1024);
+            e.Property(p => p.ProviderSubscriptionRef).HasMaxLength(128);
+            e.Property(p => p.ProviderTransactionRef).HasMaxLength(128);
+            e.Property(p => p.Currency).HasMaxLength(3);
+            e.Property(p => p.ResolvedBy).HasMaxLength(320);
+            e.HasIndex(p => new { p.Outcome, p.ResolvedAt });
+            e.HasIndex(p => p.SubscriptionId);
+            e.HasIndex(p => p.ReceivedAt);
         });
 
         model.Entity<AdminAuditEvent>(e =>

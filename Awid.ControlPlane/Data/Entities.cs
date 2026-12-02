@@ -241,18 +241,85 @@ public sealed class Subscription
     /// <summary>The provider's own id of this subscription (never a card number or any payment detail).</summary>
     public string? ProviderSubscriptionRef { get; set; }
 
-    /// <summary>The price per period in the smallest unit of <see cref="Currency"/> (centimes for MAD). 0 for a grant.</summary>
+    /// <summary>The price per period in the smallest unit of <see cref="Currency"/> (cents for USD). 0 for a grant.</summary>
     public long AmountMinor { get; set; }
 
-    /// <summary>ISO 4217 code: MAD at launch.</summary>
-    public string Currency { get; set; } = "MAD";
+    /// <summary>ISO 4217 code of the charged currency: USD (the payment provider does not support MAD). Rows created before the switch say MAD (the column's default), all with amount 0.</summary>
+    public string Currency { get; set; } = "USD";
 
     /// <summary>A plan the subscription moves to at <see cref="EndsAt"/> (a downgrade takes effect at the end of the paid period). Null: none scheduled.</summary>
     public string? ScheduledPlan { get; set; }
 
+    /// <summary>The provider's id of the customer who pays (set at checkout): every verified event for this subscription must be for this customer.</summary>
+    public string? ProviderCustomerRef { get; set; }
+
+    /// <summary>
+    /// When the latest provider event applied to this subscription happened (the provider's time). A state event (plan change, failed renewal, cancellation) that happened
+    /// earlier is older news delivered late, and is not applied.
+    /// </summary>
+    public DateTimeOffset? ProviderEventAt { get; set; }
+
+    /// <summary>Why a paid subscription was ended by AWID (one of <see cref="SubscriptionEndReasons"/>), or null.</summary>
+    public string? StatusReason { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public DateTimeOffset? UpdatedAt { get; set; }
+}
+
+/// <summary>Why AWID ended a paid subscription. For these, the provider subscription must be cancelled too (the reconciliation makes sure it is).</summary>
+public static class SubscriptionEndReasons
+{
+    /// <summary>Refunded in full: access ended, and it must not renew.</summary>
+    public const string Refunded = "refunded";
+    /// <summary>A chargeback: access ended, and it must not renew.</summary>
+    public const string Chargeback = "chargeback";
+    /// <summary>A second paid subscription (a replaced checkout paid late): never activated, cancelled at the provider, and its payment is to be refunded by an administrator.</summary>
+    public const string Duplicate = "duplicate";
+
+    public static readonly string[] CancelAtProvider = [Refunded, Chargeback, Duplicate];
+}
+
+/// <summary>
+/// One webhook (or reconciliation read-back) from the payment provider, as it was handled: the provider's unique event id (a webhook delivered again is recognised and changes
+/// nothing), what it was about, and the outcome. Problems (a mismatch, a duplicate subscription, a refund to make) stay visible to administrators until one marks them resolved.
+/// Holds identifiers and amounts only: never a payment detail, an address or a secret.
+/// </summary>
+public sealed class PaymentProviderEvent
+{
+    public long Id { get; set; }
+    public required string Provider { get; set; }
+    /// <summary>The provider's unique id of the event (Paddle: <c>evt_…</c>; reconciliation: <c>reconcile:…</c>).</summary>
+    public required string EventId { get; set; }
+    public required string EventType { get; set; }
+    public DateTimeOffset OccurredAt { get; set; }
+    public DateTimeOffset ReceivedAt { get; set; }
+    /// <summary>One of <see cref="PaymentEventOutcomes"/>.</summary>
+    public required string Outcome { get; set; }
+    /// <summary>What happened, in words (no secrets, no payment details).</summary>
+    public string? Detail { get; set; }
+    public Guid? UserId { get; set; }
+    public Guid? SubscriptionId { get; set; }
+    public string? ProviderSubscriptionRef { get; set; }
+    public string? ProviderTransactionRef { get; set; }
+    public long? AmountMinor { get; set; }
+    public string? Currency { get; set; }
+    public DateTimeOffset? ResolvedAt { get; set; }
+    public string? ResolvedBy { get; set; }
+}
+
+public static class PaymentEventOutcomes
+{
+    /// <summary>Changed a subscription.</summary>
+    public const string Applied = "applied";
+    /// <summary>Verified, nothing to change (an event AWID does not act on, older news, or already applied).</summary>
+    public const string Ignored = "ignored";
+    /// <summary>Verified but refused: it does not match what AWID asked for (price, amount, currency, customer, subscription). Nothing changed. Needs an administrator.</summary>
+    public const string Rejected = "rejected";
+    /// <summary>Applied, but something needs an administrator (a duplicate subscription to refund, a provider cancellation that failed).</summary>
+    public const string Problem = "problem";
+
+    public static readonly string[] NeedsAttention = [Rejected, Problem];
 }
 
 public static class SubscriptionStatuses
@@ -293,7 +360,7 @@ public sealed class Invoice
 
     public required string Plan { get; set; }
     public long AmountMinor { get; set; }
-    public string Currency { get; set; } = "MAD";
+    public string Currency { get; set; } = "USD";
     public DateTimeOffset PeriodStart { get; set; }
     public DateTimeOffset PeriodEnd { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -318,7 +385,7 @@ public sealed class Payment
     public required string Status { get; set; }
 
     public long AmountMinor { get; set; }
-    public string Currency { get; set; } = "MAD";
+    public string Currency { get; set; } = "USD";
     public string? FailureReason { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 }

@@ -72,8 +72,37 @@ public static class ControlPlaneSetup
         services.AddScoped<Admin.PlatformSettings>();      // the administrators' runtime switches (registrations, new deployments, the Free plan, plan availability)
         services.AddScoped<Admin.AdminAudit>();            // the append-only administrators' audit trail
         services.AddScoped<Admin.DeployAdminClient>();     // the Deploy API's administrator routes
-        services.TryAddSingleton<Billing.IPaymentProvider, Billing.NoPaymentProvider>();   // no payment provider is integrated: checkouts are "coming soon"
+        // The Paddle SANDBOX provider when its three credentials are set (environment variables or user secrets, never a file) and the section is valid, never in Production.
+        // Otherwise no provider: checkouts are "coming soon".
+        var paddle = builder.Configuration.GetSection(Billing.PaddleCatalogOptions.SectionName).Get<Billing.PaddleCatalogOptions>() ?? new Billing.PaddleCatalogOptions();
+        if (paddle.HasCredentials && !builder.Environment.IsProduction() && paddle.Problem() is null)
+        {
+            services.AddHttpClient(Billing.Paddle.PaddleApi.HttpClientName, c =>
+            {
+                c.Timeout = TimeSpan.FromSeconds(20);
+                c.MaxResponseContentBufferSize = Billing.Paddle.PaddleApi.MaxAnswerBytes;
+            });
+            services.AddSingleton<Billing.Paddle.PaddleApi>();
+            services.AddSingleton<Billing.IPaymentProvider, Billing.Paddle.PaddlePaymentProvider>();
+            services.AddHostedService<Billing.BillingReconciler>();
+        }
+        services.TryAddSingleton<Billing.IPaymentProvider, Billing.NoPaymentProvider>();
         services.AddScoped<Billing.BillingService>();
+        // The approximate dirham amounts on the pricing page (plans are charged in USD). Read on the server, cached; a fixed, labelled approximation when no rate is known.
+        services.AddOptions<Billing.DisplayCurrencyOptions>().Bind(builder.Configuration.GetSection(Billing.DisplayCurrencyOptions.SectionName))
+            .Validate(Billing.DisplayCurrencyOptions.IsValid, $"{Billing.DisplayCurrencyOptions.SectionName} is invalid: Source must be exchangerate-api or fixed, Url https, the hours positive (MaxAgeHours >= RefreshHours) and FallbackMadPerUsd between 1 and 100.")
+            .ValidateOnStart();
+        services.AddHttpClient(Billing.ExchangeRateService.HttpClientName)
+            .ConfigureHttpClient(c => c.MaxResponseContentBufferSize = Billing.ExchangeRateService.MaxAnswerBytes)
+            .SetHandlerLifetime(TimeSpan.FromHours(1));
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<Billing.ExchangeRateService>();
+        // The Paddle SANDBOX settings (no provider uses them yet). Anything but the sandbox, a Live credential, or any Paddle setting in Production stops the Gateway at startup.
+        var isProduction = builder.Environment.IsProduction();
+        services.AddOptions<Billing.PaddleCatalogOptions>().Bind(builder.Configuration.GetSection(Billing.PaddleCatalogOptions.SectionName))
+            .Validate(o => o.Problem(isProduction) is null,
+                $"{Billing.PaddleCatalogOptions.SectionName} is invalid: only the Paddle sandbox may be configured (never in Production), with sandbox credentials, a product id and one price id per paid plan.")
+            .ValidateOnStart();
         services.AddSingleton<IUsageSink>(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService<RetentionWorker>();

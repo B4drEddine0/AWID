@@ -64,9 +64,9 @@ export function LandingPage() {
           <div className="nx-wrap">
             <div className="nx-pricing-head">
               <p className="nx-kicker">AWID Deploy pricing</p>
-              <h2 id="pricing-title">Run your apps on AWID, priced in dirhams</h2>
+              <h2 id="pricing-title">Run your apps on AWID, from $5 a month</h2>
               <p>
-                Launch prices for Morocco. Every limit below is enforced by the platform, and every deployment's resources are reserved for it: no surprise bills, and nothing is ever
+                Simple monthly plans, charged in US dollars, with an approximate amount in dirhams. Every limit below is enforced by the platform, and every deployment's resources are reserved for it: no surprise bills, and nothing is ever
                 stopped or deleted because you reached a limit. Paid plans open as capacity is added. Tunnels stay free.
               </p>
             </div>

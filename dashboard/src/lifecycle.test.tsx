@@ -5,7 +5,7 @@ import { AuthProvider } from "./auth";
 import type { Deployment, DeploymentEvent } from "./api";
 import { DeploymentPage } from "./pages/DeploymentPage";
 import { DeployPage } from "./pages/DeployPage";
-import { displayStatus, eventText, failureHelp, priceText, quota } from "./deploy";
+import { displayStatus, eventText, failureHelp, priceText, quota, approximateMad } from "./deploy";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -174,10 +174,12 @@ describe("rules and wording", () => {
     expect(eventText({ type: "started", actor: "owner" })).toBe("Started");
   });
 
-  it("counts quota and prices in dirhams", () => {
+  it("counts quota and prices in dollars, with dirhams only as an approximation", () => {
     expect(quota(2, 2)).toEqual({ remaining: 0, atLimit: true, percent: 100 });
     expect(quota(1, 3)).toEqual({ remaining: 2, atLimit: false, percent: 33 });
     expect(quota(4, 2).remaining).toBe(0);   // over a reduced limit: never negative
-    expect([priceText(0), priceText(4900), priceText(14900), priceText(39900)]).toEqual(["0 DH", "49 DH", "149 DH", "399 DH"]);
+    expect([priceText(0), priceText(500), priceText(1500), priceText(2900), priceText(450)]).toEqual(["$0", "$5", "$15", "$29", "$4.50"]);
+    expect(priceText(1200, "EUR")).toBe("12 EUR");
+    expect([500, 1500, 2900].map((usd) => approximateMad(usd, 10.040897))).toEqual([50, 151, 291]);   // whole dirhams
   });
 });

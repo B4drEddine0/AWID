@@ -360,4 +360,49 @@ public sealed class AdminApiTests
         Assert.Empty(deployApp.Runtime.StopCalls);
         Assert.Null(deployApp.Repo.All.Single().StoppedAt);
     }
+
+    [PostgresFact]
+    public async Task Administrators_see_billing_problems_and_mark_them_resolved_with_a_reason()
+    {
+        await using var host = await ControlPlaneHost.StartAsync(Settings());
+        var admin = await AdminAsync(host);
+        var (user, _) = await UserAsync(host, "billing-user@example.com");
+        await using (var scope = host.Gateway.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            db.PaymentProviderEvents.AddRange(
+                new PaymentProviderEvent { Provider = "paddle", EventId = "evt_ok", EventType = "transaction.completed", OccurredAt = now, ReceivedAt = now, Outcome = PaymentEventOutcomes.Applied },
+                new PaymentProviderEvent
+                {
+                    Provider = "paddle", EventId = "evt_dup", EventType = "transaction.completed", OccurredAt = now, ReceivedAt = now, Outcome = PaymentEventOutcomes.Problem,
+                    Detail = "DUPLICATE: refund this payment", ProviderTransactionRef = "txn_1", AmountMinor = 500, Currency = "USD",
+                });
+            await db.SaveChangesAsync();
+        }
+
+        // Not an administrator: the billing log does not exist for them.
+        Assert.Equal(HttpStatusCode.NotFound, (await user.Http.GetAsync("/api/admin/logs?source=billing")).StatusCode);
+
+        var all = JsonDocument.Parse(await admin.Http.GetStringAsync("/api/admin/logs?source=billing")).RootElement;
+        Assert.Equal(2, all.GetArrayLength());
+        var attention = JsonDocument.Parse(await admin.Http.GetStringAsync("/api/admin/logs?source=billing&attention=true")).RootElement;
+        var problem = Assert.Single(attention.EnumerateArray());
+        Assert.Equal(("evt_dup", "problem", "txn_1"), (problem.GetProperty("eventId").GetString(), problem.GetProperty("outcome").GetString(), problem.GetProperty("providerTransactionRef").GetString()));
+        var id = problem.GetProperty("id").GetInt64();
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.Http.PostAsJsonAsync($"/api/admin/billing/events/{id}/resolve", new { reason = "" })).StatusCode);
+        using (var resolved = await admin.Http.PostAsJsonAsync($"/api/admin/billing/events/{id}/resolve", new { reason = "Refunded in the Paddle sandbox dashboard." }))
+            Assert.Equal(HttpStatusCode.OK, resolved.StatusCode);
+        Assert.Equal(0, JsonDocument.Parse(await admin.Http.GetStringAsync("/api/admin/logs?source=billing&attention=true")).RootElement.GetArrayLength());
+
+        await using (var scope = host.Gateway.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+            var row = await db.PaymentProviderEvents.AsNoTracking().SingleAsync(e => e.Id == id);
+            Assert.Equal(AdminEmail, row.ResolvedBy);
+            var audit = await db.AdminAuditEvents.AsNoTracking().SingleAsync(a => a.Action == "billing.event.resolved");
+            Assert.Equal(("billing_event", id.ToString(), "Refunded in the Paddle sandbox dashboard."), (audit.TargetType, audit.TargetId, audit.Reason));
+        }
+    }
 }

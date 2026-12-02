@@ -18,6 +18,8 @@
 .pricing-price { margin: 4px 0; }
 .pricing-amount { font-size: 2.1rem; font-weight: 700; letter-spacing: -0.02em; }
 .pricing-period { color: var(--pricing-muted); }
+.pricing-approx { margin: -6px 0 0; color: var(--pricing-muted); font-size: 0.88rem; }
+.pricing-notes a { color: inherit; text-decoration: underline; }
 .pricing-features { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 0.92rem; flex: 1; }
 .pricing-features li { padding-left: 22px; position: relative; }
 .pricing-features li::before { content: ""; position: absolute; left: 2px; top: 0.45em; width: 10px; height: 6px; border-left: 2px solid var(--pricing-accent); border-bottom: 2px solid var(--pricing-accent); transform: rotate(-45deg); }

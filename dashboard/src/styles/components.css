@@ -110,6 +110,7 @@ textarea:disabled { background: var(--surface-2); color: var(--text-muted); curs
 .banner-success .icon { color: var(--success); }
 .banner-warning { background: var(--warning-surface); border-color: var(--warning-border); color: var(--text-primary); }
 .banner-warning .icon { color: var(--warning); }
+.banner-info { background: var(--accent-surface); border-color: var(--border); color: var(--text-primary); }
 .secret-banner { flex-wrap: wrap; }
 .secret { margin: var(--space-2) 0; overflow-x: auto; }
 .secret code { font-size: var(--text-md); user-select: all; }
@@ -398,3 +399,4 @@ textarea { resize: vertical; }
 .admin-shell .sidebar { border-right-color: var(--danger-border); }
 .admin-shell .brand::after { content: " admin"; font-size: 0.7em; color: var(--danger); margin-left: 4px; }
 .log-table td { vertical-align: top; overflow-wrap: anywhere; }
+.text-danger { color: var(--danger); }

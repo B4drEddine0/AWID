@@ -22,15 +22,18 @@ function gateway(routes: Record<string, Handler>) {
     return handler(init);
   });
 }
-const catalog = { plans: bundledPlans.map((p) => ({ ...p, available: p.id !== "business" })), paymentsAvailable: false, currency: "MAD" };   // business not offered: "coming soon"
+const live = { currency: "MAD", symbol: "د.م.", approximate: true, perUsd: 10.0409, asOf: "2026-11-30T00:02:32Z", source: "ExchangeRate-API", sourceUrl: "https://www.exchangerate-api.com", live: true };
+const fixed = { ...live, perUsd: 10, asOf: null, source: "fixed", sourceUrl: null, live: false };
+// Charged in USD; the dirham amounts are the server's approximation. Business not offered: "coming soon".
+const catalog = { plans: bundledPlans.map((p) => ({ ...p, available: p.id !== "business" })), paymentsAvailable: false, currency: "USD", display: live };
 
 describe("the pricing table", () => {
-  it("shows the four launch plans in dirhams with their enforced limits and leads visitors to registration", async () => {
+  it("shows the four plans in dollars with their enforced limits and leads visitors to registration", async () => {
     gateway({ "GET /api/plans": () => json(catalog) });
     render(<MemoryRouter><PricingTable variant="site" /></MemoryRouter>);
     const cards = Array.from(document.querySelectorAll<HTMLElement>(".pricing-card"));
     expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Free", "Starter", "Pro", "Business"]);
-    expect(cards.map((c) => c.querySelector(".pricing-amount")?.textContent)).toEqual(["0 DH", "49 DH", "149 DH", "399 DH"]);
+    expect(cards.map((c) => c.querySelector(".pricing-amount")?.textContent)).toEqual(["$0", "$5", "$15", "$29"]);
     expect(within(cards[2]).getByText("6")).toBeTruthy();
     // Offered once the server says so (the bundled fallback offers no paid plan).
     expect((await within(cards[1]).findByRole("link", { name: "Choose Starter" }, slow)).getAttribute("href")).toBe("/register?plan=starter");
@@ -38,13 +41,43 @@ describe("the pricing table", () => {
     expect(screen.getByText(/Online payment is coming soon/)).toBeTruthy();
     expect(screen.getByText(/Not available yet/)).toBeTruthy();   // custom domains are not promised
   });
+
+  it("shows dirhams only as an approximation next to the charged dollar price, with the rate's source and date", async () => {
+    gateway({ "GET /api/plans": () => json(catalog) });
+    render(<MemoryRouter><PricingTable variant="site" /></MemoryRouter>);
+    await waitFor(() => expect(document.querySelectorAll(".pricing-approx")).toHaveLength(3), slow);
+    const cards = Array.from(document.querySelectorAll<HTMLElement>(".pricing-card"));
+    expect(cards.map((c) => c.querySelector(".pricing-approx")?.textContent ?? null)).toEqual([
+      null,   // nothing to convert for Free
+      "≈ 50 د.م. (MAD) a month, approximate", "≈ 151 د.م. (MAD) a month, approximate", "≈ 291 د.م. (MAD) a month, approximate",
+    ]);
+    expect(cards.every((c) => c.querySelector(".pricing-amount")?.textContent?.startsWith("$"))).toBe(true);   // the price itself is always the charged USD amount
+    expect(screen.getByText(/Plans are charged in US dollars \(USD\)/).textContent).toMatch(/never charged in dirhams.*1 USD ≈ 10\.04 MAD.*updated daily/);
+    expect(screen.getByRole("link", { name: "Rates By Exchange Rate API" }).getAttribute("href")).toBe("https://www.exchangerate-api.com");
+  });
+
+  it("labels the configured fixed rate as such, and shows only dollars when the server gives no rate", async () => {
+    gateway({ "GET /api/plans": () => json({ ...catalog, display: fixed }) });
+    const { unmount } = render(<MemoryRouter><PricingTable variant="site" /></MemoryRouter>);
+    expect((await screen.findByText(/fixed approximate rate of 1 USD ≈ 10\.00 MAD, not a live exchange rate/, {}, slow))).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Rates By Exchange Rate API" })).toBeNull();
+    unmount();
+    cleanup();
+    vi.restoreAllMocks();
+
+    gateway({ "GET /api/plans": () => json({ ...catalog, display: null }) });
+    render(<MemoryRouter><PricingTable variant="site" /></MemoryRouter>);
+    expect(await screen.findAllByRole("link", { name: /Choose/ }, slow)).toHaveLength(2);   // the server answered
+    expect(document.querySelector(".pricing-approx")).toBeNull();
+    expect(screen.queryByText(/dirhams/)).toBeNull();
+  });
 });
 
 describe("the billing page", () => {
   it("says an upgrade is coming soon, changes nothing and never asks for payment details", async () => {
     const spy = gateway({
       "GET /api/me": () => json(user),
-      "GET /api/billing": () => json({ access: "preview", plan: "free", limits: { maxDeployments: 2, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512 }, subscription: null, invoices: [], catalog: { plans: [], paymentsAvailable: false, currency: "MAD" } }),
+      "GET /api/billing": () => json({ access: "preview", plan: "free", limits: { maxDeployments: 2, maxMemoryMb: 256, maxCpuCores: 0.5, maxDiskMb: 512 }, subscription: null, invoices: [], catalog: { plans: [], paymentsAvailable: false, currency: "USD" } }),
       "GET /api/plans": () => json(catalog),
       "POST /api/billing/plan": () => json({ kind: "coming_soon", message: "Online payment is coming soon. The Pro plan cannot be bought yet; no payment was taken and nothing was changed." }),
     });
@@ -54,6 +87,25 @@ describe("the billing page", () => {
     expect(document.querySelector("input[autocomplete^='cc'], input[name*='card']")).toBeNull();
     const posted = spy.mock.calls.filter(([, init]) => init?.method === "POST");
     expect(posted.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ plan: "pro" }]);
+  });
+});
+
+describe("plan changes of a paid plan", () => {
+  it("says an accepted upgrade applies once the payment is confirmed, and a declined one changed nothing", async () => {
+    let answer = { kind: "processing", message: "Your upgrade to Pro was accepted. It applies as soon as the payment provider confirms the payment for the rest of this period, usually within a minute." };
+    gateway({
+      "GET /api/me": () => json(user),
+      "GET /api/billing": () => json({ access: "subscription", plan: "starter", limits: { maxDeployments: 3, maxMemoryMb: 512, maxCpuCores: 0.5, maxDiskMb: 1024 }, subscription: { plan: "starter", status: "active", source: "payment", startsAt: "2026-11-01T00:00:00Z", endsAt: "2026-12-01T00:00:00Z", scheduledPlan: null }, invoices: [], catalog: { plans: [], paymentsAvailable: true, currency: "USD" } }),
+      "GET /api/plans": () => json({ ...catalog, paymentsAvailable: true }),
+      "POST /api/billing/plan": () => json(answer),
+    });
+    render(<MemoryRouter><AuthProvider><BillingPage /></AuthProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Upgrade to Pro" }, slow));
+    expect((await screen.findByText(/applies as soon as the payment provider confirms/, {}, slow)).closest(".banner-success, [class*='success']")).toBeTruthy();
+
+    answer = { kind: "declined", message: "Your card was declined. Nothing was changed." };
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+    expect((await screen.findByText("Your card was declined. Nothing was changed.", {}, slow)).closest("[class*='success']")).toBeNull();
   });
 });
 

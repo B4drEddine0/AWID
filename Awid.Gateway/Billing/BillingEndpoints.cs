@@ -21,12 +21,17 @@ public static class BillingEndpoints
         var billing = app.MapGroup("/api/billing").AddEndpointFilter(ApiEndpoints.RequireCsrfHeader);
         billing.MapGet("", OverviewAsync).RequireAuthorization();
         billing.MapPost("/plan", ChangePlanAsync).RequireAuthorization().RequireRateLimiting(GatewayApplication.SensitivePolicy);
+        billing.MapGet("/checkout-config", CheckoutConfigAsync).RequireAuthorization();
 
-        // Webhooks come from the provider, not a browser: no session, no CSRF header; the provider implementation verifies them.
-        app.MapPost("/api/billing/webhooks/{provider}", WebhookAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
+        // Webhooks come from the provider, not a browser: no session, no CSRF header; the provider implementation verifies the signature on the raw body.
+        app.MapPost("/api/billing/webhooks/{provider}", WebhookAsync).RequireRateLimiting(GatewayApplication.WebhookPolicy);
     }
 
-    private static async Task<object> CatalogAsync(Admin.PlatformSettings settings, IPaymentProvider provider, CancellationToken ct)
+    /// <summary>
+    /// The plans, each with whether it is offered now, in the CHARGED currency (USD), plus how to show an APPROXIMATE dirham amount next to it: <c>display</c> is a conversion for
+    /// orientation only (never charged), with its source and date, or the configured fixed rate labelled as such.
+    /// </summary>
+    private static async Task<object> CatalogAsync(Admin.PlatformSettings settings, IPaymentProvider provider, ExchangeRateService rates, CancellationToken ct)
     {
         // ONE read of the (small) settings table: this is also answered to anonymous visitors.
         var values = await settings.GetAllAsync(ct);
@@ -35,20 +40,27 @@ public static class BillingEndpoints
             p.Id, p.Name, p.Audience, p.Paid, p.Prices, p.Limits, p.Policies,
             available = values[Admin.PlatformSettings.PlanAvailable(p.Id)] == "true",
         });
-        return new { plans, paymentsAvailable = provider.IsAvailable, currency = "MAD" };
+        var mad = await rates.GetAsync(ct);
+        var display = new
+        {
+            // Rounded to what the page shows: this endpoint is the pricing page's, not a source of exchange rates (the source's terms forbid redistributing its data).
+            currency = "MAD", symbol = "د.م.", approximate = true, perUsd = Math.Round(mad.MadPerUsd, 2), asOf = mad.AsOf, source = mad.Source, sourceUrl = mad.SourceUrl, live = mad.Live,
+        };
+        return new { plans, paymentsAvailable = provider.IsAvailable, currency = PlanCatalog.ChargeCurrency, display };
     }
 
-    private static async Task<IResult> PlansAsync(HttpContext http, Admin.PlatformSettings settings, IPaymentProvider provider, CancellationToken ct)
+    private static async Task<IResult> PlansAsync(HttpContext http, Admin.PlatformSettings settings, IPaymentProvider provider, ExchangeRateService rates, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "public, max-age=60";
-        return Results.Ok(await CatalogAsync(settings, provider, ct));
+        return Results.Ok(await CatalogAsync(settings, provider, rates, ct));
     }
 
-    private static async Task<IResult> OverviewAsync(HttpContext http, AwidDbContext db, BillingService billing, DeployEntitlementResolver resolver, Admin.PlatformSettings settings, IPaymentProvider provider, CancellationToken ct)
+    private static async Task<IResult> OverviewAsync(HttpContext http, AwidDbContext db, BillingService billing, DeployEntitlementResolver resolver, Admin.PlatformSettings settings, IPaymentProvider provider, ExchangeRateService rates, CancellationToken ct)
     {
         var userId = http.User.GetUserId();
         var entitlement = await resolver.ResolveAsync(userId, ct);
         var current = await billing.CurrentAsync(userId, ct);
+        var pending = await billing.PendingCheckoutAsync(userId, ct);
         var invoices = await db.Invoices.AsNoTracking().Where(i => i.UserId == userId).OrderByDescending(i => i.CreatedAt).Take(24)
             .Select(i => new { i.Number, i.Status, i.Plan, i.AmountMinor, i.Currency, i.PeriodStart, i.PeriodEnd, i.CreatedAt, i.PaidAt }).ToListAsync(ct);
         return Results.Ok(new
@@ -58,7 +70,9 @@ public static class BillingEndpoints
             limits = entitlement?.Limits,
             subscription = current is null ? null : new { current.Plan, current.Status, current.Source, current.StartsAt, current.EndsAt, current.ScheduledPlan },
             invoices,
-            catalog = await CatalogAsync(settings, provider, ct),
+            // A checkout started and not paid yet (choosing the plan again starts a fresh one). It grants nothing until a verified payment.
+            pendingCheckout = pending is null ? null : new { pending.Plan, pending.CreatedAt },
+            catalog = await CatalogAsync(settings, provider, rates, ct),
         });
     }
 
@@ -75,16 +89,25 @@ public static class BillingEndpoints
         };
     }
 
+    /// <summary>What the checkout page needs to open the provider's checkout (public values: the environment and the client-side token). 404 without a provider that has one.</summary>
+    private static IResult CheckoutConfigAsync(IPaymentProvider provider) =>
+        provider is Paddle.ICheckoutClient { } client && provider.IsAvailable ? Results.Ok(client.ClientConfiguration) : Results.NotFound();
+
+    /// <summary>
+    /// A provider webhook: verified on its raw body (400 when it is not: nothing changes, and a forged or tampered request is never applied), processed exactly once (a delivery that
+    /// arrives again answers 200 and changes nothing), and answered 200 once recorded, so the provider stops retrying. An error answers 500: the provider delivers it again.
+    /// </summary>
     private static async Task<IResult> WebhookAsync(string provider, HttpContext http, IPaymentProvider payments, BillingService billing, ILogger<BillingService> logger, CancellationToken ct)
     {
         if (!payments.IsAvailable || !string.Equals(provider, payments.Name, StringComparison.Ordinal)) return Results.NotFound();
         var verified = await payments.VerifyWebhookAsync(http.Request, ct);
-        if (verified is null)
-        {
-            logger.LogWarning("A {Provider} webhook could not be verified; it was ignored.", provider);
-            return Results.BadRequest();
-        }
-        if (!await billing.ApplyAsync(verified, ct)) logger.LogWarning("A verified {Provider} event {Ref} matches no subscription; ignored.", provider, verified.ProviderPaymentRef);
-        return Results.Ok();
+        if (verified is null) return Results.BadRequest();
+
+        var result = await billing.ProcessWebhookAsync(verified, ct);
+        if (result.Duplicate) return Results.Ok(new { received = true, duplicate = true });
+        if (result.CancelAtProviderNow.Count > 0) await billing.CancelAtProviderAsync(result.CancelAtProviderNow, result.EventRowId, ct);
+        if (PaymentEventOutcomes.NeedsAttention.Contains(result.Outcome))
+            logger.LogWarning("The {Provider} event {EventId} ({Type}) needs an administrator: {Outcome}. See Administration, Logs, Billing.", provider, verified.EventId, verified.EventType, result.Outcome);
+        return Results.Ok(new { received = true });
     }
 }

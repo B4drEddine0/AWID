@@ -24,6 +24,8 @@ public static class TestTokens
             ["Gateway:StaticTokens:0:TokenSha256"] = Sha256(TokenA),
             ["Gateway:StaticTokens:1:UserId"] = UserB,
             ["Gateway:StaticTokens:1:TokenSha256"] = Sha256(TokenB),
+            // Tests never call the real exchange rate service: the pricing page's dirham amounts use the fixed approximation.
+            ["Billing:DisplayCurrency:Source"] = "fixed",
         };
 
         foreach (var (key, value) in overrides ?? new Dictionary<string, string?>())

@@ -60,7 +60,7 @@ export interface DeploymentEvent {
   message: string | null; createdAt: string; severity: "error" | "warning" | "success" | "info";
 }
 
-/** One plan as the platform defines and ENFORCES it (`GET /api/plans`, or the bundled plans.json). Prices are in the smallest unit (centimes for MAD). */
+/** One plan as the platform defines and ENFORCES it (`GET /api/plans`, or the bundled plans.json). Prices are what is CHARGED, in the smallest unit (cents for USD). */
 export interface Plan {
   id: string; name: string; audience: string; paid: boolean;
   prices: Record<string, number>;
@@ -69,15 +69,23 @@ export interface Plan {
   /** False when the administrators do not offer the plan right now. */
   available?: boolean;
 }
-export interface PlanCatalogView { plans: Plan[]; paymentsAvailable: boolean; currency: string }
+/**
+ * How to show an APPROXIMATE Moroccan dirham amount next to a dollar price. For information only: plans are charged in USD and never in MAD. `live` false: the configured fixed
+ * approximation (no recently published rate); `asOf` is when the source published the rate.
+ */
+export interface MadDisplay { currency: "MAD"; symbol: string; approximate: true; perUsd: number; asOf: string | null; source: string; sourceUrl: string | null; live: boolean }
+export interface PlanCatalogView { plans: Plan[]; paymentsAvailable: boolean; currency: string; display?: MadDisplay | null }
 export interface BillingView {
   access: DeployAccess; plan: string | null;
   limits: { maxDeployments: number; maxMemoryMb: number; maxCpuCores: number; maxDiskMb: number } | null;
   subscription: { plan: string; status: string; source: string; startsAt: string; endsAt: string; scheduledPlan: string | null } | null;
   invoices: { number: string; status: string; plan: string; amountMinor: number; currency: string; periodStart: string; periodEnd: string; createdAt: string; paidAt: string | null }[];
+  /** A checkout started and not paid yet: it grants nothing until the payment provider confirms a payment. */
+  pendingCheckout?: { plan: string; createdAt: string } | null;
   catalog: { plans: (Omit<Plan, "prices" | "support" | "logs" | "traffic" | "builds" | "customDomains"> & { prices: { currency: string; amountMinor: number }[] })[]; paymentsAvailable: boolean; currency: string };
 }
-export interface PlanChangeResult { kind: "coming_soon" | "checkout" | "scheduled" | "unchanged" | "unavailable" | "invalid"; message: string; redirectUrl?: string | null }
+export interface CheckoutConfig { provider: "paddle"; environment: "sandbox"; clientToken: string }
+export interface PlanChangeResult { kind: "coming_soon" | "checkout" | "processing" | "declined" | "scheduled" | "unchanged" | "unavailable" | "invalid"; message: string; redirectUrl?: string | null }
 export interface BuildVariables { args: string[]; secrets: string[] }
 export interface CreateDeployment {
   name: string; imageRef: string; port: number; memoryMb: number; cpuCores: number; diskMb: number;
@@ -274,6 +282,8 @@ export const api = {
   plans: () => request<PlanCatalogView>("GET", "/plans"),
   billing: () => request<BillingView>("GET", "/billing"),
   changePlan: (plan: string) => request<PlanChangeResult>("POST", "/billing/plan", { plan }),
+  /** What the checkout page needs to open the provider's checkout: public values (the environment and Paddle's client-side token). */
+  checkoutConfig: () => request<CheckoutConfig>("GET", "/billing/checkout-config"),
 
   requestEmailVerification: () => request<void>("POST", "/account/email/verify/request"),
   confirmEmailVerification: (token: string) =>
@@ -316,7 +326,8 @@ export const adminApi = {
   deployment: (id: string) => request<AdminDeploymentDetail>("GET", `/admin/deployments/${encodeURIComponent(id)}`),
   deploymentAction: (id: string, action: "stop" | "start" | "restart", reason: string) => request<unknown>("POST", `/admin/deployments/${encodeURIComponent(id)}/${action}`, { reason }),
   deleteDeployment: (id: string, confirmName: string, reason: string) => request<unknown>("POST", `/admin/deployments/${encodeURIComponent(id)}/delete`, { confirmName, reason }),
-  logs: (p: { source: "account" | "admin" | "deployment"; q?: string; type?: string; userId?: string; before?: number; limit?: number }) => request<Record<string, unknown>[]>("GET", `/admin/logs${query(p)}`),
+  logs: (p: { source: "account" | "admin" | "deployment" | "billing"; q?: string; type?: string; userId?: string; before?: number; limit?: number; attention?: boolean }) => request<Record<string, unknown>[]>("GET", `/admin/logs${query(p)}`),
+  resolveBillingEvent: (id: number, reason: string) => request<unknown>("POST", `/admin/billing/events/${id}/resolve`, { reason }),
   settings: () => request<{
     settings: AdminSetting[];
     configuration: { freePreviewEnabled: boolean; registryEnabled: boolean; administrators: number };

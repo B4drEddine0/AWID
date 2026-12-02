@@ -42,6 +42,7 @@ public static class AdminEndpoints
         admin.MapPost("/deployments/{id}/delete", DeleteDeploymentAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
 
         admin.MapGet("/logs", LogsAsync);
+        admin.MapPost("/billing/events/{id:long}/resolve", ResolveBillingEventAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
 
         admin.MapGet("/settings", SettingsAsync);
         admin.MapPut("/settings/{key}", ChangeSettingAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
@@ -324,7 +325,7 @@ public static class AdminEndpoints
             db.Subscriptions.Add(new Subscription
             {
                 Id = Guid.CreateVersion7(), UserId = id, Product = BillingProduct, Plan = target!, Status = SubscriptionStatuses.Active, Source = SubscriptionSources.Admin,
-                StartsAt = now, EndsAt = months == 0 ? now.AddYears(100) : now.AddMonths(months), AmountMinor = 0, Currency = "MAD", CreatedAt = now,
+                StartsAt = now, EndsAt = months == 0 ? now.AddYears(100) : now.AddMonths(months), AmountMinor = 0, Currency = PlanCatalog.ChargeCurrency, CreatedAt = now,
                 ExternalRef = $"admin grant by {admin.Email}",
             });
         }
@@ -461,7 +462,8 @@ public static class AdminEndpoints
     /// </summary>
     private static async Task<IResult> LogsAsync(
         HttpContext http, AwidDbContext db, DeployAdminClient deploy,
-        [FromQuery] string? source, [FromQuery] string? q, [FromQuery] string? type, [FromQuery] string? userId, [FromQuery] long? before, [FromQuery] int? limit, CancellationToken ct)
+        [FromQuery] string? source, [FromQuery] string? q, [FromQuery] string? type, [FromQuery] string? userId, [FromQuery] long? before, [FromQuery] int? limit,
+        [FromQuery] bool? attention, CancellationToken ct)
     {
         var take = Math.Clamp(limit ?? 100, 1, 500);
         Guid? user = Guid.TryParse(userId, out var parsed) ? parsed : null;
@@ -469,6 +471,18 @@ public static class AdminEndpoints
 
         switch (source)
         {
+            case "billing":
+            {
+                // Payment provider events (webhooks and reconciliation): what each did, and the problems that need an administrator (attention=true: unresolved ones).
+                var query = db.PaymentProviderEvents.AsNoTracking().AsQueryable();
+                if (before is { } b) query = query.Where(e => e.Id < b);
+                if (!string.IsNullOrWhiteSpace(type)) query = query.Where(e => e.EventType.StartsWith(type));
+                if (user is { } uid) query = query.Where(e => e.UserId == uid);
+                if (attention == true) query = query.Where(e => PaymentEventOutcomes.NeedsAttention.Contains(e.Outcome) && e.ResolvedAt == null);
+                if (text is not null) query = query.Where(e => e.EventId.ToLower().Contains(text) || (e.Detail != null && e.Detail.ToLower().Contains(text))
+                    || (e.ProviderSubscriptionRef != null && e.ProviderSubscriptionRef.Contains(text)) || (e.ProviderTransactionRef != null && e.ProviderTransactionRef.Contains(text)));
+                return Results.Ok(await query.OrderByDescending(e => e.Id).Take(take).ToListAsync(ct));
+            }
             case "admin":
             {
                 var query = db.AdminAuditEvents.AsNoTracking().AsQueryable();
@@ -498,6 +512,22 @@ public static class AdminEndpoints
                 return Results.Ok(rows.Select(r => new { r.Id, r.Type, r.UserId, email = r.UserId is { } x && emails.TryGetValue(x, out var e) ? e : null, r.IpAddress, r.Detail, r.CreatedAt }));
             }
         }
+    }
+
+    /// <summary>Marks a billing problem resolved (for example: the duplicate payment was refunded in the provider's dashboard). The reason is recorded in the audit trail.</summary>
+    private static async Task<IResult> ResolveBillingEventAsync(long id, AdminReasonRequest body, HttpContext http, AwidDbContext db, AdminAudit audit, TimeProvider clock, CancellationToken ct)
+    {
+        var admin = http.Caller();
+        var reason = CleanReason(body?.Reason);
+        if (reason is null) return NeedReason();
+        var row = await db.PaymentProviderEvents.FirstOrDefaultAsync(e => e.Id == id, ct);
+        if (row is null) return Results.NotFound();
+        if (row.ResolvedAt is not null) return Results.Ok(new { row.Id, row.ResolvedAt, row.ResolvedBy });
+        row.ResolvedAt = clock.GetUtcNow();
+        row.ResolvedBy = admin.Email;
+        audit.Record(admin, "billing.event.resolved", "billing_event", id.ToString(), $"{row.Provider} {row.EventId} ({row.Outcome}) resolved", reason);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { row.Id, row.ResolvedAt, row.ResolvedBy });
     }
 
     // ---- settings ---------------------------------------------------------------------------------------------------------------------

@@ -29,13 +29,16 @@ public sealed class BillingTests
         foreach (var (plan, page) in PlanCatalog.All.Zip(plans))
         {
             Assert.Equal(plan.Name, page.GetProperty("name").GetString());
-            Assert.Equal(plan.Prices.Single(p => p.Currency == "MAD").AmountMinor, page.GetProperty("prices").GetProperty("MAD").GetInt64());
+            Assert.Equal(PlanCatalog.ChargedAmount(plan), page.GetProperty("prices").GetProperty("USD").GetInt64());
+            Assert.Single(page.GetProperty("prices").EnumerateObject());   // only the charged currency: MAD is never a price, only an approximate display
             var limits = page.GetProperty("limits");
             Assert.Equal(plan.Limits, new DeployLimits(limits.GetProperty("maxDeployments").GetInt32(), limits.GetProperty("maxMemoryMb").GetInt32(),
                 limits.GetProperty("maxCpuCores").GetDouble(), limits.GetProperty("maxDiskMb").GetInt32()));
             Assert.Equal(plan.Policies.Support, page.GetProperty("support").GetString());
         }
-        Assert.Equal(new[] { 0L, 4900, 14900, 39900 }, PlanCatalog.All.Select(p => p.Prices[0].AmountMinor));   // the approved launch prices: 0, 49, 149, 399 DH
+        Assert.Equal("USD", json.RootElement.GetProperty("currency").GetString());
+        Assert.Equal(new[] { 0L, 500, 1500, 2900 }, PlanCatalog.All.Select(PlanCatalog.ChargedAmount));   // the approved prices: $0, $5, $15, $29 a month (the Paddle sandbox catalog's)
+        Assert.All(PlanCatalog.All, p => Assert.Equal(new[] { PlanCatalog.ChargeCurrency }, p.Prices.Select(x => x.Currency)));
         Assert.All(PlanCatalog.All, p => Assert.True(p.Limits.MaxMemoryMb <= 512 && p.Limits.MaxCpuCores <= 1.0 && p.Limits.MaxDiskMb <= 2048));   // never above the Runtime's ceiling
     }
 
@@ -70,6 +73,10 @@ public sealed class BillingTests
         var plans = JsonDocument.Parse(await host.CreateClient().Http.GetStringAsync("/api/plans")).RootElement;   // public
         Assert.False(plans.GetProperty("paymentsAvailable").GetBoolean());
         Assert.Equal(4, plans.GetProperty("plans").GetArrayLength());
+        Assert.Equal("USD", plans.GetProperty("currency").GetString());   // what is charged
+        var display = plans.GetProperty("display");   // the dirham amount is an approximation, labelled with where its rate comes from (tests use the fixed one)
+        Assert.Equal(("MAD", true, "fixed", false, 10.0m), (display.GetProperty("currency").GetString(), display.GetProperty("approximate").GetBoolean(),
+            display.GetProperty("source").GetString(), display.GetProperty("live").GetBoolean(), display.GetProperty("perUsd").GetDecimal()));
 
         using var change = await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan = "pro" });
         var body = JsonDocument.Parse(await change.Content.ReadAsStringAsync()).RootElement;
@@ -87,14 +94,271 @@ public sealed class BillingTests
         Assert.Equal(HttpStatusCode.BadRequest, (await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan = "platinum" })).StatusCode);
     }
 
-    /// <summary>Stands in for a future provider: its "verification" simply trusts the test.</summary>
+    /// <summary>Stands in for a future provider: its "verification" simply trusts the test, and it records what it was asked to do.</summary>
     private sealed class TestProvider : IPaymentProvider
     {
+        private int _checkouts;
+        public List<CheckoutRequest> Checkouts { get; } = [];
+        public List<ProviderPlanChange> Changes { get; } = [];
+        public List<string> CancelledCheckouts { get; } = [];
+        public List<string> CancelledAtPeriodEnd { get; } = [];
+        /// <summary>When set, plan changes are refused with this message (a declined card).</summary>
+        public string? Decline { get; set; }
+
         public string Name => "testpay";
         public bool IsAvailable => true;
-        public Task<CheckoutSession> CreateCheckoutAsync(CheckoutRequest request, CancellationToken ct) => Task.FromResult(new CheckoutSession("https://pay.example/checkout/1", "chk_1"));
-        public Task<VerifiedPaymentEvent?> VerifyWebhookAsync(HttpRequest request, CancellationToken ct) => Task.FromResult<VerifiedPaymentEvent?>(null);
-        public Task CancelAtPeriodEndAsync(string providerSubscriptionRef, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<CheckoutSession> CreateCheckoutAsync(CheckoutRequest request, CancellationToken ct)
+        {
+            var n = Interlocked.Increment(ref _checkouts);
+            lock (Checkouts) Checkouts.Add(request);
+            return Task.FromResult(new CheckoutSession($"https://pay.example/checkout/{n}", $"chk_{n}"));
+        }
+
+        public Task CancelCheckoutAsync(string providerCheckoutRef, CancellationToken ct)
+        {
+            lock (CancelledCheckouts) CancelledCheckouts.Add(providerCheckoutRef);
+            return Task.CompletedTask;
+        }
+
+        public Task<ProviderPlanChangeResult> ChangePlanAsync(ProviderPlanChange change, CancellationToken ct)
+        {
+            if (Decline is { } message) return Task.FromResult(new ProviderPlanChangeResult(false, message));
+            lock (Changes) Changes.Add(change);
+            return Task.FromResult(new ProviderPlanChangeResult(true));
+        }
+
+        public Task<VerifiedWebhook?> VerifyWebhookAsync(HttpRequest request, CancellationToken ct) => Task.FromResult<VerifiedWebhook?>(null);
+
+        public List<string> CancelledNow { get; } = [];
+
+        public Task CancelImmediatelyAsync(string providerSubscriptionRef, CancellationToken ct)
+        {
+            lock (CancelledNow) CancelledNow.Add(providerSubscriptionRef);
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<VerifiedPaymentEvent>> ReconcileAsync(ReconcileRequest request, CancellationToken ct) => Task.FromResult<IReadOnlyList<VerifiedPaymentEvent>>([]);
+
+        public Task CancelAtPeriodEndAsync(string providerSubscriptionRef, CancellationToken ct)
+        {
+            lock (CancelledAtPeriodEnd) CancelledAtPeriodEnd.Add(providerSubscriptionRef);
+            return Task.CompletedTask;
+        }
+    }
+
+    private static async Task<JsonElement> ChangePlanAsync(ApiClient user, string plan)
+    {
+        using var response = await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan });
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
+    }
+
+    private static async Task<string?> PlanAsync(ApiClient user)
+    {
+        var deploy = JsonDocument.Parse(await user.Http.GetStringAsync("/api/me/deploy")).RootElement;
+        return deploy.GetProperty("access").GetString() == "none" ? null : deploy.GetProperty("plan").GetString();
+    }
+
+    /// <summary>A first paid plan, bought through a checkout and a verified payment (provider subscription <paramref name="providerRef"/>).</summary>
+    private static async Task<Guid> BuyAsync(ControlPlaneHost host, ApiClient user, string plan, string providerRef)
+    {
+        Assert.Equal("checkout", (await ChangePlanAsync(user, plan)).GetProperty("kind").GetString());
+        await using var scope = host.Gateway.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+        var pending = await db.Subscriptions.AsNoTracking().SingleAsync(s => s.Status == SubscriptionStatuses.Pending);
+        var invoice = await db.Invoices.AsNoTracking().SingleAsync(i => i.SubscriptionId == pending.Id);
+        var price = PlanCatalog.ChargedAmount(PlanCatalog.Find(plan)!);
+        Assert.True(await scope.ServiceProvider.GetRequiredService<BillingService>().ApplyAsync(
+            new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, $"pay_{providerRef}_1", pending.Id, invoice.Id, providerRef, price, "USD", null, null, plan), default));
+        Assert.Equal(plan, await PlanAsync(user));
+        return pending.Id;
+    }
+
+    private static async Task ApplyAsync(ControlPlaneHost host, VerifiedPaymentEvent e)
+    {
+        await using var scope = host.Gateway.Services.CreateAsyncScope();
+        Assert.True(await scope.ServiceProvider.GetRequiredService<BillingService>().ApplyAsync(e, default));
+    }
+
+    private static async Task<Subscription> SubscriptionAsync(ControlPlaneHost host, Guid id)
+    {
+        await using var scope = host.Gateway.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<AwidDbContext>().Subscriptions.AsNoTracking().SingleAsync(s => s.Id == id);
+    }
+
+    [PostgresFact]
+    public async Task An_upgrade_of_a_paid_plan_changes_the_same_subscription_and_applies_only_when_the_provider_confirms_it()
+    {
+        var provider = new TestProvider();
+        await using var host = await ControlPlaneHost.StartAsync(configureServices: s => s.AddSingleton<IPaymentProvider>(provider));
+        await OfferAsync(host, "starter");
+        await OfferAsync(host, "pro");
+        var user = await host.CreateUserAsync("upgrader@example.com");
+        var id = await BuyAsync(host, user, "starter", "sub_up");
+
+        // Declined (a card that fails the prorated charge): nothing changes.
+        provider.Decline = "Your card was declined. Nothing was changed.";
+        var declined = await ChangePlanAsync(user, "pro");
+        Assert.Equal(("declined", "Your card was declined. Nothing was changed."), (declined.GetProperty("kind").GetString(), declined.GetProperty("message").GetString()));
+        provider.Decline = null;
+
+        // Accepted: the SAME provider subscription is changed, charged now; no second checkout, no second subscription, and nothing granted before the provider confirms.
+        Assert.Equal("processing", (await ChangePlanAsync(user, "pro")).GetProperty("kind").GetString());
+        Assert.Equal(new ProviderPlanChange("sub_up", "pro", 1500, "USD", PlanChangeTiming.Immediately), Assert.Single(provider.Changes));
+        Assert.Single(provider.Checkouts);
+        await using (var scope = host.Gateway.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+            Assert.Equal(1, await db.Subscriptions.CountAsync());
+            Assert.Equal(1, await db.Invoices.CountAsync());
+        }
+        Assert.Equal("starter", await PlanAsync(user));
+
+        // The provider confirms the upgrade (its prorated charge succeeded): it applies now.
+        await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.PlanChanged, "evt_up", null, null, "sub_up", 0, "USD", null, null, "pro"));
+        Assert.Equal("pro", await PlanAsync(user));
+        var upgraded = await SubscriptionAsync(host, id);
+        Assert.Equal(("pro", 1500L, "USD", (string?)null), (upgraded.Plan, upgraded.AmountMinor, upgraded.Currency, upgraded.ScheduledPlan));
+        Assert.Equal("unchanged", (await ChangePlanAsync(user, "pro")).GetProperty("kind").GetString());
+    }
+
+    [PostgresFact]
+    public async Task A_downgrade_is_scheduled_and_applies_with_the_renewal_paid_at_the_new_price()
+    {
+        var provider = new TestProvider();
+        await using var host = await ControlPlaneHost.StartAsync(configureServices: s => s.AddSingleton<IPaymentProvider>(provider));
+        await OfferAsync(host, "starter");
+        await OfferAsync(host, "pro");
+        var user = await host.CreateUserAsync("downgrader@example.com");
+        var id = await BuyAsync(host, user, "pro", "sub_down");
+        var paidUntil = (await SubscriptionAsync(host, id)).EndsAt;
+
+        var scheduled = await ChangePlanAsync(user, "starter");
+        Assert.Equal("scheduled", scheduled.GetProperty("kind").GetString());
+        Assert.Equal(new ProviderPlanChange("sub_down", "starter", 500, "USD", PlanChangeTiming.NextPeriod), Assert.Single(provider.Changes));
+        await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.PlanChanged, "evt_down", null, null, "sub_down", 0, "USD", null, null, "starter"));
+        var waiting = await SubscriptionAsync(host, id);
+        Assert.Equal(("pro", "starter", paidUntil), (waiting.Plan, waiting.ScheduledPlan, waiting.EndsAt));   // what was paid for is kept until the period ends
+        Assert.Equal("pro", await PlanAsync(user));
+
+        // A renewal for less than the plan it claims activates nothing new; the renewal at the new price applies the downgrade and records its own paid invoice.
+        await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, "pay_down_short", null, null, "sub_down", 500, "USD", null, null, "pro"));
+        Assert.Equal(("pro", paidUntil), ((await SubscriptionAsync(host, id)).Plan, (await SubscriptionAsync(host, id)).EndsAt));
+        var nextEnd = paidUntil.AddMonths(1);
+        await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, "pay_down_2", null, null, "sub_down", 500, "USD", nextEnd, null, "starter"));
+        var renewed = await SubscriptionAsync(host, id);
+        Assert.Equal(("starter", (string?)null, 500L, nextEnd, SubscriptionStatuses.Active), (renewed.Plan, renewed.ScheduledPlan, renewed.AmountMinor, renewed.EndsAt, renewed.Status));
+        Assert.Equal("starter", await PlanAsync(user));
+        await using (var scope = host.Gateway.Services.CreateAsyncScope())
+        {
+            var invoices = await scope.ServiceProvider.GetRequiredService<AwidDbContext>().Invoices.AsNoTracking().OrderBy(i => i.CreatedAt).ToListAsync();
+            Assert.Equal(new[] { ("pro", "paid", 1500L), ("starter", "paid", 500L) }, invoices.Select(i => (i.Plan, i.Status, i.AmountMinor)));
+            Assert.Equal((paidUntil, nextEnd, "USD"), (invoices[1].PeriodStart, invoices[1].PeriodEnd, invoices[1].Currency));
+        }
+
+        // Scheduling Free (stop renewing), then choosing the current plan again, withdraws it.
+        Assert.Equal("scheduled", (await ChangePlanAsync(user, "free")).GetProperty("kind").GetString());
+        Assert.Equal("sub_down", Assert.Single(provider.CancelledAtPeriodEnd));
+        Assert.Equal("free", (await SubscriptionAsync(host, id)).ScheduledPlan);
+        Assert.Equal("scheduled", (await ChangePlanAsync(user, "starter")).GetProperty("kind").GetString());
+        Assert.Null((await SubscriptionAsync(host, id)).ScheduledPlan);
+        Assert.Equal(new ProviderPlanChange("sub_down", "starter", 500, "USD", PlanChangeTiming.NextPeriod), provider.Changes[^1]);
+    }
+
+    [PostgresFact]
+    public async Task A_new_checkout_replaces_an_unpaid_one_so_two_checkouts_never_become_two_subscriptions()
+    {
+        var provider = new TestProvider();
+        await using var host = await ControlPlaneHost.StartAsync(configureServices: s => s.AddSingleton<IPaymentProvider>(provider));
+        await OfferAsync(host, "starter");
+        await OfferAsync(host, "business");
+        var user = await host.CreateUserAsync("twice@example.com");
+
+        Assert.Equal("https://pay.example/checkout/1", (await ChangePlanAsync(user, "starter")).GetProperty("redirectUrl").GetString());
+        Assert.Equal("https://pay.example/checkout/2", (await ChangePlanAsync(user, "business")).GetProperty("redirectUrl").GetString());
+        Assert.Equal("chk_1", Assert.Single(provider.CancelledCheckouts));   // the first one is made unpayable at the provider
+
+        await using var scope = host.Gateway.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+        var subscriptions = await db.Subscriptions.AsNoTracking().OrderBy(s => s.CreatedAt).ToListAsync();
+        Assert.Equal(new[] { ("starter", SubscriptionStatuses.Expired), ("business", SubscriptionStatuses.Pending) }, subscriptions.Select(s => (s.Plan, s.Status)));
+        var invoices = await db.Invoices.AsNoTracking().OrderBy(i => i.CreatedAt).ToListAsync();
+        Assert.Equal(new[] { ("starter", "void"), ("business", "open") }, invoices.Select(i => (i.Plan, i.Status)));
+
+        // An unpaid checkout is abandoned after a day: it expires with its invoice void.
+        await db.Subscriptions.Where(s => s.Plan == "business").ExecuteUpdateAsync(s => s.SetProperty(x => x.CreatedAt, DateTimeOffset.UtcNow.AddHours(-25)));
+        Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<BillingService>().ExpireAsync(default));
+        Assert.Equal(SubscriptionStatuses.Expired, (await db.Subscriptions.AsNoTracking().SingleAsync(s => s.Plan == "business")).Status);
+        Assert.Equal("void", (await db.Invoices.AsNoTracking().SingleAsync(i => i.Plan == "business")).Status);
+        Assert.Null(await PlanAsync(user));
+    }
+
+    [PostgresFact]
+    public async Task A_paid_plan_above_an_administrators_grant_wins_and_a_grant_above_it_is_kept()
+    {
+        var provider = new TestProvider();
+        await using var host = await ControlPlaneHost.StartAsync(configureServices: s => s.AddSingleton<IPaymentProvider>(provider));
+        await OfferAsync(host, "business");
+        var user = await host.CreateUserAsync("granted@example.com");
+        await using (var scope = host.Gateway.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            var userId = (await db.Users.AsNoTracking().SingleAsync(u => u.Email == "granted@example.com")).Id;
+            db.Subscriptions.Add(new Subscription
+            {
+                Id = Guid.CreateVersion7(), UserId = userId, Product = "deploy", Plan = "starter", Status = SubscriptionStatuses.Active, Source = SubscriptionSources.Admin,
+                StartsAt = now.AddDays(-1), EndsAt = now.AddYears(100), AmountMinor = 0, Currency = "USD", CreatedAt = now,
+            });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal("starter", await PlanAsync(user));
+
+        // Before: the grant ending last (in 100 years) hid the paid plan. Now the higher plan wins.
+        await BuyAsync(host, user, "business", "sub_granted");
+        Assert.Equal("business", await PlanAsync(user));
+        var billing = JsonDocument.Parse(await user.Http.GetStringAsync("/api/billing")).RootElement;
+        Assert.Equal(("business", "payment"), (billing.GetProperty("subscription").GetProperty("plan").GetString(), billing.GetProperty("subscription").GetProperty("source").GetString()));
+    }
+
+    [PostgresFact]
+    public async Task A_cancellation_keeps_access_until_the_paid_period_ends_and_a_failed_renewal_allows_only_free()
+    {
+        var provider = new TestProvider();
+        await using var host = await ControlPlaneHost.StartAsync(configureServices: s => s.AddSingleton<IPaymentProvider>(provider));
+        await OfferAsync(host, "starter");
+        await OfferAsync(host, "pro");
+        var user = await host.CreateUserAsync("leaver@example.com");
+        var id = await BuyAsync(host, user, "starter", "sub_leave");
+        var paidUntil = (await SubscriptionAsync(host, id)).EndsAt;
+
+        // Failed renewal: past due keeps access; an upgrade waits for a working payment method, Free is always possible.
+        await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.PaymentFailed, "pay_leave_failed", null, null, "sub_leave", 500, "USD", null, "card declined"));
+        Assert.Equal("starter", await PlanAsync(user));
+        using (var refused = await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan = "pro" }))
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Empty(provider.Changes);
+
+        // Even with the Free plan closed by the administrators (a capacity switch), stopping the renewal is always possible.
+        await using (var scope = host.Gateway.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+            db.PlatformSettings.Add(new PlatformSetting { Key = "plans.free.available", Value = "false", UpdatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal("scheduled", (await ChangePlanAsync(user, "free")).GetProperty("kind").GetString());
+        Assert.Equal("sub_leave", Assert.Single(provider.CancelledAtPeriodEnd));
+
+        // The provider reports the cancellation when it is asked for, effective at the period end: access continues until then.
+        await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.SubscriptionCancelled, "evt_leave_1", null, null, "sub_leave", 0, "USD", paidUntil, null));
+        var cancelling = await SubscriptionAsync(host, id);
+        Assert.Equal((SubscriptionStatuses.PastDue, paidUntil, "free"), (cancelling.Status, cancelling.EndsAt, cancelling.ScheduledPlan));
+        Assert.Equal("starter", await PlanAsync(user));
+
+        // Effective now (the period is over, or the provider ended it): access ends.
+        await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.SubscriptionCancelled, "evt_leave_2", null, null, "sub_leave", 0, "USD", DateTimeOffset.UtcNow.AddMinutes(-1), null));
+        Assert.Equal(SubscriptionStatuses.Cancelled, (await SubscriptionAsync(host, id)).Status);
+        Assert.Null(await PlanAsync(user));
     }
 
     [PostgresFact]
@@ -113,23 +377,26 @@ public sealed class BillingTests
         var billing = scope.ServiceProvider.GetRequiredService<BillingService>();
         var pending = await db.Subscriptions.AsNoTracking().SingleAsync();
         var invoice = await db.Invoices.AsNoTracking().SingleAsync();
-        Assert.Equal((SubscriptionStatuses.Pending, 4900L, "open"), (pending.Status, pending.AmountMinor, invoice.Status));
+        Assert.Equal((SubscriptionStatuses.Pending, 500L, "USD", "open", "USD"), (pending.Status, pending.AmountMinor, pending.Currency, invoice.Status, invoice.Currency));
 
         // Too little: recorded, but it activates nothing.
-        Assert.True(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, "pay_short", pending.Id, invoice.Id, "sub_1", 100, "MAD", null, null), default));
+        Assert.True(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, "pay_short", pending.Id, invoice.Id, "sub_1", 100, "USD", null, null), default));
+        Assert.Equal(SubscriptionStatuses.Pending, (await db.Subscriptions.AsNoTracking().SingleAsync()).Status);
+        // The right number in another currency (dirhams are only ever displayed): it activates nothing either.
+        Assert.True(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, "pay_mad", pending.Id, invoice.Id, "sub_1", 500, "MAD", null, null), default));
         Assert.Equal(SubscriptionStatuses.Pending, (await db.Subscriptions.AsNoTracking().SingleAsync()).Status);
 
-        var paid = new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, "pay_1", pending.Id, invoice.Id, "sub_1", 4900, "MAD", null, null);
+        var paid = new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, "pay_1", pending.Id, invoice.Id, "sub_1", 500, "USD", null, null);
         Assert.True(await billing.ApplyAsync(paid, default));
         Assert.True(await billing.ApplyAsync(paid, default));   // delivered twice
-        Assert.Equal(2, await db.Payments.CountAsync());
+        Assert.Equal(3, await db.Payments.CountAsync());   // the short one, the one in dirhams and this one (once)
         var active = await db.Subscriptions.AsNoTracking().SingleAsync();
         Assert.Equal(SubscriptionStatuses.Active, active.Status);
         Assert.Equal("paid", (await db.Invoices.AsNoTracking().SingleAsync()).Status);
         var deploy = JsonDocument.Parse(await user.Http.GetStringAsync("/api/me/deploy")).RootElement;
         Assert.Equal(("subscription", "starter"), (deploy.GetProperty("access").GetString(), deploy.GetProperty("plan").GetString()));
 
-        Assert.True(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.PaymentFailed, "pay_2", active.Id, null, "sub_1", 4900, "MAD", null, "card declined"), default));
+        Assert.True(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.PaymentFailed, "pay_2", active.Id, null, "sub_1", 500, "USD", null, "card declined"), default));
         Assert.Equal(SubscriptionStatuses.PastDue, (await db.Subscriptions.AsNoTracking().SingleAsync()).Status);
         Assert.Equal("subscription", JsonDocument.Parse(await user.Http.GetStringAsync("/api/me/deploy")).RootElement.GetProperty("access").GetString());   // past due keeps access
 
@@ -138,8 +405,8 @@ public sealed class BillingTests
         Assert.Equal("scheduled", downgrade.GetProperty("kind").GetString());
         Assert.Equal("free", (await db.Subscriptions.AsNoTracking().SingleAsync()).ScheduledPlan);
 
-        Assert.True(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.Refunded, "pay_3", active.Id, null, "sub_1", 4900, "MAD", null, null), default));
+        Assert.True(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.Refunded, "pay_3", active.Id, null, "sub_1", 500, "USD", null, null), default));
         Assert.Equal("none", JsonDocument.Parse(await user.Http.GetStringAsync("/api/me/deploy")).RootElement.GetProperty("access").GetString());
-        Assert.False(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, "pay_x", Guid.NewGuid(), null, null, 4900, "MAD", null, null), default));
+        Assert.False(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.PaymentSucceeded, "pay_x", Guid.NewGuid(), null, null, 500, "USD", null, null), default));
     }
 }

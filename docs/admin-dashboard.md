@@ -52,6 +52,7 @@ forward to them; they require the service token **and** the marker header `X-Awi
 | Deployments | all deployments across users; filter by owner (email or id), state, owner's plan, name; resource-heavy and failing ones are marked | `GET /api/admin/deployments` |
 | Deployment | details, live runtime status, activity history, admin actions; **stop / start / restart** (stop is non-destructive; the owner cannot start what an administrator stopped); **permanent delete** only with the deployment's name typed exactly | `GET /api/admin/deployments/{id}`, `POST .../stop|start|restart`, `POST .../delete` |
 | Logs | searchable: sign-ins and account events; deployment activity incl. runtime failures; administrative actions | `GET /api/admin/logs?source=account|deployment|admin` |
+| Billing (in Logs) | every payment provider event (Paddle webhooks and reconciliation findings): what it did, its ids and amount; the problems that need an administrator (a refused payment, a duplicate subscription to refund, a failed cancellation) until marked resolved, with a reason (audited) | `GET /api/admin/logs?source=billing[&attention=true]`, `POST /api/admin/billing/events/{id}/resolve` |
 | Settings | the platform switches below | `GET /api/admin/settings`, `PUT /api/admin/settings/{key}` |
 
 Administrators cannot deactivate, suspend or ban their own account. Unbanning does not start the deployments the ban stopped: an administrator starts them (the owner cannot

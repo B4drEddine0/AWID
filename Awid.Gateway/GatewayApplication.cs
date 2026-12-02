@@ -15,9 +15,20 @@ public static class GatewayApplication
 {
     public const string AuthPolicy = "auth";
     public const string SensitivePolicy = "sensitive";
+    /// <summary>Payment provider webhooks: bursts from a few provider addresses (a simulator run, a backlog of retries); each is verified and processed once.</summary>
+    public const string WebhookPolicy = "provider-webhook";
     public const string DevicePollPolicy = "device-poll";
     public const string DeployCreatePolicy = "deploy-create";
     private const string TunnelConnectPolicy = "tunnel-connect";
+
+    /// <summary>The dashboard page that opens Paddle's checkout (the only page whose policy allows Paddle's sandbox hosts).</summary>
+    public const string CheckoutPagePath = "/dashboard/checkout";
+
+    /// <summary>The Content-Security-Policy of <see cref="CheckoutPagePath"/> when the Paddle sandbox provider is configured.</summary>
+    public const string PaddleCheckoutCsp =
+        "default-src 'self'; script-src 'self' https://cdn.paddle.com; style-src 'self' 'unsafe-inline' https://sandbox-cdn.paddle.com; " +
+        "img-src 'self' data: https://sandbox-cdn.paddle.com; connect-src 'self' https://sandbox-api.paddle.com; " +
+        "frame-src https://sandbox-buy.paddle.com https://sandbox-cdn.paddle.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
     public static WebApplication Create(string[] args, Action<WebApplicationBuilder>? configure = null, Action<IServiceCollection>? postConfigure = null)
     {
@@ -121,6 +132,7 @@ public static class GatewayApplication
             limiter.AddPolicy(TunnelConnectPolicy, context => PerIp(context, gatewaySettings.TunnelConnectionsPerMinutePerIp));
             limiter.AddPolicy(AuthPolicy, context => PerIp(context, gatewaySettings.AuthRequestsPerMinutePerIp));
             limiter.AddPolicy(SensitivePolicy, context => PerIp(context, 20));
+            limiter.AddPolicy(WebhookPolicy, context => PerIp(context, 300));
             limiter.AddPolicy(DevicePollPolicy, context => PerIp(context, 60));
             // Deploy: 5 container creates per minute per IP; prevents resource exhaustion during beta.
             limiter.AddPolicy(DeployCreatePolicy, context => PerIp(context, 5));
@@ -160,6 +172,10 @@ public static class GatewayApplication
               "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
             : "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
               "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+        // The dashboard's checkout page, and only it, may load Paddle's SANDBOX checkout (when the Paddle provider is configured): the hosts below are exactly those paddle.js v2
+        // uses in the sandbox (its script from cdn.paddle.com; its styles, images and error page from sandbox-cdn; its price previews from sandbox-api; the checkout frame from
+        // sandbox-buy). Paddle.js injects <style> elements and style attributes, hence 'unsafe-inline' for STYLES on this page only; scripts stay restricted.
+        var paddleCheckout = app.Services.GetService<Billing.IPaymentProvider>() is Billing.Paddle.PaddlePaymentProvider;
         if (settings.AllowAnonymousTunnels && !(app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing")))
         {
             throw new InvalidOperationException("Gateway:AllowAnonymousTunnels may only be enabled in the Development environment.");
@@ -192,16 +208,20 @@ public static class GatewayApplication
         app.Use((context, next) =>
         {
             var headers = context.Response.Headers;
+            var checkout = paddleCheckout && context.Request.Path.Equals(CheckoutPagePath, StringComparison.OrdinalIgnoreCase);
             headers.XContentTypeOptions = "nosniff";
-            headers["Referrer-Policy"] = "same-origin";
+            // The checkout sends Paddle's frame this site's origin (never a path or query).
+            headers["Referrer-Policy"] = checkout ? "strict-origin-when-cross-origin" : "same-origin";
             headers.XFrameOptions = "DENY";
-            headers.ContentSecurityPolicy = csp;
-            // Prevent cross-origin openers from accessing this window (e.g. via opener.document).
-            headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            headers.ContentSecurityPolicy = checkout ? PaddleCheckoutCsp : csp;
+            // Prevent cross-origin openers from accessing this window (e.g. via opener.document). The checkout lets Paddle's payment popups (PayPal, 3-D Secure) report back.
+            headers["Cross-Origin-Opener-Policy"] = checkout ? "same-origin-allow-popups" : "same-origin";
             // Prevent cross-origin loads of gateway resources (dashboard, API responses) from other origins.
             headers["Cross-Origin-Resource-Policy"] = "same-origin";
-            // Restrict browser features the AWID dashboard does not use.
-            headers["Permissions-Policy"] = "accelerometer=(), ambient-light-sensor=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()";
+            // Restrict browser features the AWID dashboard does not use (the checkout's payment frame may use the Payment Request API: wallets).
+            headers["Permissions-Policy"] = checkout
+                ? "accelerometer=(), ambient-light-sensor=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(self \"https://sandbox-buy.paddle.com\"), usb=()"
+                : "accelerometer=(), ambient-light-sensor=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()";
             if (settings.PublicScheme == "https")
             {
                 headers.StrictTransportSecurity = "max-age=31536000";

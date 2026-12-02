@@ -134,16 +134,21 @@ public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<Gateway
             subscriptionPlan: plan);
     }
 
-    /// <summary>The plan of the user's subscription that grants access now (the one that ends last), or null.</summary>
-    public static Task<string?> ActivePlanAsync(AwidDbContext db, Guid userId, DateTimeOffset now, CancellationToken ct) =>
-        db.Subscriptions.AsNoTracking()
+    /// <summary>
+    /// The plan the user's subscriptions grant now, or null. When several grant at once (an administrator's grant and a paid plan), the HIGHEST plan wins (then the one that ends
+    /// last): paying for Business while an administrator's Starter grant runs gives Business, and a long grant never hides a paid plan.
+    /// </summary>
+    public static async Task<string?> ActivePlanAsync(AwidDbContext db, Guid userId, DateTimeOffset now, CancellationToken ct)
+    {
+        var granting = await db.Subscriptions.AsNoTracking()
             .Where(s => s.UserId == userId
                 && s.Product == Product
                 && s.StartsAt <= now
                 && s.EndsAt > now
                 && s.CanceledAt == null
                 && SubscriptionStatuses.Granting.Contains(s.Status))
-            .OrderByDescending(s => s.EndsAt) // the subscription that ends last wins
-            .Select(s => s.Plan)
-            .FirstOrDefaultAsync(ct);
+            .Select(s => new { s.Plan, s.EndsAt })
+            .ToListAsync(ct);
+        return granting.OrderByDescending(s => PlanCatalog.Rank(s.Plan)).ThenByDescending(s => s.EndsAt).Select(s => s.Plan).FirstOrDefault();
+    }
 }

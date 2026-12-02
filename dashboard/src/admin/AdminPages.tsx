@@ -402,21 +402,29 @@ const sources = [
   { id: "account", label: "Accounts and sign-ins" },
   { id: "deployment", label: "Deployments and runtime" },
   { id: "admin", label: "Administrative actions" },
+  { id: "billing", label: "Billing (payment provider)" },
 ] as const;
+
+/** A billing event that needs an administrator: refused (it did not match what AWID asked for) or a problem (a duplicate to refund, a cancellation that failed). */
+function needsAttention(r: { outcome?: string; resolvedAt?: string | null }): boolean {
+  return (r.outcome === "rejected" || r.outcome === "problem") && !r.resolvedAt;
+}
 
 export function AdminLogsPage() {
   const [params, setParams] = useSearchParams();
-  const source = (params.get("source") ?? "account") as "account" | "deployment" | "admin";
+  const source = (params.get("source") ?? "account") as "account" | "deployment" | "admin" | "billing";
+  const attention = source === "billing" && params.get("attention") === "1";
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const q = params.get("q") ?? "", type = params.get("type") ?? "", userId = params.get("user") ?? "";
   const [draft, setDraft] = useState({ q, type, userId });
   const [older, setOlder] = useState<Record<string, unknown>[]>([]);
-  const { data, error, loading, reload } = useAsync(async () => { setOlder([]); return adminApi.logs({ source, q, type, userId, limit: 100 }); }, [source, q, type, userId]);
+  const { data, error, loading, reload } = useAsync(async () => { setOlder([]); return adminApi.logs({ source, q, type, userId, limit: 100, attention: attention || undefined }); }, [source, q, type, userId, attention]);
   const rows = [...(data ?? []), ...older] as any[];
 
   async function more() {
     const last = rows[rows.length - 1];
     if (!last) return;
-    setOlder([...older, ...(await adminApi.logs({ source, q, type, userId, before: last.id, limit: 100 }))]);
+    setOlder([...older, ...(await adminApi.logs({ source, q, type, userId, before: last.id, limit: 100, attention: attention || undefined }))]);
   }
 
   return (
@@ -435,8 +443,44 @@ export function AdminLogsPage() {
           <label>User id<input value={draft.userId} onChange={(e) => setDraft({ ...draft, userId: e.target.value })} /></label>
           <button type="submit" className="button button-small">Filter</button>
         </form>
+        {source === "billing" && (
+          <label className="row small">
+            <input type="checkbox" checked={attention} onChange={(e) => { const n = new URLSearchParams(params); if (e.target.checked) n.set("attention", "1"); else n.delete("attention"); setParams(n); }} />
+            Only problems that need an administrator (not resolved yet)
+          </label>
+        )}
+        {notice && (notice.ok ? <SuccessBanner>{notice.text}</SuccessBanner> : <ErrorBanner message={notice.text} />)}
         {error && <ErrorBanner message={error} onRetry={reload} />}
-        {!data && loading ? <Loading lines={5} /> : rows.length === 0 ? <Empty title="Nothing found" /> : (
+        {!data && loading ? <Loading lines={5} /> : rows.length === 0 ? <Empty title="Nothing found" /> : source === "billing" ? (
+          <div className="table-wrap">
+            <table className="table-stack log-table">
+              <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Event</th><th scope="col">What happened</th></tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td data-label="When">{formatDate(r.receivedAt)}</td>
+                    <td data-label="Who">{r.userId ? <Link to={`/admin/users/${r.userId}`}>user</Link> : "—"}</td>
+                    <td data-label="Event"><code>{r.eventType}</code> <strong className={needsAttention(r) ? "text-danger" : undefined}>{r.outcome}</strong><br /><span className="small muted">{r.eventId}</span></td>
+                    <td data-label="What happened">
+                      {r.detail ?? ""}
+                      {(r.providerSubscriptionRef || r.providerTransactionRef || r.amountMinor != null) && (
+                        <span className="small muted"> {[r.providerSubscriptionRef, r.providerTransactionRef, r.amountMinor != null ? `${(r.amountMinor / 100).toFixed(2)} ${r.currency ?? ""}` : null].filter(Boolean).join(" · ")}</span>
+                      )}
+                      {r.resolvedAt && <span className="small muted"> Resolved {formatDate(r.resolvedAt)} by {r.resolvedBy}.</span>}
+                      {needsAttention(r) && (
+                        <ReasonAction label="Mark resolved" description={<>Record that <code>{r.eventId}</code> was handled (for example: the payment was refunded in Paddle&apos;s dashboard). It stays in the log.</>}
+                          onConfirm={async (reason) => {
+                            try { await adminApi.resolveBillingEvent(r.id, reason); setNotice({ ok: true, text: "Marked resolved." }); await reload(); }
+                            catch (e) { setNotice({ ok: false, text: message(e, "It could not be marked resolved.") }); }
+                          }} />
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
           <>
             <div className="table-wrap">
               <table className="table-stack log-table">

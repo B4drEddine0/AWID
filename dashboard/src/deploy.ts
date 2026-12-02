@@ -424,9 +424,14 @@ export function quota(used: number, max: number): { remaining: number; atLimit: 
   return { remaining, atLimit: max > 0 && used >= max, percent: max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0 };
 }
 
-/** A price in the smallest unit as people read it: "0 DH", "49 DH", "149 DH". */
-export function priceText(amountMinor: number, currency = "MAD"): string {
+/** A CHARGED price in the smallest unit as people read it: "$0", "$5", "$15", "$4.50" (plans are charged in USD); another currency as "12 EUR". */
+export function priceText(amountMinor: number, currency = "USD"): string {
   const units = amountMinor / 100;
   const amount = Number.isInteger(units) ? String(units) : units.toFixed(2);
-  return currency === "MAD" ? `${amount} DH` : `${amount} ${currency}`;
+  return currency === "USD" ? `$${amount}` : `${amount} ${currency}`;
+}
+
+/** The APPROXIMATE dirham amount of a dollar price, rounded to the whole dirham. For display next to the dollar price only: never a charged amount. */
+export function approximateMad(usdMinor: number, madPerUsd: number): number {
+  return Math.round((usdMinor / 100) * madPerUsd);
 }

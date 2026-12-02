@@ -32,7 +32,7 @@ public sealed class GatewayDeployCompositionTests
     private static string RandomSecret(string purpose) => $"test-{purpose}-{Guid.NewGuid():N}";
 
     /// <summary>A Gateway (PostgreSQL, control plane, proxy and internal API) and a Deploy API wired to each other with matching, throw-away credentials.</summary>
-    private sealed class Stack : IAsyncDisposable
+    internal sealed class Stack : IAsyncDisposable
     {
         private readonly string _operatorToken = RandomSecret("operator");
 
@@ -57,7 +57,10 @@ public sealed class GatewayDeployCompositionTests
         /// <param name="deployExpectsGatewayToken">The secret whose digest the Deploy API accepts from the Gateway; default: the one the Gateway presents.</param>
         /// <param name="deployPresentsCoreSecret">The secret the Deploy API presents to the Gateway's internal API; default: the one the Gateway accepts.</param>
         /// <param name="freePreview">Sets <c>Gateway:DeployFreePreview:Enabled</c>; left unset (the default, off) when false.</param>
-        public static async Task<Stack> StartAsync(string? deployExpectsGatewayToken = null, string? deployPresentsCoreSecret = null, bool freePreview = false)
+        /// <param name="gatewaySettings">More Gateway settings (for example a payment provider's).</param>
+        /// <param name="configureGatewayServices">Test doubles for the Gateway (for example the payment provider's API).</param>
+        public static async Task<Stack> StartAsync(string? deployExpectsGatewayToken = null, string? deployPresentsCoreSecret = null, bool freePreview = false,
+            IDictionary<string, string?>? gatewaySettings = null, Action<IServiceCollection>? configureGatewayServices = null)
         {
             var stack = new Stack(RandomSecret("gateway-to-deploy"), RandomSecret("deploy-to-core"));
             DeployApp? deploy = null;
@@ -69,7 +72,7 @@ public sealed class GatewayDeployCompositionTests
                     options.DeployCoreServiceSecret = deployPresentsCoreSecret ?? stack.DeployToCoreSecret;
                 }, realCoreApi: true);
 
-                var gatewaySettings = new Dictionary<string, string?>
+                var settings = new Dictionary<string, string?>
                 {
                     ["Gateway:GatewayDeployServiceTokenSha256"] = Sha256(stack.GatewayToDeploySecret),
                     ["Gateway:GatewayDeployServiceSecret"] = stack.GatewayToDeploySecret,
@@ -79,10 +82,15 @@ public sealed class GatewayDeployCompositionTests
                 };
                 if (freePreview)
                 {
-                    gatewaySettings["Gateway:DeployFreePreview:Enabled"] = "true";
+                    settings["Gateway:DeployFreePreview:Enabled"] = "true";
                 }
 
-                stack.Host = await ControlPlaneHost.StartAsync(gatewaySettings);
+                foreach (var (key, value) in gatewaySettings ?? new Dictionary<string, string?>())
+                {
+                    settings[key] = value;
+                }
+
+                stack.Host = await ControlPlaneHost.StartAsync(settings, configureServices: configureGatewayServices);
 
                 // The Gateway's address is only known now (OS-assigned port); the Deploy API reads it at its first call.
                 deploy.Options.CoreUrl = stack.GatewayAddress;
@@ -155,6 +163,21 @@ public sealed class GatewayDeployCompositionTests
             return await http.SendAsync(request);
         }
 
+        /// <summary>
+        /// A creation sent straight to the Deploy API as the Gateway sends it (its service token and the caller's identity headers): the Deploy API still asks the real Gateway for
+        /// the caller's entitlements. It skips only the Gateway proxy's per-user creation rate limit, so a plan's whole allowance can be used in one test.
+        /// </summary>
+        public async Task<HttpResponseMessage> DeployDirectCreateAsync(Guid userId, object body)
+        {
+            using var http = new HttpClient { BaseAddress = new Uri(DeployApi.Address) };
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/deploy/deployments") { Content = JsonContent.Create(body) };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", GatewayToDeploySecret);
+            request.Headers.Add("X-Awid-User-Id", userId.ToString());
+            request.Headers.Add("X-Awid-Email", "direct@example.invalid");
+            request.Headers.Add("X-Awid-Email-Verified", "true");
+            return await http.SendAsync(request);
+        }
+
         public async Task<List<string>> DeployAuditTypesAsync()
         {
             await using var scope = Host.Gateway.Services.CreateAsyncScope();
@@ -176,7 +199,7 @@ public sealed class GatewayDeployCompositionTests
     }
 
     /// <summary>A request above the beta limits (256 MB, 0.5 CPU, 512 MB disk), so that what the Deploy API stores shows which numbers the Gateway really answered with.</summary>
-    private static object CreateBody(string name, Guid owner) => new
+    internal static object CreateBody(string name, Guid owner) => new
     {
         name,
         imageRef = $"{DeployApp.AcrHost}/{owner:D}/app@sha256:{new string('a', 64)}",
