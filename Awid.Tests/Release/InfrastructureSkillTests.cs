@@ -25,12 +25,15 @@ public sealed partial class InfrastructureSkillTests
         Directory.EnumerateFiles(Skill, "*", SearchOption.AllDirectories)
             .Where(f => extensions.Length == 0 || extensions.Contains(Path.GetExtension(f)));
 
+    // Windows checkouts may convert text files to CRLF (core.autocrlf); every pattern below is written for LF.
+    private static string Text(string path) => File.ReadAllText(path).Replace("\r\n", "\n");
+
     private static string Rel(string path) => Path.GetRelativePath(Root, path).Replace('\\', '/');
 
     [Fact]
     public void Skill_has_the_frontmatter_Claude_needs_to_find_it()
     {
-        var text = File.ReadAllText(Path.Combine(Skill, "SKILL.md"));
+        var text = Text(Path.Combine(Skill, "SKILL.md"));
         var match = Regex.Match(text, @"\A---\r?\n(.*?)\r?\n---", RegexOptions.Singleline);
         Assert.True(match.Success, "SKILL.md must start with YAML frontmatter");
         var front = match.Groups[1].Value;
@@ -45,7 +48,7 @@ public sealed partial class InfrastructureSkillTests
         var missing = new List<string>();
         foreach (var file in SkillFiles(".md"))
         {
-            var text = File.ReadAllText(file);
+            var text = Text(file);
             foreach (Match m in BacktickPath().Matches(text))
             {
                 var path = m.Groups[1].Value.TrimEnd('.', ',');
@@ -68,7 +71,7 @@ public sealed partial class InfrastructureSkillTests
         var problems = new List<string>();
         foreach (var file in SkillFiles())
         {
-            var text = File.ReadAllText(file);
+            var text = Text(file);
             var isTest = Rel(file).Contains("/tests/");
             if (!isTest)
                 foreach (Match m in GuidPattern().Matches(text)) problems.Add($"{Rel(file)}: GUID {m.Value}");
@@ -91,7 +94,7 @@ public sealed partial class InfrastructureSkillTests
     {
         foreach (var script in Directory.EnumerateFiles(Path.Combine(Skill, "scripts"), "*.sh"))
         {
-            var text = File.ReadAllText(script);
+            var text = Text(script);
             // planlib.sh is a library that only plan.sh and provision.sh source, after lib.sh (which sets strict mode).
             var isLibrary = Path.GetFileName(script) == "planlib.sh";
             Assert.True(isLibrary || Regex.IsMatch(text, @"(?m)^set -o (errexit -o )?nounset -o pipefail$") || Regex.IsMatch(text, @"(?m)^source .*/lib\.sh""$"),
@@ -104,15 +107,15 @@ public sealed partial class InfrastructureSkillTests
     [Fact]
     public void Custom_role_templates_match_the_runbooks()
     {
-        var doc = File.ReadAllText(Path.Combine(Root, "docs", "registry-operations.md"));
+        var doc = Text(Path.Combine(Root, "docs", "registry-operations.md"));
         var block = Regex.Match(doc, @"```json\s*\{\s*""Name"": ""AWID Registry Token Issuer"".*?```", RegexOptions.Singleline);
         Assert.True(block.Success, "docs/registry-operations.md no longer has the role definition");
         var documented = Actions(block.Value);
-        var template = Actions(File.ReadAllText(Path.Combine(Skill, "templates", "registry-issuer-role.json")));
+        var template = Actions(Text(Path.Combine(Skill, "templates", "registry-issuer-role.json")));
         Assert.Equal(10, documented.Count);
         Assert.Equal(documented, template);
 
-        var backup = File.ReadAllText(Path.Combine(Skill, "templates", "backup-uploader-role.json"));
+        var backup = Text(Path.Combine(Skill, "templates", "backup-uploader-role.json"));
         Assert.Contains("\"Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action\"", backup);
         Assert.Single(Regex.Matches(backup, @"""Microsoft\.Storage/"));
         Assert.Contains("__ASSIGNABLE_SCOPE__", backup);
@@ -137,7 +140,7 @@ public sealed partial class InfrastructureSkillTests
                      .Concat([Path.Combine(Skill, "tests", "run-tests.sh")])
                      .Concat(Directory.EnumerateFiles(Path.Combine(Skill, "tests", "mocks"))))
         {
-            var (code, output) = Bash(["-n"], File.ReadAllText(script), Skill);
+            var (code, output) = Bash(["-n"], Text(script), Skill);
             Assert.True(code == 0, $"bash -n {Rel(script)}: {output}");
         }
     }
