@@ -1,0 +1,21 @@
+{
+  "Name": "AWID Registry Token Issuer",
+  "IsCustom": true,
+  "Description": "Issue and delete short-lived ACR push tokens for the AWID Gateway. No data-plane access. (docs/registry-operations.md)",
+  "Actions": [
+    "Microsoft.ContainerRegistry/registries/tokens/read",
+    "Microsoft.ContainerRegistry/registries/tokens/write",
+    "Microsoft.ContainerRegistry/registries/tokens/delete",
+    "Microsoft.ContainerRegistry/registries/scopeMaps/read",
+    "Microsoft.ContainerRegistry/registries/scopeMaps/write",
+    "Microsoft.ContainerRegistry/registries/scopeMaps/delete",
+    "Microsoft.ContainerRegistry/registries/generateCredentials/action",
+    "Microsoft.ContainerRegistry/registries/operationStatuses/read",
+    "Microsoft.ContainerRegistry/registries/tokens/operationStatuses/read",
+    "Microsoft.ContainerRegistry/registries/scopeMaps/operationStatuses/read"
+  ],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": ["__ASSIGNABLE_SCOPE__"]
+}

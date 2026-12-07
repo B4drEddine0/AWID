@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# A fake Azure CLI for the tests: no network, no Azure. It records every call in $MOCK_LOG and every CHANGE in $MOCK_CHANGES,
+# answers read-only calls from the state directory $MOCK_STATE (one file per existing resource), and fails on anything it does
+# not know, so an unexpected call is a test failure rather than a silent success.
+set -u
+printf '%s\n' "$*" >> "$MOCK_LOG"
+words=() rg="" name="" nsg="" acct="" vmname="" query="" assignee="" role="" defname="" port="" src="" size="" disks=0 identity=""
+while (( $# > 0 )); do
+  case "$1" in
+    -g|--resource-group) rg="$2"; shift 2 ;;
+    -n|--name) name="$2"; shift 2 ;;
+    --nsg-name) nsg="$2"; shift 2 ;;
+    --storage-account|--account-name) acct="$2"; shift 2 ;;
+    --vm-name) vmname="$2"; shift 2 ;;
+    --query) query="$2"; shift 2 ;;
+    --assignee|--assignee-object-id) assignee="$2"; shift 2 ;;
+    --role) role="$2"; shift 2 ;;
+    --role-definition) defname="$2"; shift 2 ;;
+    --destination-port-ranges) port="$2"; shift 2 ;;
+    --source-address-prefixes) src="$2"; shift 2 ;;
+    --size) size="$2"; shift 2 ;;
+    --data-disk-sizes-gb) disks=1; shift 2 ;;
+    --assign-identity) identity="SystemAssigned"; shift 2 ;;
+    --tags) shift; while (( $# > 0 )) && [[ "$1" != -* ]]; do shift; done ;;
+    --*) if [[ $# -gt 1 && "$2" != --* ]]; then shift 2; else shift; fi ;;
+    -*) shift 2 ;;
+    *) words+=("$1"); shift ;;
+  esac
+done
+cmd="${words[*]}"
+state="$MOCK_STATE"
+key() { printf '%s|%s|%s|%s|%s' "$1" "$rg" "$nsg$acct" "$vmname" "$name" | tr '/ ' '__'; }
+exists() { [[ -f "$state/$(key "$1")" ]]; }
+show() { # kind
+  exists "$1" || exit 3
+  case "$query" in
+    id) printf '/subscriptions/%s/resourceGroups/%s/providers/mock/%s/%s\n' "$MOCK_SUB" "$rg" "$1" "$name" ;;
+    principalId|identity.principalId) printf '11111111-2222-3333-4444-%012d\n' "$RANDOM" ;;
+    ipAddress) printf '203.0.113.10\n' ;;
+    *) cat "$state/$(key "$1")" ;;
+  esac
+  exit 0
+}
+change() { # kind to mark as existing (or "" for none), content
+  printf '%s\n' "$cmd ${rg:+-g $rg} ${name:+-n $name}" >> "$MOCK_CHANGES"
+  [[ -n "$1" ]] && printf '%b' "${2:-}" > "$state/$(key "$1")"
+  if [[ -n "$defname" && -f "${defname#@}" ]]; then cp "${defname#@}" "$state/last-role-definition.json"; fi
+  exit 0
+}
+
+case "$cmd" in
+  version) echo "2.70.0" ;;
+  "account show")
+    [[ -f "$state/logged-out" ]] && { echo "Please run 'az login'" >&2; exit 1; }
+    case "$query" in
+      id) echo "$MOCK_SUB" ;;
+      user.name) echo "ops@example.test" ;;
+      *) printf 'Enabled\tMock subscription\t99999999-8888-7777-6666-555555555555\tuser\n' ;;
+    esac ;;
+  "account list") printf 'Mock subscription\tEnabled\t%s\n' "$MOCK_SUB" ;;
+  "account list-locations") [[ "${MOCK_LOCATION_MISSING:-0}" == 1 ]] || echo "testregion" ;;
+  "ad signed-in-user show") echo "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" ;;
+  "policy assignment list") [[ -n "${MOCK_ALLOWED:-}" ]] && printf '%s\n' $MOCK_ALLOWED; true ;;
+  "vm list-skus") printf '0\t2\n' ;;
+  "vm list-usage") printf '%s\t%s\n' "${MOCK_CORES_USED:-2}" "${MOCK_CORES_LIMIT:-10}" ;;
+  "resource list") [[ "$query" == "length(@)" ]] && echo 0; true ;;
+  "provider show") [[ -f "$state/unregistered-$name" ]] && echo "NotRegistered" || echo "Registered" ;;
+  "provider register") rm -f "$state/unregistered-$name"; change "" ;;
+  "role assignment list")
+    if [[ "$query" == "[].roleDefinitionName" ]]; then printf '%s\n' ${MOCK_ROLES:-Owner}; exit 0; fi
+    [[ -f "$state/$(printf 'assignment|%s|%s' "$role" "$assignee" | tr '/ ' '__')" ]] && echo "/mock/assignment" ; true ;;
+  "role assignment create") printf '' > "$state/$(printf 'assignment|%s|%s' "$role" "$assignee" | tr '/ ' '__')"; change "" ;;
+  "role definition list") [[ -f "$state/roledef-$(printf '%s' "$name" | tr ' ' '_')" ]] && echo "/mock/roledef/$name"; true ;;
+  "role definition create")
+    n=$(grep -o '"Name": "[^"]*"' "${defname#@}" | head -1 | sed 's/"Name": "\(.*\)"/\1/')
+    : > "$state/roledef-$(printf '%s' "$n" | tr ' ' '_')"; change "" ;;
+  "lock list") [[ -f "$state/lock-$rg" ]] && echo "no-delete"; true ;;
+  "lock create") : > "$state/lock-$rg"; change "" ;;
+  "storage account network-rule list") true ;;
+  "storage account network-rule add"|"storage account management-policy create") change "" ;;
+  "group show") show group ;;
+  "group create") change group "" ;;
+  "network nsg show") show nsg ;;
+  "network nsg create") change nsg "" ;;
+  "network nsg rule show") show nsgrule ;;
+  "network nsg rule create") change nsgrule "Allow\t$port\t$src\n" ;;
+  "network public-ip show") show pip ;;
+  "network public-ip create") change pip "Static\tStandard\n" ;;
+  "network public-ip update") change pip "Static\tStandard\n" ;;
+  "network vnet show") show vnet ;;
+  "network vnet create") change vnet "10.20.0.0/16\n" ;;
+  "vm show") show vm ;;
+  "vm create") change vm "$size\t$disks\t$identity\n" ;;
+  "vm disk attach"|"vm identity assign") change "" ;;
+  "acr show") show acr ;;
+  "acr create") change acr "Basic\tfalse\n" ;;
+  "identity show") show identity ;;
+  "identity create") change identity "" ;;
+  "storage account show") show storage ;;
+  "storage account create") change storage "false\tfalse\tDeny\n" ;;
+  "storage container-rm show") show container ;;
+  "storage container-rm create") change container "" ;;
+  "vm list"|"disk list"|"network public-ip list"|"network nsg list"|"network vnet list"|"identity list"|"storage account list"|"acr repository list"|"acr show-usage") echo "(mock: none)" ;;
+  *) echo "MOCK az: unhandled command: $cmd" >&2; echo "UNHANDLED $cmd" >> "$MOCK_CHANGES"; exit 2 ;;
+esac
+exit 0

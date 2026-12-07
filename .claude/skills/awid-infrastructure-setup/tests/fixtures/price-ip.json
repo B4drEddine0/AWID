@@ -1,0 +1,4 @@
+{"Items":[
+ {"type":"Consumption","productName":"IP Addresses","skuName":"Basic","meterName":"Basic IPv4 Static Public IP","unitOfMeasure":"1 Hour","retailPrice":0.0036},
+ {"type":"Consumption","productName":"IP Addresses","skuName":"Standard","meterName":"Standard IPv4 Static Public IP","unitOfMeasure":"1 Hour","retailPrice":0.005}
+]}

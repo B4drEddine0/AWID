@@ -1,0 +1,10 @@
+{
+  "Name": "AWID Backup Uploader",
+  "IsCustom": true,
+  "Description": "Create new blobs only: no read, overwrite, list or delete. For the Deploy VM's encrypted database and key-ring backups. (docs/deploy-operations.md, section 4)",
+  "Actions": [],
+  "NotActions": [],
+  "DataActions": ["Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action"],
+  "NotDataActions": [],
+  "AssignableScopes": ["__ASSIGNABLE_SCOPE__"]
+}

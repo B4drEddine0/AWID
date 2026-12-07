@@ -1,0 +1,6 @@
+{"Items":[
+ {"type":"Consumption","productName":"Virtual Machines BS Series Windows","skuName":"B2ms","meterName":"B2ms","unitOfMeasure":"1 Hour","retailPrice":0.1},
+ {"type":"Consumption","productName":"Virtual Machines BS Series","skuName":"B2ms Spot","meterName":"B2ms Spot","unitOfMeasure":"1 Hour","retailPrice":0.01},
+ {"type":"DevTestConsumption","productName":"Virtual Machines BS Series","skuName":"B2ms","meterName":"B2ms","unitOfMeasure":"1 Hour","retailPrice":0.02},
+ {"type":"Consumption","productName":"Virtual Machines BS Series","skuName":"B2ms","meterName":"B2ms","unitOfMeasure":"1 Hour","retailPrice":0.05}
+]}

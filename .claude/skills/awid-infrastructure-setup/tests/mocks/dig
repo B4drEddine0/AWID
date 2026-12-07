@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# A fake dig: every A record is 203.0.113.10 (documentation address), no AAAA.
+for a in "$@"; do [[ "$a" == AAAA ]] && exit 0; done
+echo "${MOCK_DIG_IP:-203.0.113.10}"

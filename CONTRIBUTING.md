@@ -47,6 +47,10 @@ Continuous integration (`.github/workflows/ci.yml`) runs on every pull request t
 
 All of them must pass before a pull request is merged.
 
+Changing a runbook in `docs/` or a host file in `deploy/` or `deploy-vm/`? Check that the Claude skill in
+`.claude/skills/awid-infrastructure-setup/` still agrees with it (its reference files name the runbooks they follow), and run its tests:
+`bash .claude/skills/awid-infrastructure-setup/tests/run-tests.sh` (no Azure needed).
+
 ## Pull requests
 
 1. Fork the repository, or create a branch if you have access, from an up-to-date `main`.

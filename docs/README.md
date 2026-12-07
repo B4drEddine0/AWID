@@ -27,6 +27,24 @@ Start with the [README](../README.md). The documents below are grouped by what t
 | [pricing-and-billing.md](pricing-and-billing.md), [paddle-sandbox.md](paddle-sandbox.md) | Plans and billing; Paddle sandbox only |
 | [admin-dashboard.md](admin-dashboard.md) | The administration dashboard |
 
+## Infrastructure with Claude
+
+The [`awid-infrastructure-setup`](../.claude/skills/awid-infrastructure-setup/SKILL.md) skill lets Claude Code set up and operate the
+infrastructure these runbooks describe, in your own Azure subscription. Open Claude Code in a clone of the repository and ask, for
+example, "set up AWID on Azure", "check my AWID installation", or "move AWID to another subscription" (or type
+`/awid-infrastructure-setup`). It:
+
+* discovers what already exists (`preflight.sh`, read-only) and reuses it;
+* shows a plan with estimated monthly list prices and a plan hash (`plan.sh`, read-only), and creates nothing until you approve that
+  exact plan (`provision.sh --apply --approve <hash>`; a dry run otherwise); it never deletes;
+* follows these runbooks for the hosts, DNS and TLS, the registry, backups and restores, and asks before every production change;
+* never handles secret values: you create them in your own terminal, and it checks only names, owners and modes (`secrets-audit.sh`);
+* verifies an installation from outside (`verify.sh`) and records one for a migration (`inventory.sh`, written outside the repository).
+
+Requirements: the Azure CLI (`az login`), bash, `curl`, `ssh-keygen`; `python3` for cost estimates. Configuration: copy
+`config.example.env` from the skill to a private folder. The scripts are tested with fake `az`, `curl` and `dig`
+(`bash .claude/skills/awid-infrastructure-setup/tests/run-tests.sh`, also run by `Awid.Tests/Release/InfrastructureSkillTests.cs`).
+
 ## Dated reports and design records
 
 These are snapshots written at the time. Each starts with a note saying so; they can disagree with the code or with each other where the project moved on, and the guides above are the current description.

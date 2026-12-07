@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# A fake curl: Azure Retail Prices answers from fixtures, and the AWID endpoints as $MOCK_CURL_MODE says (healthy | badcert | down).
+set -u
+args="$*"
+printf '%s\n' "$args" >> "${MOCK_LOG:-/dev/null}"
+fixtures="${MOCK_FIXTURES:?set by run-tests.sh}"
+if [[ "$args" == *prices.azure.com* ]]; then
+  case "$args" in
+    *Virtual\ Machines*) cat "$fixtures/price-vm.json" ;;
+    *IP\ Addresses*) cat "$fixtures/price-ip.json" ;;
+    *Container\ Registry*) cat "$fixtures/price-acr.json" ;;
+    *Managed\ Disks*) cat "$fixtures/price-disk.json" ;;
+    *) echo '{"Items":[]}' ;;
+  esac
+  exit 0
+fi
+mode="${MOCK_CURL_MODE:-healthy}"
+[[ "$mode" == "badcert" ]] && { echo "curl: (60) SSL certificate problem" >&2; exit 60; }
+[[ "$mode" == "down" ]] && { printf '000'; exit 7; }
+url=""; for a in "$@"; do [[ "$a" == https://* ]] && url="$a"; done
+writes_code=0; [[ "$args" == *"%{http_code}"* ]] && writes_code=1
+dumps_headers=0; [[ "$args" == *"-D -"* ]] && dumps_headers=1
+case "$url" in
+  https://awid-verify-*) if (( dumps_headers )); then printf 'HTTP/2 404\r\nx-awid-error: tunnel_not_found\r\n\r\n'; elif (( writes_code )); then printf '404'; fi ;;
+  */ready) printf '{"status":"Ready"}' ;;
+  *) (( writes_code )) && printf '200' ;;
+esac
+exit 0

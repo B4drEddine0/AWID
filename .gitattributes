@@ -33,3 +33,9 @@ deploy/imds-isolation/firewall/*.rules text eol=lf
 deploy/imds-isolation/*.service text eol=lf
 deploy/imds-isolation/*.conf text eol=lf
 deploy/imds-isolation/tests/Dockerfile.vm text eol=lf
+
+# The awid-infrastructure-setup skill: scripts, fakes and the configuration example are read by bash on Linux and macOS.
+.claude/skills/awid-infrastructure-setup/scripts/* text eol=lf
+.claude/skills/awid-infrastructure-setup/tests/* text eol=lf
+.claude/skills/awid-infrastructure-setup/tests/mocks/* text eol=lf
+.claude/skills/awid-infrastructure-setup/config.example.env text eol=lf

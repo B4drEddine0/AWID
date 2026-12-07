@@ -1,0 +1,13 @@
+{
+  "rules": [
+    {
+      "enabled": true,
+      "name": "awid-backup-retention",
+      "type": "Lifecycle",
+      "definition": {
+        "actions": { "baseBlob": { "delete": { "daysAfterModificationGreaterThan": __DAYS__ } } },
+        "filters": { "blobTypes": ["blockBlob"], "prefixMatch": ["__CONTAINER__/"] }
+      }
+    }
+  ]
+}
