@@ -85,8 +85,8 @@ public sealed class PlanGrandfatheringTests
     public async Task A_migrated_legacy_grant_keeps_its_old_limits_while_an_ordinary_grant_from_the_same_day_gets_the_revised_ones()
     {
         await using var stack = await GatewayDeployCompositionTests.Stack.StartAsync();
-        var (legacy, legacyId) = await stack.CreateUserAsync("legacy-grant@example.com", betaAccess: false);
-        var (ordinary, ordinaryId) = await stack.CreateUserAsync("ordinary-grant@example.com", betaAccess: false);
+        var (legacy, legacyId) = await stack.CreateUserAsync("legacy-grant@example.com", deployAccess: false);
+        var (ordinary, ordinaryId) = await stack.CreateUserAsync("ordinary-grant@example.com", deployAccess: false);
         using var _ = legacy;
         using var __ = ordinary;
         var sameDay = new DateTimeOffset(2026, 11, 20, 0, 0, 0, TimeSpan.Zero);   // both made long before the revision
@@ -117,7 +117,7 @@ public sealed class PlanGrandfatheringTests
     public async Task A_legacy_grant_ends_when_it_expires_and_its_running_deployments_are_not_touched()
     {
         await using var stack = await GatewayDeployCompositionTests.Stack.StartAsync();
-        var (user, userId) = await stack.CreateUserAsync("expiring-legacy@example.com", betaAccess: false);
+        var (user, userId) = await stack.CreateUserAsync("expiring-legacy@example.com", deployAccess: false);
         using var _ = user;
         var subscription = await SubscriptionAsync(stack, userId, "business", SubscriptionSources.Admin, new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero), legacy: true);
         Assert.Equal(("subscription", 15, 15, 1.0), await LimitsAsync(user));
@@ -151,7 +151,7 @@ public sealed class PlanGrandfatheringTests
     public async Task Buying_a_plan_next_to_a_legacy_grant_never_gives_less_than_the_legacy_grant()
     {
         await using var stack = await GatewayDeployCompositionTests.Stack.StartAsync();
-        var (user, userId) = await stack.CreateUserAsync("legacy-buys@example.com", betaAccess: false);
+        var (user, userId) = await stack.CreateUserAsync("legacy-buys@example.com", deployAccess: false);
         using var _ = user;
         await SubscriptionAsync(stack, userId, "pro", SubscriptionSources.Admin, new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), legacy: true);
         await SubscriptionAsync(stack, userId, "business", SubscriptionSources.Payment, DateTimeOffset.UtcNow.AddMinutes(-1), legacy: false);

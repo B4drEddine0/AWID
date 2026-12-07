@@ -116,7 +116,7 @@ public static class RegistryEndpoints
                 return Problem(http, StatusCodes.Status403Forbidden, "Please verify your email address before pushing images.", "EMAIL_NOT_VERIFIED");
 
             case RegistryIssueStatus.AccessRequired:
-                return Problem(http, StatusCodes.Status403Forbidden, "AWID Deploy access is not enabled for this account.", "DEPLOY_ACCESS_REQUIRED");
+                return Problem(http, StatusCodes.Status403Forbidden, "AWID Deploy needs an active Starter, Pro or Business subscription. Choose a plan in the dashboard (Plans and billing).", "DEPLOY_ACCESS_REQUIRED");
 
             case RegistryIssueStatus.ActiveCredential:
             {

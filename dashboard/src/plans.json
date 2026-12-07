@@ -4,15 +4,15 @@
     {
       "id": "free",
       "name": "Free",
-      "audience": "Learning, experiments and small personal apps",
+      "audience": "Tunnels, the dashboard and trying AWID; AWID Deploy needs a paid plan",
       "paid": false,
       "prices": { "USD": 0 },
-      "limits": { "maxActiveDeployments": 1, "maxSavedProjects": 2, "maxMemoryMb": 256, "maxCpuCores": 0.1, "maxDiskMb": 512, "maxCustomDomains": 0 },
+      "limits": { "maxActiveDeployments": 0, "maxSavedProjects": 0, "maxMemoryMb": 0, "maxCpuCores": 0, "maxDiskMb": 0, "maxCustomDomains": 0 },
       "support": "Documentation and community",
-      "logs": "Live logs of the running version (up to the last 5,000 lines); older output is not kept.",
-      "traffic": "Fair use, not metered; abusive traffic is suspended.",
-      "builds": "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.",
-      "customDomains": "Not included: every deployment gets its own https://<name>.awid.tech address."
+      "logs": "Not included: AWID Deploy needs a Starter, Pro or Business plan.",
+      "traffic": "Tunnels: fair use, not metered; abusive traffic is suspended.",
+      "builds": "Not included: AWID Deploy needs a Starter, Pro or Business plan.",
+      "customDomains": "Not included: custom domains are part of AWID Deploy, on paid plans."
     },
     {
       "id": "starter",

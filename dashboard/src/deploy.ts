@@ -301,9 +301,14 @@ export interface DeployErrorInfo {
 const genericTitles = new Set([
   "Bad Request", "Unauthorized", "Forbidden", "Not Found", "Not Acceptable", "Conflict", "Unsupported Media Type", "Unprocessable Entity",
   "An error occurred while processing your request.", "Internal Server Error", "Bad Gateway", "Service Unavailable", "Gateway Timeout", "Too Many Requests",
+  // The Deploy API's plan refusals: their detail already says it in full.
+  "Paid plan required", "Payment required",
 ]);
 
 /** The server's explanation: its detail alone when the title is a generic default, otherwise "title: detail". */
+/** Why Deploy is refused when the server's own words are not available. */
+export const noPlanText = "AWID Deploy needs an active Starter, Pro or Business plan. Choose one in Plans and billing.";
+
 function failureText(error: ApiError): string {
   if (!error.detail) return error.message;
   return genericTitles.has(error.message) ? error.detail : `${error.message}: ${error.detail}`;
@@ -335,7 +340,9 @@ export function describeDeployError(error: unknown, operation: DeployOperation):
   // Refusals that are about the account or the deployment, not about Deploy access: the server's own words say what to do.
   if (error.status === 403 && (error.message === "Account suspended" || error.message === "Stopped by an administrator")) return { message: failureText(error), problems: [], ambiguous: false };
   if (error.status === 401) return { message: "Your session has expired. Sign in again.", problems: [], ambiguous: false };
-  if (error.status === 403) return { message: "Deploy is not enabled for your account.", problems: [], ambiguous: false };
+  // The server says why in words the user can act on: no paid plan, or a renewal whose payment failed. Anything else (an older server's wording): the plain reason.
+  if (error.status === 403 && (error.message === "Paid plan required" || error.message === "Payment required")) return { message: failureText(error), problems: [], ambiguous: false };
+  if (error.status === 403) return { message: noPlanText, problems: [], ambiguous: false };
   if (error.status === 400) {
     const problems = Object.values(error.fieldErrors).flat();
     return { message: operation === "update" ? "The update was not applied. Correct the following and try again." : "The deployment was not created. Correct the following and try again.", problems: problems.length > 0 ? problems : [error.message], ambiguous: false };
@@ -362,7 +369,7 @@ export function describeLoadError(error: unknown, fallback: string): string {
   if (error.status === 504) return "The Deploy service did not answer in time. Try again shortly.";
   if (error.status === 502 || error.status === 503) return "The Deploy service is unavailable right now. Try again shortly.";
   if (error.status === 401) return "Your session has expired. Sign in again.";
-  if (error.status === 403) return "Deploy is not enabled for your account.";
+  if (error.status === 403) return noPlanText;
   return failureText(error);
 }
 

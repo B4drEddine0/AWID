@@ -72,10 +72,11 @@ public static class ControlPlaneSetup
         services.AddScoped<Admin.PlatformSettings>();      // the administrators' runtime switches (registrations, new deployments, the Free plan, plan availability)
         services.AddScoped<Admin.AdminAudit>();            // the append-only administrators' audit trail
         services.AddScoped<Admin.DeployAdminClient>();     // the Deploy API's administrator routes
-        // The Paddle SANDBOX provider when its three credentials are set (environment variables or user secrets, never a file) and the section is valid, never in Production.
-        // Otherwise no provider: checkouts are "coming soon".
+        // The Paddle provider when its three credentials are set (environment variables or user secrets, never a file) and the section is valid: the sandbox outside Production, live ONLY
+        // in Production with live credentials (PaddleCatalogOptions.Problem decides). Otherwise no provider: checkouts are "coming soon".
         var paddle = builder.Configuration.GetSection(Billing.PaddleCatalogOptions.SectionName).Get<Billing.PaddleCatalogOptions>() ?? new Billing.PaddleCatalogOptions();
-        if (paddle.HasCredentials && !builder.Environment.IsProduction() && paddle.Problem() is null)
+        var paddleDomain = builder.Configuration["Gateway:PublicDomain"];
+        if (paddle.HasCredentials && paddle.Problem(builder.Environment.IsProduction(), paddleDomain) is null)
         {
             services.AddHttpClient(Billing.Paddle.PaddleApi.HttpClientName, c =>
             {
@@ -97,11 +98,11 @@ public static class ControlPlaneSetup
             .SetHandlerLifetime(TimeSpan.FromHours(1));
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<Billing.ExchangeRateService>();
-        // The Paddle SANDBOX settings (no provider uses them yet). Anything but the sandbox, a Live credential, or any Paddle setting in Production stops the Gateway at startup.
+        // The Paddle settings. An invalid or mismatched section (a sandbox credential in Production, a live one anywhere else, a half-configured live section, a wrong prefix) stops the Gateway at startup.
         var isProduction = builder.Environment.IsProduction();
         services.AddOptions<Billing.PaddleCatalogOptions>().Bind(builder.Configuration.GetSection(Billing.PaddleCatalogOptions.SectionName))
-            .Validate(o => o.Problem(isProduction) is null,
-                $"{Billing.PaddleCatalogOptions.SectionName} is invalid: only the Paddle sandbox may be configured (never in Production), with sandbox credentials, a product id and one price id per paid plan.")
+            .Validate(o => o.Problem(isProduction, paddleDomain) is null,
+                $"{Billing.PaddleCatalogOptions.SectionName} is invalid: the sandbox is accepted outside Production and live only in Production, each with its own credentials, a product id and one price id per paid plan (see docs/paddle-live.md).")
             .ValidateOnStart();
         services.AddSingleton<IUsageSink>(sp => sp.GetRequiredService<UsageAggregator>());
         services.AddHostedService(sp => sp.GetRequiredService<UsageAggregator>());

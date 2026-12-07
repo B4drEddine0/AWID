@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./auth";
 import { BillingPage } from "./pages/BillingPage";
+import { taxNotice } from "./site/legal";
 import { PricingTable, bundledPlans } from "./site/Pricing";
 import { AdminLayout } from "./admin/AdminLayout";
 import { AdminDeploymentPage, AdminSettingsPage } from "./admin/AdminPages";
@@ -36,12 +37,16 @@ describe("the pricing table", () => {
     expect(cards.map((c) => c.querySelector(".pricing-amount")?.textContent)).toEqual(["$0", "$5", "$15", "$29"]);
     expect(within(cards[2]).getByText("2")).toBeTruthy();   // Pro: 2 running ...
     expect(within(cards[2]).getByText("5")).toBeTruthy();   // ... and 5 saved projects
-    expect(within(cards[0]).getByText(/0.1 CPU/)).toBeTruthy();   // Free: a tenth of a CPU per deployment
+    expect(within(cards[0]).getByText("No AWID Deploy")).toBeTruthy();   // Free: tunnels and the dashboard only
+    expect(within(cards[0]).queryByText(/CPU|running deployment/)).toBeNull();
+    expect(within(cards[1]).getByText(/custom domain, once the platform switches custom domains on/)).toBeTruthy();   // never advertised as live
     // Offered once the server says so (the bundled fallback offers no paid plan).
     expect((await within(cards[1]).findByRole("link", { name: "Choose Starter" }, slow)).getAttribute("href")).toBe("/register?plan=starter");
     expect(await within(cards[3]).findByText("Coming soon", {}, slow)).toBeTruthy();   // not offered (capacity) by the administrators' switch
     expect(screen.getByText(/Online payment is coming soon/)).toBeTruthy();
-    expect(screen.getByText(/Not included: every deployment gets its own/)).toBeTruthy();   // Free has no custom domains
+    expect(screen.getByText(/1 on Starter, 3 on Pro, 10 on Business/).textContent).toMatch(/switched on for the platform separately/);
+    expect(screen.getByText(/Running deployments keep running for 72 hours,\s+then are stopped, never deleted/)).toBeTruthy();
+    expect(screen.getByText(taxNotice)).toBeTruthy();   // the pricing and tax disclosure sits with the prices
   });
 
   it("shows dirhams only as an approximation next to the charged dollar price, with the rate's source and date", async () => {
@@ -85,6 +90,9 @@ describe("the billing page", () => {
     });
     render(<MemoryRouter><AuthProvider><BillingPage /></AuthProvider></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "Pro: coming soon" }, slow));
+    expect(screen.getByText(taxNotice)).toBeTruthy();   // the pricing table on this page carries the tax disclosure
+    expect(screen.getByRole("link", { name: "Terms and Conditions" }).getAttribute("href")).toBe("/terms");
+    expect(screen.getByRole("link", { name: "Refund and cancellation policy" }).getAttribute("href")).toBe("/refund-policy");
     expect(await screen.findByText(/no payment was taken and nothing was changed/, {}, slow)).toBeTruthy();
     expect(document.querySelector("input[autocomplete^='cc'], input[name*='card']")).toBeNull();
     const posted = spy.mock.calls.filter(([, init]) => init?.method === "POST");
@@ -102,10 +110,12 @@ describe("plan changes of a paid plan", () => {
       "POST /api/billing/plan": () => json(answer),
     });
     render(<MemoryRouter><AuthProvider><BillingPage /></AuthProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /accept the Terms and Conditions/ }, slow));   // a charged upgrade needs the acceptance (policy-acceptance.test.tsx)
     fireEvent.click(await screen.findByRole("button", { name: "Upgrade to Pro" }, slow));
     expect((await screen.findByText(/applies as soon as the payment provider confirms/, {}, slow)).closest(".banner-success, [class*='success']")).toBeTruthy();
 
     answer = { kind: "declined", message: "Your card was declined. Nothing was changed." };
+    fireEvent.click(screen.getByRole("checkbox", { name: /accept the Terms and Conditions/ }));   // each purchase is accepted on its own
     fireEvent.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
     expect((await screen.findByText("Your card was declined. Nothing was changed.", {}, slow)).closest("[class*='success']")).toBeNull();
   });

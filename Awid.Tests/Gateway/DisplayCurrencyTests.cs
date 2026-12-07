@@ -180,14 +180,19 @@ public sealed class PaddleCatalogTests
         Assert.Null(new PaddleCatalogOptions().Problem());   // absent: nothing configured
         Assert.Null(new PaddleCatalogOptions().Problem(production: true));
         Assert.Null(Valid().Problem());
-        Assert.Contains("Production", Valid().Problem(production: true));   // never in Production, not even the sandbox
+        Assert.Contains("Production", Valid().Problem(production: true));   // the sandbox is never accepted in Production
 
-        foreach (var environment in new[] { "live", "production", "Sandbox", "" })
+        foreach (var environment in new[] { "live", "Sandbox", "staging" })
         {
-            var live = Valid();
-            live.Environment = environment;
-            Assert.Contains("only the Paddle sandbox", live.Problem());
+            var wrong = Valid();
+            wrong.Environment = environment;
+            Assert.Contains("must be \"sandbox\" or \"production\"", wrong.Problem());
         }
+
+        // "production" names the LIVE environment: accepted only where the Gateway runs as Production, with live credentials (PaddleLiveModeTests has the whole matrix).
+        var live = Valid();
+        live.Environment = "production";
+        Assert.Contains("only in the Production environment", live.Problem());
 
         var missing = Valid();
         missing.Prices.Remove("business");
@@ -233,7 +238,7 @@ public sealed class PaddleCatalogTests
 
         var onlyKey = new PaddleCatalogOptions { ApiKey = sandbox.ApiKey };   // a credential alone still needs the whole sandbox section
         Assert.NotNull(onlyKey.Problem());
-        Assert.Equal("https://sandbox-api.paddle.com", PaddleCatalogOptions.ApiBaseUrl);
+        Assert.Equal("https://sandbox-api.paddle.com", sandbox.ApiBaseUrl);
     }
 
     [Fact]

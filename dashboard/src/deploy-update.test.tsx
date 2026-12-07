@@ -517,7 +517,7 @@ describe("Deployment page: updating a deployment", () => {
     gateway({ ...base(() => json(configured())), "GET /api/me/deploy": () => json(noAccess) });
     renderPage(path);
     fireEvent.click(await screen.findByRole("button", { name: /Update or redeploy/ }, slow));
-    expect(await screen.findByText(/Deploy is not enabled for your account, so its deployments cannot be updated/, {}, slow)).toBeTruthy();
+    expect(await screen.findByText(/AWID Deploy needs an active Starter, Pro or Business plan, so its deployments cannot be updated/, {}, slow)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Update deployment" })).toBeNull();
   });
 

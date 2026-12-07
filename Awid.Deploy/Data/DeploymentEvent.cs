@@ -51,6 +51,14 @@ public static class DeploymentEventTypes
     public const string Deleted = "deleted";
     public const string TakenDown = "taken_down";
 
+    /// <summary>
+    /// The owner's account no longer has an active paid plan (Starter, Pro or Business): the message gives the time after which the platform stops the deployment (never
+    /// deletes it). The open lapse of a deployment is its latest event of this type with no <see cref="AccessRestored"/> after it; it is what keeps the grace period across restarts.
+    /// </summary>
+    public const string AccessLapsed = "access_lapsed";
+    /// <summary>A paid plan is active again before or after the stop: nothing more happens because of the lapse (a deployment stopped for it can be started by its owner).</summary>
+    public const string AccessRestored = "access_restored";
+
     // Custom domains. The message names the host name, never a verification token.
     public const string DomainAdded = "domain_added";
     public const string DomainVerified = "domain_verified";
@@ -66,6 +74,7 @@ public static class DeploymentEventTypes
     public static readonly IReadOnlySet<string> Notable = new HashSet<string>(StringComparer.Ordinal)
     {
         CreateFailed, Updated, UpdateFailed, RolledBack, RestartFailed, Stopped, StopFailed, Started, StartFailed, Recovered, CrashLooping, Failed, TakenDown,
+        AccessLapsed, AccessRestored,
         DomainActivated, DomainDeactivated, DomainRemoved, DomainSuspended, DomainResumed,
     };
 

@@ -8,14 +8,13 @@ public sealed record PlatformSettingDefinition(string Key, string Kind, string D
 
 /// <summary>
 /// The platform switches administrators control from the administration dashboard. Stored in <c>platform_settings</c>; a key nobody has set has its default. Only the keys
-/// listed here exist (anything else is refused), and none of them can turn on something that is off in the deployment's configuration: registry issuance and BYOR are not here,
-/// and the free plan's switch only ADDS to <c>Gateway:DeployFreePreview:Enabled</c> (either one opens it; both default to off).
+/// listed here exist (anything else is refused), and none of them can turn on something that is off in the deployment's configuration: registry issuance and BYOR are not here.
+/// There is no switch that opens AWID Deploy to the Free plan: Deploy requires an active paid subscription (the former <c>deploy.free_plan.open</c> key is no longer read).
 /// </summary>
 public sealed class PlatformSettings(AwidDbContext db, TimeProvider clock)
 {
     public const string RegistrationsOpen = "registrations.open";
     public const string DeployCreationOpen = "deploy.creation.open";
-    public const string FreePlanOpen = "deploy.free_plan.open";
     public const string Announcement = "announcement";
 
     public static string PlanAvailable(string planId) => $"plans.{planId}.available";
@@ -24,8 +23,6 @@ public sealed class PlatformSettings(AwidDbContext db, TimeProvider clock)
     [
         new(RegistrationsOpen, "bool", "true", "New registrations", "When off, nobody can create a new account (existing accounts are not affected)."),
         new(DeployCreationOpen, "bool", "true", "New deployments", "When off, no new deployment can be created (existing ones keep running and can be updated, stopped and started)."),
-        new(FreePlanOpen, "bool", "false", "Free plan for every verified account",
-            "When on, every verified account without another plan gets the Free plan's limits. Off by default: then only accounts an administrator gave a plan (or beta access) can deploy."),
         // Paid plans are NOT offered by default: one can be turned on only once the Runtime's configured capacity holds one account at that plan's limits (CapacityGuard).
         .. Awid.Gateway.ControlPlane.PlanCatalog.All.Select(p => new PlatformSettingDefinition(PlanAvailable(p.Id), "bool", p.Paid ? "false" : "true", $"{p.Name} plan offered",
             $"When off, the {p.Name} plan is shown as \"coming soon\" on the pricing page and cannot be chosen (users who have it keep it). It can be turned on only when the Runtime's configured capacity holds one account at its limits.")),

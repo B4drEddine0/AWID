@@ -43,18 +43,21 @@ public sealed class DeploymentLifecycle(
     TimeProvider time,
     ILogger<DeploymentLifecycle> logger)
 {
-    public async Task<LifecycleResult> StopAsync(string deploymentId, Guid? ownerId, string actor, CancellationToken abandon)
+    /// <param name="stoppedBy">Who the stop is recorded as coming from (<see cref="Lifecycle"/>); default: the administrator for an administrator, the owner otherwise.</param>
+    /// <param name="reason">Why, in words, for the timeline (the platform's stops say why).</param>
+    public async Task<LifecycleResult> StopAsync(string deploymentId, Guid? ownerId, string actor, CancellationToken abandon, string? stoppedBy = null, string? reason = null)
     {
         if (!tracker.TryEnter(deploymentId)) return new LifecycleResult(LifecycleKind.Refused, LifecycleBeginOutcome.Busy);
         try
         {
-            var begin = await repo.TryBeginStopAsync(deploymentId, ownerId, actor == DeploymentActors.Admin ? Lifecycle.ByAdmin : Lifecycle.ByOwner, time.GetUtcNow(), CancellationToken.None);
+            var by = stoppedBy ?? (actor == DeploymentActors.Admin ? Lifecycle.ByAdmin : Lifecycle.ByOwner);
+            var begin = await repo.TryBeginStopAsync(deploymentId, ownerId, by, time.GetUtcNow(), CancellationToken.None);
             if (begin.Outcome == LifecycleBeginOutcome.AlreadyStopped) return new LifecycleResult(LifecycleKind.Stopped, Deployment: begin.Deployment);
             if (begin.Outcome != LifecycleBeginOutcome.Started) return new LifecycleResult(LifecycleKind.Refused, begin.Outcome, begin.Deployment);
 
             var row = begin.Deployment!;
             if (row.StopRequestedAt is null)
-                await history.RecordAsync(row, DeploymentEventTypes.StopRequested, actor, actor == DeploymentActors.Admin ? "An administrator stopped the deployment." : null);
+                await history.RecordAsync(row, DeploymentEventTypes.StopRequested, actor, reason ?? (actor == DeploymentActors.Admin ? "An administrator stopped the deployment." : null));
 
             return await SuspendAsync(row, actor, abandon);
         }

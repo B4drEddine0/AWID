@@ -1,0 +1,12 @@
+/* The public legal and contact pages, and the legal links shown in footers. Layout only: the content styles come from docs.css. */
+.legal { padding: var(--space-8) var(--space-6); }
+.legal .docs-article { margin: 0 auto; }
+.legal-verbatim { white-space: pre-line; }
+.legal-mor { padding-left: var(--space-4); border-left: 3px solid var(--border); }
+.legal-others { display: flex; flex-wrap: wrap; gap: var(--space-5); padding-top: var(--space-6); border-top: 1px solid var(--border); font-size: var(--text-sm); }
+.legal-links { display: flex; flex-wrap: wrap; gap: var(--space-4); font-size: var(--text-sm); }
+.legal-links a { color: var(--text-secondary); }
+.legal-links a:hover { color: var(--text-primary); }
+@media (max-width: 640px) { .legal { padding: var(--space-6) var(--space-4); } }
+.auth-legal { display: flex; justify-content: center; padding: var(--space-4); }
+.sidebar-legal { flex-direction: column; gap: var(--space-1); margin-top: var(--space-3); }

@@ -28,7 +28,7 @@ public sealed record DeployEntitlement(
     int MaxSavedProjects,
     int MaxCustomDomains);
 
-/// <summary><c>Access</c> says where the entitlement comes from: "beta", "subscription", "preview" or "none" (then <c>Deploy</c> is null).</summary>
+/// <summary><c>Access</c>: "subscription" (an active Starter, Pro or Business plan), "payment_due" (renewal failed: nothing is granted), "suspended" or "none"; <c>Deploy</c> is null unless "subscription".</summary>
 public sealed record EntitlementsResponse(
     string UserId,
     DeployEntitlement? Deploy,

@@ -2,9 +2,14 @@
 
 ## Plans (charged in US dollars)
 
+> **AWID Deploy is for paid plans only (2026-12-05).** Only an account with an ACTIVE subscription to Starter, Pro or Business (a verified payment, or an
+> administrator's grant of such a plan, grandfathered grants included) may create, start, restart, update or reconfigure deployments, or get a push credential. The Free
+> plan, the former beta allowlist, the former free preview, a pending checkout, a canceled or expired subscription and a **past-due** one (renewal payment failed) grant
+> nothing. See "Who may use AWID Deploy" below.
+
 | Plan | Price / month | For | Running deployments | Saved projects | Custom domains | Per deployment | Support |
 |---|---:|---|---:|---:|---:|---|---|
-| Free | $0 | learning, experiments, small personal apps | 1 | 2 | 0 | 256 MB, 0.1 vCPU, 512 MB disk | documentation and community |
+| Free | $0 | tunnels, the dashboard and trying AWID | 0 (no AWID Deploy) | 0 | 0 | - | documentation and community |
 | Starter | $5 | personal projects and small applications | 1 | 3 | 1 | 512 MB, 0.25 vCPU, 1 GB disk | email, best effort |
 | Pro | $15 | serious projects and small businesses | 2 | 5 | 3 | 512 MB, 0.25 vCPU, 1 GB disk | email, within 2 business days |
 | Business | $29 | growing applications and professional workloads | 3 | 10 | 10 | 512 MB, 0.5 vCPU, 2 GB disk | priority email, within 1 business day |
@@ -66,10 +71,12 @@ The Paddle **sandbox** catalog matches these prices. Its identifiers are not sec
 
 Free has no Paddle price. Each price is monthly, without a trial, for a quantity of exactly 1, and carries its plan id in `custom_data.awid_plan`.
 
-* **Sandbox only** (`PaddleCatalogOptions`): the Gateway refuses to start when `Billing:Paddle:Environment` is anything but `sandbox`, when the section is incomplete, when an
-  API key is not a sandbox key (`pdl_sdbx_apikey_…`; a `pdl_live_apikey_…` key is refused), when a client token is not a sandbox token (`test_…`; a `live_…` token is refused), and
-  when **any** `Billing:Paddle` setting is present in the Production environment (a sandbox provider in production would let anyone "pay" with a test card). The API host is fixed
-  to `https://sandbox-api.paddle.com`; it is not a setting. Validation messages never repeat a configured value. The production configuration has no `Billing:Paddle` section.
+* **Two environments, never mixed** (`PaddleCatalogOptions`): `Billing:Paddle:Environment` is `sandbox` (development, tests, staging) or `production` (live). The Gateway refuses to start
+  when the section is incomplete, when an API key or client token does not belong to the named environment (`pdl_sdbx_apikey_…`/`test_…` for the sandbox, `pdl_live_apikey_…`/`live_…`
+  for live), when a sandbox section is present in the Production environment (a sandbox provider in production would let anyone "pay" with a test card), and when a live section is
+  present anywhere but Production or without `LiveDomain` equal to the Gateway's public domain. The API host follows the environment (`sandbox-api.paddle.com` or `api.paddle.com`);
+  it is not a setting. Validation messages never repeat a configured value. Only the sandbox catalog is in a committed file (the development settings); the live one is configured
+  only on the production host ([paddle-live.md](paddle-live.md)).
 * **No secrets in files:** Paddle API keys, webhook secrets and client-side tokens are never committed; a test scans the configuration files and the dashboard sources for them.
 * **Credentials** (user secrets or environment variables on a development or staging Gateway, never in a file): `Billing:Paddle:ApiKey`, `Billing:Paddle:WebhookSecret` and
   `Billing:Paddle:ClientToken`, all three or none. Exact setup: [paddle-sandbox.md](paddle-sandbox.md).
@@ -130,9 +137,33 @@ This is enforced, not just documented:
   over the new limits keep running with the resources they were started with, stopped ones are kept, and a later start gets the new plan's ceilings. An upgrade opens the
   higher limits at once. An administrator's start is not bound by the plan (only by the platform's capacity).
 
+### Who may use AWID Deploy
+
+`DeployEntitlementResolver` is the one decision, used by the dashboard (`GET /api/me/deploy`), the Deploy API (`GET /api/internal/users/{id}/entitlements`) and the push
+credential issuer, so they cannot disagree. First match wins:
+
+| Account | `access` | Deploy |
+|---|---|---|
+| Suspended by an administrator | `suspended` | nothing |
+| An active Starter, Pro or Business subscription (paid, or an administrator's grant) inside its period | `subscription` | the plan's limits |
+| A paid subscription whose renewal payment failed (`past_due`), and no active one | `payment_due` | nothing: treated as inactive |
+| Anything else: Free, an administrator's grant of Free, a pending checkout, a canceled or expired subscription, the former beta allowlist | `none` | nothing |
+
+Refusals say why: the Deploy API answers 403 "Paid plan required" (or "Payment required" for `payment_due`), the push credential endpoint `DEPLOY_ACCESS_REQUIRED`.
+
+**Running deployments of an account without an active paid plan** are not left running for ever. The Deploy API's `EligibilityEnforcer` checks the accounts that have
+running deployments every 10 minutes: on a clear "no paid plan" (`none` or `payment_due`) it writes an `access_lapsed` event on each running deployment's timeline with the
+time it will be stopped, and once **72 hours** have passed since that event it stops the deployment as the platform (`stopped_by = billing`): never deleted, its
+configuration, environment variables, address and history kept. A paid plan that is active again before the deadline closes the lapse (`access_restored`) and nothing is
+stopped; after a stop the owner starts the deployment again once a paid plan is active (unlike an administrator's stop). A Core that cannot be asked, a suspension (the
+administrators' own procedure) or an unknown answer stops nothing. The grace period is measured from the append-only timeline event, so restarting the Deploy API never
+shortens it. Configuration (`/etc/awid/deploy-api.env`): `Deploy__Eligibility__Enabled` (default `true`), `Deploy__Eligibility__GracePeriod` (default `3.00:00:00`),
+`Deploy__Eligibility__Interval` (default `00:10:00`). Custom domains of such an account are suspended (`plan_lapsed`) by the domain monitor, as before.
+
 ### Compatibility with existing users
 
-* Beta users keep exactly their limits: 2 deployments that may all run, 256 MB, 0.5 vCPU, 512 MB disk (`DeployEntitlementResolver.BetaLimits`).
+* **Former beta users** no longer have Deploy access unless an administrator grants them a paid plan: the allowlist rows are kept but grant nothing. Their running
+  deployments follow the rule above (stopped after 72 hours, never deleted).
 * **Grandfathering (2026-12-01 revision), for legacy customers only.** A subscription that existed **before plans did** keeps what its plan granted before the revision
   (`PlanCatalog.LegacyLimits`: Starter 3, Pro 6, Business 15 deployments that may all run, at 0.5 / 1 / 1 vCPU and 1 / 2 / 2 GB) until it ends or is replaced.
   * **Identification is explicit**, never by date: the migration `MarkLegacyPlanGrants` sets `subscriptions.legacy_entitlement` ONCE, on the rows that
@@ -147,15 +178,18 @@ This is enforced, not just documented:
     gave. For the current plans, which grow in every limit, this is simply "the highest plan wins".
   * Before the upgrade, `SELECT id, user_id, plan, starts_at, ends_at, external_ref FROM subscriptions` lists the rows that will be marked; after it,
     `... WHERE legacy_entitlement` shows exactly those.
-* The Free plan (the free preview) moves from 2 deployments at 0.5 vCPU to 1 running and 2 saved at 0.1 vCPU. It is off by default in production, so no account is expected to
-  hold it; if one does, its running deployments keep running and only new creations and starts follow the new numbers.
-* The Free plan stays **off by default** (`DEPLOY_FREE_PREVIEW_ENABLED` and the administrators' switch are both off).
+* **The Free plan has no AWID Deploy** (all its Deploy limits are 0). The former free preview is gone: `DEPLOY_FREE_PREVIEW_ENABLED` is still read so that an existing
+  `deploy/.env` keeps working, but it grants nothing (the gateway logs a warning when it is set to true), and the administrators' switch `deploy.free_plan.open` no longer exists
+  (a stored value is ignored).
 * Paid plans are **not offered** by default (see Capacity). Administrators can still grant any plan to a person (with a capacity warning when it does not fit).
 
-## Payments (Paddle, sandbox only)
+## Payments (Paddle)
 
-Paid plans are charged through **Paddle Billing, sandbox only** (`PaddlePaymentProvider`), used when its three credentials are configured outside Production; otherwise there is
-no provider and paid plans are "coming soon". Setup, credentials, webhook events and the local end-to-end test: **[paddle-sandbox.md](paddle-sandbox.md)**. Payment details are
+> **Taxes:** prices are in US dollars and applicable taxes may be calculated at checkout, based on the customer's location (Paddle, as Merchant of Record, calculates them; the prices are created with tax mode `location`). That sentence (`taxNotice` in `dashboard/src/site/legal.ts`) is shown with the prices on the pricing section, on the billing page and on the payment page, and in the Terms and the Refund policy. The legal pages are described in [legal-pages.md](legal-pages.md).
+
+Paid plans are charged through **Paddle Billing** (`PaddlePaymentProvider`), used only when its three credentials are configured and the section is valid; otherwise there is no
+provider and paid plans are "coming soon". **Today only the sandbox is in use; live support is built and tested but not enabled.** Setup, credentials, webhook events and the local
+end-to-end test in the sandbox: **[paddle-sandbox.md](paddle-sandbox.md)**; going live: **[paddle-live.md](paddle-live.md)**. Payment details are
 only ever typed into Paddle's checkout, and no paid plan is activated without a **verified** event from Paddle. What exists:
 
 * **Data model** (migration `AddAdministrationAndBilling`): `subscriptions` gains `status` (`pending`, `active`, `past_due`, `cancelled`, `expired`), `source` (`admin`,
@@ -168,7 +202,8 @@ only ever typed into Paddle's checkout, and no paid plan is activated without a 
   id, with its outcome (`applied`, `ignored`, `rejected`, `problem`), ids and amounts (never a payment detail), and whether an administrator resolved it. `subscriptions` gains
   `provider_customer_ref` (the Paddle customer every event must be for), `provider_event_at` (the latest applied event, against out-of-order delivery) and `status_reason`
   (`refunded`, `chargeback`, `duplicate`: ended by AWID, so cancelled at the provider too).
-* **Entitlements** count only `active` and `past_due` subscriptions inside their period. A `pending` subscription (a checkout whose payment was not verified) grants nothing.
+* **Entitlements:** AWID Deploy counts only `active` subscriptions to a paid plan inside their period; `past_due` is reported as `payment_due` and grants nothing (see "Who
+  may use AWID Deploy"). A `pending` subscription (a checkout whose payment was not verified) grants nothing. The billing view still shows a past-due subscription's plan.
 * **`IPaymentProvider`** (`Awid.Gateway/Billing/PaymentProvider.cs`): `CreateCheckoutAsync` (a FIRST paid plan, hosted checkout: the provider collects payment details on its
   own pages), `CancelCheckoutAsync` (make an unpaid checkout unpayable), `ChangePlanAsync` (change the plan of the EXISTING provider subscription: `Immediately` for an upgrade,
   charged now and applied only if that charge succeeds; `NextPeriod` for a downgrade; it also removes a cancellation scheduled for the period end), `VerifyWebhookAsync` (verify
@@ -184,14 +219,15 @@ only ever typed into Paddle's checkout, and no paid plan is activated without a 
     applies when the provider reports a verified `plan_changed` (or `declined`: nothing changed). A **downgrade** is scheduled: the provider bills the new price from the next
     renewal, AWID keeps the paid plan until then, and the renewal payment at the new price applies it (with its own paid invoice). **Free** stops the renewal (access continues
     to the end of the paid period). Choosing the current plan again withdraws a scheduled change.
-  * **Failed renewal:** `past_due`, access continues until the end of the paid period while the provider retries; only Free can be chosen until the payment method works.
+  * **Failed renewal:** `past_due` while the provider retries. AWID Deploy treats it as inactive at once (nothing can be created, started or changed; running deployments are
+    stopped after 72 hours, never deleted); a successful retry makes it `active` again and Deploy access comes back by itself. Only Free can be chosen until the payment method works.
   * **Cancellation** (`subscription_cancelled`): no renewal; access continues until the end of what was paid for, or ends now when the provider says it is effective now.
     **Full refund**: access ends now.
   * **Several subscriptions at once** (an administrator's grant and a paid plan): the **highest plan** wins, for the entitlement and for the billing page. (Before, the one ending
     last won, so a 100-year grant hid a paid plan.)
   * **Plan availability** (the administrators' capacity switch) limits only moving UP to a plan: moving down, or stopping the renewal (Free), is always possible.
   * An hourly pass marks ended paid subscriptions `expired`.
-* **Endpoints**: `GET /api/billing` (with an unpaid `pendingCheckout`), `POST /api/billing/plan`, `GET /api/billing/checkout-config` (signed in: the public values the checkout
+* **Endpoints**: `GET /api/billing` (with an unpaid `pendingCheckout`), `POST /api/billing/plan` (body `{ plan, acceptedPolicyVersion }`; a purchase is refused with 400 unless `acceptedPolicyVersion` is exactly the current Terms and Refund policy version, and each accepted purchase is recorded in `policy_acceptances`: see [legal-pages.md](legal-pages.md)), `GET /api/billing/checkout-config` (signed in: the public values the checkout
   page needs), `POST /api/billing/webhooks/paddle` (verified on its raw body; 404 without a provider), `GET /api/admin/logs?source=billing[&attention=true]` and
   `POST /api/admin/billing/events/{id}/resolve` (administrators).
 * **Dashboard**: `/dashboard/billing` shows the plan, subscription, invoices and the plans; paid plans say "coming soon". The landing page's pricing section leads visitors to

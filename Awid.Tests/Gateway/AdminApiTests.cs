@@ -278,10 +278,11 @@ public sealed class AdminApiTests
         deployApp.Runtime.Diagnostics = null;
         Assert.Equal(HttpStatusCode.Conflict, (await OfferAsync("plans.starter.available")).StatusCode);
 
-        // The earlier proposal (2026-11-17: 4 tenants, 1 vCPU): one account at its RUNNING limit fits for Free (1 x 0.1 vCPU), Starter (1 x 0.25) and Pro (2 x 0.25);
-        // Business (3 x 0.5 = 1.5 vCPU) does not. Saved (stopped) projects take nothing: their containers are removed.
+        // The earlier proposal (2026-11-17: 4 tenants, 1 vCPU): one account at its RUNNING limit fits for Starter (1 x 0.25) and Pro (2 x 0.25);
+        // Business (3 x 0.5 = 1.5 vCPU) does not. Saved (stopped) projects take nothing: their containers are removed. (The Free plan has no Deploy to fit, and the switch
+        // that once opened Deploy to it no longer exists.)
         deployApp.Runtime.Diagnostics = Diagnostics(tenants: 4, cpu: 1, disk: 61_440);
-        Assert.Equal(HttpStatusCode.OK, (await OfferAsync("deploy.free_plan.open")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await OfferAsync("deploy.free_plan.open")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await OfferAsync("plans.starter.available")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await OfferAsync("plans.pro.available")).StatusCode);
         var business = await OfferAsync("plans.business.available");
@@ -312,7 +313,7 @@ public sealed class AdminApiTests
     }
 
     [PostgresFact]
-    public async Task Platform_switches_close_registrations_and_open_the_free_plan_and_unknown_keys_are_refused()
+    public async Task Platform_switches_close_registrations_post_announcements_and_unknown_keys_including_the_old_free_plan_switch_are_refused()
     {
         await using var deployApp = DeployApp.Start();
         deployApp.Runtime.Diagnostics = Diagnostics();
@@ -329,9 +330,9 @@ public sealed class AdminApiTests
         using var register = await host.CreateClient().Http.PostAsJsonAsync("/api/auth/register", new { email = "late@example.com", password = Password });
         Assert.Equal(HttpStatusCode.ServiceUnavailable, register.StatusCode);
 
-        await JsonAsync(await admin.Http.PutAsJsonAsync("/api/admin/settings/deploy.free_plan.open", new { value = "true", reason = "launch" }));
-        var deploy = await JsonAsync(await user.Http.GetAsync("/api/me/deploy"));
-        Assert.Equal(("preview", "free"), (deploy.GetProperty("access").GetString(), deploy.GetProperty("plan").GetString()));
+        // AWID Deploy requires a paid plan: there is no switch that opens it to the Free plan any more.
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.Http.PutAsJsonAsync("/api/admin/settings/deploy.free_plan.open", new { value = "true", reason = "launch" })).StatusCode);
+        Assert.Equal("none", (await JsonAsync(await user.Http.GetAsync("/api/me/deploy"))).GetProperty("access").GetString());
 
         await JsonAsync(await admin.Http.PutAsJsonAsync("/api/admin/settings/announcement", new { value = "Maintenance tonight 22:00", reason = "ops" }));
         Assert.Equal("Maintenance tonight 22:00", (await JsonAsync(await user.Http.GetAsync("/api/me"))).GetProperty("announcement").GetString());

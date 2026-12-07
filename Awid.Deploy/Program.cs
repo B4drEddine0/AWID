@@ -47,6 +47,9 @@ builder.Services.AddHostedService<DomainMonitor>();
 builder.Services.AddHostedService<ReconciliationService>();
 builder.Services.AddHostedService<DeletionRetryService>();
 builder.Services.AddHostedService<UsageReporter>();
+// AWID Deploy requires an active paid plan: running deployments of an account without one are stopped (never deleted) after Deploy:Eligibility:GracePeriod.
+builder.Services.AddSingleton<EligibilityEnforcer>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<EligibilityEnforcer>());
 
 // ---- HTTP clients --------------------------------------------------------------------
 

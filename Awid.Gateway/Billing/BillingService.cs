@@ -43,7 +43,11 @@ public sealed class BillingService(AwidDbContext db, IPaymentProvider provider, 
     public async Task<Subscription?> CurrentAsync(Guid userId, CancellationToken ct) =>
         Highest(await Granting(clock.GetUtcNow()).AsNoTracking().Where(s => s.UserId == userId).ToListAsync(ct));
 
-    public async Task<PlanChangeResult> RequestPlanChangeAsync(Guid userId, string email, string? planId, string returnUrl, CancellationToken ct)
+    /// <summary>
+    /// <paramref name="acceptedPolicyVersion"/> is what the customer accepted (the Terms and the Refund policy). A PURCHASE (a first paid plan, or a charged upgrade) is refused unless it is
+    /// exactly <see cref="BillingPolicy.Version"/>: nothing is created, no checkout is opened and nothing is charged. The acceptance is recorded with the server's time.
+    /// </summary>
+    public async Task<PlanChangeResult> RequestPlanChangeAsync(Guid userId, string email, string? planId, string? acceptedPolicyVersion, string returnUrl, CancellationToken ct)
     {
         var plan = PlanCatalog.Find(planId);
         if (plan is null) return new PlanChangeResult("invalid", "Unknown plan.");
@@ -54,7 +58,7 @@ public sealed class BillingService(AwidDbContext db, IPaymentProvider provider, 
         var now = clock.GetUtcNow();
         var granting = await Granting(now).Where(s => s.UserId == userId).ToListAsync(ct);   // tracked: a paid one may change below
         var paid = Highest(granting.Where(s => s.Source == SubscriptionSources.Payment));
-        if (paid is not null) return await ChangePaidPlanAsync(paid, plan, offered ? null : unavailable, now, ct);
+        if (paid is not null) return await ChangePaidPlanAsync(paid, plan, offered ? null : unavailable, acceptedPolicyVersion, now, ct);
 
         // No paid plan: the current plan is an administrator's grant, or Free.
         var current = Highest(granting);
@@ -72,6 +76,9 @@ public sealed class BillingService(AwidDbContext db, IPaymentProvider provider, 
         if (!provider.IsAvailable)
             return new PlanChangeResult("coming_soon", $"Online payment is coming soon. The {plan.Name} plan cannot be bought yet; no payment was taken and nothing was changed.");
 
+        // Before anything is created, replaced or sent to the provider: no acceptance, no checkout.
+        if (AcceptanceRequired(acceptedPolicyVersion) is { } notAccepted) return notAccepted;
+
         await ReplaceUnpaidCheckoutsAsync(userId, now, ct);
 
         var subscription = new Subscription
@@ -86,6 +93,7 @@ public sealed class BillingService(AwidDbContext db, IPaymentProvider provider, 
         };
         db.Subscriptions.Add(subscription);
         db.Invoices.Add(invoice);
+        db.PolicyAcceptances.Add(NewAcceptance(userId, BillingPolicy.CheckoutAction, plan.Id, subscription.Id, now));   // saved with the pending subscription: one cannot exist without the other
         await db.SaveChangesAsync(ct);
 
         var session = await provider.CreateCheckoutAsync(new CheckoutRequest(userId, email, plan.Id, newPrice, PlanCatalog.ChargeCurrency, subscription.Id, invoice.Id, returnUrl, returnUrl), ct);
@@ -99,7 +107,7 @@ public sealed class BillingService(AwidDbContext db, IPaymentProvider provider, 
     /// The user already pays (<paramref name="paid"/>): the plan changes on the SAME provider subscription. An upgrade is charged now (prorated) and applied when the provider
     /// confirms it; a downgrade, or Free, takes effect at the end of the period already paid for.
     /// </summary>
-    private async Task<PlanChangeResult> ChangePaidPlanAsync(Subscription paid, PlanDefinition plan, PlanChangeResult? notOffered, DateTimeOffset now, CancellationToken ct)
+    private async Task<PlanChangeResult> ChangePaidPlanAsync(Subscription paid, PlanDefinition plan, PlanChangeResult? notOffered, string? acceptedPolicyVersion, DateTimeOffset now, CancellationToken ct)
     {
         var paidPlan = PlanCatalog.Find(paid.Plan);
         // A failed renewal: stopping the renewal (Free) is always possible, any other change waits until the payment method works again.
@@ -125,6 +133,10 @@ public sealed class BillingService(AwidDbContext db, IPaymentProvider provider, 
         if (newPrice > currentPrice)
         {
             if (notOffered is not null) return notOffered;
+            // The upgrade is charged now: it is a purchase and needs the acceptance, recorded BEFORE the provider is asked.
+            if (AcceptanceRequired(acceptedPolicyVersion) is { } notAccepted) return notAccepted;
+            db.PolicyAcceptances.Add(NewAcceptance(paid.UserId, BillingPolicy.UpgradeAction, plan.Id, paid.Id, now));
+            await db.SaveChangesAsync(ct);
             var upgrade = await provider.ChangePlanAsync(new ProviderPlanChange(reference, plan.Id, newPrice, PlanCatalog.ChargeCurrency, PlanChangeTiming.Immediately), ct);
             if (!upgrade.Accepted) return Declined(upgrade);
             paid.ScheduledPlan = null;   // an upgrade replaces a scheduled downgrade
@@ -148,6 +160,18 @@ public sealed class BillingService(AwidDbContext db, IPaymentProvider provider, 
         await db.SaveChangesAsync(ct);
         return new PlanChangeResult("scheduled", $"Your plan changes to {plan.Name} on {paid.EndsAt:yyyy-MM-dd}, at the end of the period you paid for.");
     }
+
+    /// <summary>Null when the customer accepted the CURRENT version of the Terms and the Refund policy; otherwise the refusal (exact, ordinal comparison: nothing is guessed or defaulted).</summary>
+    private static PlanChangeResult? AcceptanceRequired(string? acceptedPolicyVersion) =>
+        string.Equals(acceptedPolicyVersion, BillingPolicy.Version, StringComparison.Ordinal) ? null
+            : new PlanChangeResult("acceptance_required", acceptedPolicyVersion is null
+                ? "Accept the Terms and Conditions and the Refund and cancellation policy before you pay. Nothing was changed and nothing was charged."
+                : "The Terms and Conditions or the Refund and cancellation policy changed. Reload the page, read them and accept the current version before you pay. Nothing was changed and nothing was charged.");
+
+    private PolicyAcceptance NewAcceptance(Guid userId, string action, string plan, Guid subscriptionId, DateTimeOffset now) => new()
+    {
+        Id = Guid.CreateVersion7(), UserId = userId, PolicyVersion = BillingPolicy.Version, Documents = BillingPolicy.Documents, Action = action, Plan = plan, SubscriptionId = subscriptionId, AcceptedAt = now,
+    };
 
     private static PlanChangeResult Declined(ProviderPlanChangeResult result) =>
         new("declined", result.Message ?? "The payment provider refused the change. Nothing was changed and nothing was charged.");

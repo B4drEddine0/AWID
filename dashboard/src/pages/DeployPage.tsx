@@ -95,7 +95,7 @@ export function DeployPage() {
 
   const limits = data?.status;
   const suspended = limits?.access === "suspended";
-  const noAccess = limits?.access === "none" || suspended;
+  const noAccess = limits?.access === "none" || limits?.access === "payment_due" || suspended;   // only an active paid plan ("subscription") grants Deploy
 
   return (
     <>
@@ -118,15 +118,24 @@ export function DeployPage() {
             </WarningBanner>
           )}
 
-          {noAccess && !suspended && (deployments.length === 0 ? (
+          {noAccess && !suspended && limits?.access === "payment_due" && (
+            <WarningBanner>
+              <strong>The last payment for your plan did not go through.</strong> AWID Deploy is paused for your account: nothing can be created, started, restarted or changed until
+              it is paid. Running deployments are stopped after 72 hours, never deleted. <Link to="/dashboard/billing">Update your payment method in Plans and billing</Link>; access comes back
+              by itself once the payment is confirmed.
+            </WarningBanner>
+          )}
+
+          {noAccess && !suspended && limits?.access !== "payment_due" && (deployments.length === 0 ? (
             <Card>
-              <Empty title="Deploy is not enabled for your account yet">
-                Choose a plan to start deploying: <Link to="/dashboard/billing">see the plans</Link>. During the launch, plans are activated by the AWID team.
+              <Empty title="AWID Deploy needs a paid plan">
+                Running apps on AWID is part of the Starter, Pro and Business plans; the Free plan covers tunnels and the dashboard. <Link to="/dashboard/billing">Choose a plan</Link>.
               </Empty>
             </Card>
           ) : (
             <WarningBanner>
-              Deploy is not enabled for your account, so you cannot create new deployments. Your existing deployments are listed below, and you can still open, review and delete them.
+              Your account has no active Starter, Pro or Business plan, so deployments cannot be created, started, restarted or changed. Running deployments are stopped 72 hours after
+              the plan ended, never deleted; you can still open, review, stop and delete them. <Link to="/dashboard/billing">Choose a plan</Link> to run them again.
             </WarningBanner>
           ))}
 

@@ -66,7 +66,7 @@ public sealed class RegistryEndpointsTests
             var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
             var user = await db.Users.SingleAsync(u => u.Email == email);
             if (deploy)
-                db.BetaEntitlements.Add(new BetaEntitlement { Id = Guid.NewGuid(), UserId = user.Id, Product = "deploy", GrantedAt = DateTimeOffset.UtcNow });
+                db.Subscriptions.Add(DeployAccess.PaidPlan(user.Id));   // Deploy requires an active paid plan
             var token = await scope.ServiceProvider.GetRequiredService<AccessTokenService>().CreateAsync(user.Id, "registry test", DateTimeOffset.UtcNow.AddDays(1), null, CancellationToken.None);
             await db.SaveChangesAsync();
             return new TestUser(user.Id, email, client, token!.Secret);
@@ -200,11 +200,13 @@ public sealed class RegistryEndpointsTests
     }
 
     [PostgresFact]
-    public async Task A_revoked_beta_entitlement_is_refused_too()
+    public async Task A_lapsed_or_unpaid_subscription_is_refused_too()
     {
         await using var f = await Fixture.StartAsync();
         var alice = await f.UserAsync("alice");
-        await f.DbAsync(db => db.BetaEntitlements.Where(b => b.UserId == alice.Id).ExecuteUpdateAsync(s => s.SetProperty(b => b.RevokedAt, DateTimeOffset.UtcNow)));
+        await f.DbAsync(db => db.Subscriptions.Where(s => s.UserId == alice.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SubscriptionStatuses.PastDue)));
+        Assert.Equal("DEPLOY_ACCESS_REQUIRED", await Code(await Issue(alice.Client.Http)));   // a failed renewal: no new image either
+        await f.DbAsync(db => db.Subscriptions.Where(s => s.UserId == alice.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SubscriptionStatuses.Expired)));
 
         var response = await Issue(alice.Client.Http);
 
@@ -552,7 +554,7 @@ public sealed class RegistryEndpointsTests
         Assert.Equal("awiddeploy.azurecr.io", idle.GetProperty("registry").GetString());
         Assert.Equal(alice.Id.ToString("D"), idle.GetProperty("namespace").GetString());
         Assert.Equal(30, idle.GetProperty("credentialLifetimeMinutes").GetInt32());
-        Assert.Equal("beta", idle.GetProperty("access").GetString());
+        Assert.Equal("subscription", idle.GetProperty("access").GetString());
         Assert.False(idle.GetProperty("paused").GetBoolean());
         Assert.Equal(JsonValueKind.Null, idle.GetProperty("activeCredential").ValueKind);
         Assert.Equal(6, idle.GetProperty("issuance").GetProperty("limitPerHour").GetInt32());

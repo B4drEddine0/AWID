@@ -168,17 +168,17 @@ public sealed class DeployGatewayConfigTests
     }
 
     [Fact]
-    public void No_environment_example_turns_the_free_preview_on_and_the_docs_say_it_is_off_by_default()
+    public void No_environment_example_turns_the_former_free_preview_on_and_the_docs_say_it_is_ignored()
     {
         foreach (var file in new[] { "deploy/.env.example", "deploy/.env.staging.example", "deploy-vm/.env.example" })
             Assert.DoesNotMatch(@"(?m)^\s*#?\s*DEPLOY_FREE_PREVIEW_ENABLED=\s*true", Read(file));   // not even as a commented-out suggestion
 
-        Assert.Matches(@"(?m)^# DEPLOY_FREE_PREVIEW_ENABLED=false\b", Read("deploy/.env.example"));   // documented, with its default
+        Assert.Matches(@"(?m)^# DEPLOY_FREE_PREVIEW_ENABLED is obsolete and ignored\b", Read("deploy/.env.example"));   // documented as obsolete
 
         var doc = Read("docs/deployment.md");
         Assert.Contains("Gateway__DeployFreePreview__Enabled", doc);
-        Assert.Contains("It is **off by default**", doc);
-        Assert.Contains("no beta entitlement row for Deploy at all", doc);       // the revoked-row rule is documented
+        Assert.Contains("**obsolete and ignored**", doc);
+        Assert.Contains("### Who may use AWID Deploy", doc);                      // the paid-only rule is documented
     }
 
     [Fact]

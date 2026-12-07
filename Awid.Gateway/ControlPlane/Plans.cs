@@ -50,15 +50,18 @@ public static class PlanCatalog
 
     private const string LogsPolicy = "Live logs of the running version (up to the last 5,000 lines); older output is not kept.";
     private const string BuildsPolicy = "Images are built on your machine with the AWID CLI; up to 5 creations and 5 updates, restarts or starts per minute.";
-    private const string NoCustomDomains = "Not included: every deployment gets its own https://<name>.awid.tech address.";
+    private const string NoDeploy = "Not included: AWID Deploy needs a Starter, Pro or Business plan.";
+    private const string NoDeployDomains = "Not included: custom domains are part of AWID Deploy, on paid plans.";
     private static string CustomDomains(int n) => $"{(n == 1 ? "1 custom domain" : $"Up to {n} custom domains")} (your own name, such as app.example.com or example.com) with automatic HTTPS, besides https://<name>.awid.tech.";
 
     public static readonly IReadOnlyList<PlanDefinition> All =
     [
-        new(Free, "Free", "Learning, experiments and small personal apps",
+        // The Free plan is the account, the dashboard and AWID Tunnel. It does NOT include AWID Deploy (2026-12-05): every Deploy limit is zero, and the entitlement resolver
+        // never grants Deploy for it (DeployEntitlementResolver: Deploy requires an active Starter, Pro or Business subscription).
+        new(Free, "Free", "Tunnels, the dashboard and trying AWID; AWID Deploy needs a paid plan",
             [new PlanPrice(ChargeCurrency, 0)],
-            new DeployLimits(MaxActiveDeployments: 1, MaxSavedProjects: 2, MaxMemoryMb: 256, MaxCpuCores: 0.1, MaxDiskMb: 512, MaxCustomDomains: 0),
-            new PlanPolicies("Documentation and community", LogsPolicy, "Fair use, not metered; abusive traffic is suspended.", BuildsPolicy, NoCustomDomains),
+            new DeployLimits(MaxActiveDeployments: 0, MaxSavedProjects: 0, MaxMemoryMb: 0, MaxCpuCores: 0, MaxDiskMb: 0, MaxCustomDomains: 0),
+            new PlanPolicies("Documentation and community", NoDeploy, "Tunnels: fair use, not metered; abusive traffic is suspended.", NoDeploy, NoDeployDomains),
             Paid: false),
         new(Starter, "Starter", "Personal projects and small applications",
             [new PlanPrice(ChargeCurrency, 500)],

@@ -67,7 +67,6 @@ Stored in `platform_settings`; a key nobody has set has its default. Only these 
 |---|---|---|
 | `registrations.open` | `true` | Off: nobody can create a new account (503); existing accounts are not affected. |
 | `deploy.creation.open` | `true` | Off: no new deployment can be created (503 from the Gateway); existing ones keep running and can be updated, stopped and started. |
-| `deploy.free_plan.open` | `false` | On: every verified account without another plan gets the Free plan. Either this or `DEPLOY_FREE_PREVIEW_ENABLED` opens it. Subject to the same capacity check as the Free plan. |
 | `plans.<id>.available` | `true` for Free, `false` for paid plans | Off: the plan is shown as "coming soon" on the pricing page and cannot be chosen; users who have it keep it. **On only when the Runtime's configured capacity holds one account at the plan's limits** (otherwise 409, audited as failed; see `docs/pricing-and-billing.md`, "Capacity"). |
 | `announcement` | empty | A short message shown at the top of every user's dashboard. |
 

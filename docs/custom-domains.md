@@ -7,6 +7,11 @@ default; a custom domain is an extra name for the same deployment.
 Custom domains are **off on the platform until an operator enables them** (see [Operations](#operations)). Until then the dashboard
 and `awid deploy domains list` say "not available on this platform yet".
 
+**Status (2026-12-05):** implemented and tested in this repository; **not switched on for the hosted platform** as far as the repository shows
+(`deploy-vm/deploy-api.env.example` keeps both settings commented out, and the rollout prerequisites below, the NSG's ports 80/443 and a static public IPv4, are not
+recorded as done). The public guide is `/docs/custom-domains`; the landing page and the Deploy demo show them as a simulation, labelled as such. Custom domains are part of
+AWID Deploy, so they need an active Starter, Pro or Business plan (1, 3 or 10 domains).
+
 ## Plans
 
 | Plan | Custom domains |

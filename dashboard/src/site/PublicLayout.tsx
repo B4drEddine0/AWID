@@ -4,6 +4,7 @@ import { useAuth } from "../auth";
 import { Icon } from "../components/Icon";
 import { ThemeToggle } from "../components/ui";
 import { dashboardPath, docsUrl } from "../routes";
+import { legalLinks } from "./LegalLinks";
 import "../styles/site.css";
 
 /** Header and footer for the public pages. Signed-in visitors get a link straight to their dashboard. */
@@ -36,6 +37,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
           <nav aria-label="Footer" className="site-footer-links">
             <Link to={docsUrl}>Documentation</Link>
             <Link to={user ? dashboardPath : "/login"}>{user ? "Dashboard" : "Sign in"}</Link>
+            {legalLinks.map((link) => <Link key={link.to} to={link.to}>{link.label}</Link>)}
           </nav>
           <ThemeToggle />
         </div>

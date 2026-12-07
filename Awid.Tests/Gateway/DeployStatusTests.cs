@@ -35,7 +35,7 @@ public sealed class DeployStatusTests
     }
 
     [PostgresFact]
-    public async Task Deploy_status_returns_betaAccess_true_after_operator_grants_access()
+    public async Task A_beta_grant_no_longer_gives_deploy_access_but_a_paid_plan_grant_does()
     {
         await using var host = await ControlPlaneHost.StartAsync(Settings());
         var user = await host.CreateUserAsync("deploy-with-beta@example.com");
@@ -61,16 +61,29 @@ public sealed class DeployStatusTests
             new { userId, product = "deploy" });
         Assert.Equal(HttpStatusCode.OK, repeatGrant.StatusCode);
 
-        // Now check the user's deploy status
-        using var deployResponse = await user.Http.GetAsync("/api/me/deploy");
-        Assert.Equal(HttpStatusCode.OK, deployResponse.StatusCode);
+        // The beta allowlist no longer grants AWID Deploy, which requires a paid plan: the entry is kept, but the status says there is no access.
+        using (var deployResponse = await user.Http.GetAsync("/api/me/deploy"))
+        {
+            Assert.Equal(HttpStatusCode.OK, deployResponse.StatusCode);
+            var body = JsonDocument.Parse(await deployResponse.Content.ReadAsStringAsync()).RootElement;
+            Assert.False(body.GetProperty("betaAccess").GetBoolean());
+            Assert.Equal("none", body.GetProperty("access").GetString());
+            Assert.Equal(0, body.GetProperty("maxDeployments").GetInt32());
+        }
 
-        var body = JsonDocument.Parse(await deployResponse.Content.ReadAsStringAsync()).RootElement;
-        Assert.True(body.GetProperty("betaAccess").GetBoolean());
-        Assert.Equal(2, body.GetProperty("maxDeployments").GetInt32());
-        Assert.Equal(256, body.GetProperty("maxMemoryMb").GetInt32());
-        Assert.True(body.GetProperty("maxCpuCores").GetDouble() > 0);
-        Assert.Equal(512, body.GetProperty("maxDiskMb").GetInt32());
+        // An operator's grant of a PAID plan does grant it.
+        using var subscription = await opHttp.PostAsJsonAsync("/api/operator/subscriptions",
+            new { userId, product = "deploy", plan = "starter", startsAt = DateTimeOffset.UtcNow.AddMinutes(-1), endsAt = DateTimeOffset.UtcNow.AddDays(30) });
+        Assert.Equal(HttpStatusCode.Created, subscription.StatusCode);
+        using (var deployResponse = await user.Http.GetAsync("/api/me/deploy"))
+        {
+            var body = JsonDocument.Parse(await deployResponse.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("subscription", body.GetProperty("access").GetString());
+            Assert.Equal(3, body.GetProperty("maxDeployments").GetInt32());
+            Assert.Equal(512, body.GetProperty("maxMemoryMb").GetInt32());
+            Assert.Equal(0.25, body.GetProperty("maxCpuCores").GetDouble());
+            Assert.Equal(1024, body.GetProperty("maxDiskMb").GetInt32());
+        }
     }
 
     [PostgresFact]

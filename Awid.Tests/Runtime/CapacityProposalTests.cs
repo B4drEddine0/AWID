@@ -45,9 +45,10 @@ public sealed class CapacityProposalTests
     }
 
     [Fact]
-    public async Task Twelve_free_sized_deployments_fit_and_the_thirteenth_is_refused_by_the_count_alone()
+    public async Task Twelve_small_deployments_fit_and_the_thirteenth_is_refused_by_the_count_alone()
     {
-        var (memory, cpu, disk) = Size(PlanCatalog.Free);   // 256 MB, 0.1 vCPU, 512 MB
+        // Small containers (256 MB, 0.1 vCPU, 512 MB, below any paid plan's ceilings): the platform's capacity is independent of the plans, and the count is what stops them.
+        var (memory, cpu, disk) = (256, 0.1, 512);
         var rig = new Rig(Propose);
         for (var i = 1; i <= 12; i++) await Start(rig, i, memory, cpu, disk);
 
@@ -133,10 +134,11 @@ public sealed class CapacityProposalTests
     {
         var bounds = new RuntimeOptions();    // the Runtime Manager's per-tenant minimum and maximum
         Assert.True(bounds.MaxMemoryMb <= TotalMemoryMb && bounds.MaxDiskMb <= TotalDiskMb && bounds.MaxCpuCores <= TotalCpu, "one tenant at the per-tenant maximum must fit alone");
-        Assert.All(PlanCatalog.All, p =>
+        Assert.Equal(new DeployLimits(0, 0, 0, 0, 0, 0), PlanCatalog.Find(PlanCatalog.Free)!.Limits);   // the Free plan runs nothing on Deploy
+        Assert.All(PlanCatalog.All.Where(p => p.Paid), p =>
         {
             Assert.InRange(p.Limits.MaxMemoryMb, bounds.MinMemoryMb, bounds.MaxMemoryMb);
-            Assert.InRange(p.Limits.MaxCpuCores, bounds.MinCpuCores, bounds.MaxCpuCores);   // 0.1 vCPU (Free) is above the 0.05 minimum
+            Assert.InRange(p.Limits.MaxCpuCores, bounds.MinCpuCores, bounds.MaxCpuCores);
             Assert.InRange(p.Limits.MaxDiskMb, bounds.MinDiskMb, bounds.MaxDiskMb);
         });
     }

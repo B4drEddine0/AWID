@@ -55,6 +55,27 @@ beforeEach(() => { resetPaddleForTests(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); delete window.Paddle; });
 
 describe("the checkout page", () => {
+  it("opens the LIVE checkout without selecting the sandbox, and shows no test-mode banner", async () => {
+    gateway({ "GET /api/me": () => json(user), "GET /api/billing/checkout-config": () => json({ provider: "paddle", environment: "production", clientToken: "live_fake_client_token" }) });
+    const { paddle } = fakePaddle();
+    renderCheckout(`?transaction=${transaction}`);
+
+    await waitFor(() => expect(paddle.Checkout.open).toHaveBeenCalledWith(expect.objectContaining({ transactionId: transaction })), slow);
+    expect(paddle.Environment.set).not.toHaveBeenCalled();   // Paddle.js talks to the live environment unless it is told otherwise
+    expect(paddle.Initialize).toHaveBeenCalledWith(expect.objectContaining({ token: "live_fake_client_token" }));
+    expect(screen.queryByText(/Test mode/)).toBeNull();
+  });
+
+  it("refuses to open a live checkout with a token that is not a live one", async () => {
+    gateway({ "GET /api/me": () => json(user), "GET /api/billing/checkout-config": () => json({ provider: "paddle", environment: "production", clientToken: "test_fake_client_token" }) });
+    const { paddle } = fakePaddle();
+    renderCheckout(`?transaction=${transaction}`);
+
+    expect(await screen.findByText(/Online payment is not available right now. Nothing was charged./, {}, slow)).toBeTruthy();
+    expect(paddle.Initialize).not.toHaveBeenCalled();
+    expect(paddle.Checkout.open).not.toHaveBeenCalled();
+  });
+
   it("opens Paddle's sandbox checkout for the server's transaction, and reports a failed payment without charging", async () => {
     gateway({ "GET /api/me": () => json(user), "GET /api/billing/checkout-config": () => json({ provider: "paddle", environment: "sandbox", clientToken: "test_fake_client_token" }) });
     const { paddle, send } = fakePaddle();
@@ -64,6 +85,9 @@ describe("the checkout page", () => {
     expect(paddle.Environment.set).toHaveBeenCalledWith("sandbox");
     expect(paddle.Initialize).toHaveBeenCalledWith(expect.objectContaining({ token: "test_fake_client_token" }));
     expect(screen.getByText(/Test mode \(Paddle sandbox\)/)).toBeTruthy();
+    expect(screen.getByText(/Applicable taxes may be calculated at checkout, based on your location\./)).toBeTruthy();   // before paying: the tax disclosure and the policies
+    expect(screen.getByRole("link", { name: "Terms and Conditions" }).getAttribute("href")).toBe("/terms");
+    expect(screen.getByRole("link", { name: "Refund and cancellation policy" }).getAttribute("href")).toBe("/refund-policy");
 
     send("checkout.loaded");
     expect(await screen.findByText(/The checkout is open/)).toBeTruthy();

@@ -251,7 +251,7 @@ describe("registry card", () => {
     gateway(() => json({ ...idle, access: "none" }), { "GET /api/me/deploy": () => json(noAccess) });
     renderDeploy();
 
-    expect(await screen.findByText("Deploy is not enabled for your account yet", {}, slow)).toBeTruthy();
+    expect(await screen.findByText("AWID Deploy needs a paid plan", {}, slow)).toBeTruthy();
 
     expect(screen.queryByRole("heading", { name: "Push your image" })).toBeNull();
   });

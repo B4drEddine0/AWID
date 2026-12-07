@@ -190,7 +190,7 @@ public sealed class SubscriptionTests
     // ---- Beta takes priority over subscription ------------------------------------------
 
     [PostgresFact]
-    public async Task Beta_entitlement_takes_priority_over_subscription()
+    public async Task A_beta_entry_next_to_a_paid_subscription_changes_nothing_the_subscription_decides()
     {
         await using var host = await ControlPlaneHost.StartAsync(Settings());
         var user = await host.CreateUserAsync("sub-beta-priority@example.com");
@@ -210,13 +210,13 @@ public sealed class SubscriptionTests
             endsAt = DateTimeOffset.UtcNow.AddDays(30),
         });
 
-        // Also grant beta access
+        // A former beta allowlist entry next to it: the beta allowlist no longer grants anything, so the paid plan alone decides.
         await opHttp.PostAsJsonAsync("/api/operator/beta-entitlements", new { userId, product = "deploy" });
 
-        // Beta limits should win (maxDeployments=2, not 5)
         using var deployResponse = await user.Http.GetAsync("/api/me/deploy");
         var deploy = JsonDocument.Parse(await deployResponse.Content.ReadAsStringAsync()).RootElement;
-        Assert.True(deploy.GetProperty("betaAccess").GetBoolean());
-        Assert.Equal(2, deploy.GetProperty("maxDeployments").GetInt32()); // Beta, not Pro limits
+        Assert.False(deploy.GetProperty("betaAccess").GetBoolean());
+        Assert.Equal("subscription", deploy.GetProperty("access").GetString());
+        Assert.Equal(5, deploy.GetProperty("maxDeployments").GetInt32()); // Pro's limits (5 kept)
     }
 }

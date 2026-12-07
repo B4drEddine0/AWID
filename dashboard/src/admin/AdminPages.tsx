@@ -88,7 +88,7 @@ export function AdminOverviewPage() {
                 : <>{o.services.runtime.diagnostics?.firewallOk ? <span className="badge badge-online">firewall verified</span> : <span className="badge badge-danger">firewall: {o.services.runtime.diagnostics?.firewall ?? "unknown"}</span>} {o.services.runtime.diagnostics?.lastReconcile && <span className="small muted">last reconciliation: {o.services.runtime.diagnostics.lastReconcile}</span>}</>}
               </dd>
               <dt>Registry issuance</dt><dd>{o.services.registry.enabled ? (o.services.registry.issuancePaused ? "enabled, paused" : "enabled") : "disabled"}</dd>
-              <dt>Free preview (configuration)</dt><dd>{o.services.freePreviewConfigured ? "on" : "off"}</dd>
+              <dt>Former free preview (ignored: Deploy needs a paid plan)</dt><dd>{o.services.freePreviewConfigured ? "set, ignored" : "off"}</dd>
               <dt>Failed sign-ins (24 h)</dt><dd>{o.failedLogins24h}</dd>
             </dl>
           </Card>
@@ -567,7 +567,7 @@ export function AdminSettingsPage() {
           </Card>
           <Card title="Decided by the deployment's configuration (not changeable here)">
             <dl className="details">
-              <dt>Free preview (DEPLOY_FREE_PREVIEW_ENABLED)</dt><dd>{data.configuration.freePreviewEnabled ? "on" : "off"}</dd>
+              <dt>DEPLOY_FREE_PREVIEW_ENABLED (ignored: Deploy needs a paid plan)</dt><dd>{data.configuration.freePreviewEnabled ? "set, ignored" : "off"}</dd>
               <dt>Registry credential issuance (REGISTRY_ENABLED)</dt><dd>{data.configuration.registryEnabled ? "on" : "off"}</dd>
               <dt>Administrators (ADMIN_USER_IDS)</dt><dd>{data.configuration.administrators}</dd>
               <dt>Payment provider</dt><dd>none integrated (checkout shows "coming soon")</dd>

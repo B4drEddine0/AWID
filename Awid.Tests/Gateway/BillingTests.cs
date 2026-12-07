@@ -95,6 +95,164 @@ public sealed class BillingTests
         Assert.Equal(HttpStatusCode.BadRequest, (await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan = "platinum" })).StatusCode);
     }
 
+    // ---- Acceptance of the Terms and the Refund policy: no acceptance, no purchase ----
+
+    private static async Task<(HttpStatusCode Status, JsonElement Body)> PostPlanAsync(ApiClient user, object body)
+    {
+        using var response = await user.Http.PostAsJsonAsync("/api/billing/plan", body);
+        var text = await response.Content.ReadAsStringAsync();
+        return (response.StatusCode, text.Length == 0 ? default : JsonDocument.Parse(text).RootElement.Clone());
+    }
+
+    private static async Task<(int Subscriptions, int Invoices, int Acceptances)> CountsAsync(ControlPlaneHost host)
+    {
+        await using var scope = host.Gateway.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+        return (await db.Subscriptions.CountAsync(), await db.Invoices.CountAsync(), await db.PolicyAcceptances.CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task A_first_paid_plan_cannot_be_started_without_the_acceptance_however_the_request_is_shaped()
+    {
+        var provider = new TestProvider();
+        await using var host = await ControlPlaneHost.StartAsync(configureServices: s => s.AddSingleton<IPaymentProvider>(provider));
+        await OfferAsync(host, "starter");
+        var user = await host.CreateUserAsync("skipper@example.com");
+
+        // Every attempt a client (or a script that never loads the dashboard) could make to get a checkout without a valid acceptance.
+        var attempts = new Dictionary<string, object>
+        {
+            ["no field at all"] = new { plan = "starter" },
+            ["null"] = new { plan = "starter", acceptedPolicyVersion = (string?)null },
+            ["empty"] = new { plan = "starter", acceptedPolicyVersion = "" },
+            ["blank"] = new { plan = "starter", acceptedPolicyVersion = "   " },
+            ["an old version"] = new { plan = "starter", acceptedPolicyVersion = "2020-01-01" },
+            ["a future version"] = new { plan = "starter", acceptedPolicyVersion = "2999-01-01" },
+            ["the version with a space"] = new { plan = "starter", acceptedPolicyVersion = BillingPolicy.Version + " " },
+            ["the version in another case"] = new { plan = "starter", acceptedPolicyVersion = BillingPolicy.Version.ToUpperInvariant() + "x" },
+            ["a boolean instead of the version"] = new { plan = "starter", acceptedPolicyVersion = true },
+            ["a flag under another name"] = new { plan = "starter", accepted = true, acceptTerms = true, acceptedTerms = true, policyVersion = BillingPolicy.Version },
+            ["the version for another field"] = new { plan = "starter", version = BillingPolicy.Version },
+        };
+        foreach (var (name, body) in attempts)
+        {
+            var (status, answer) = await PostPlanAsync(user, body);
+            Assert.True(status == HttpStatusCode.BadRequest, $"{name}: expected 400, got {(int)status}");
+            if (name != "a boolean instead of the version") Assert.True(answer.GetProperty("errors").TryGetProperty("acceptedPolicyVersion", out _), name);
+        }
+        // A request without a JSON body, and one that is not JSON, are refused too.
+        Assert.NotEqual(HttpStatusCode.OK, (await user.Http.PostAsync("/api/billing/plan", new StringContent("plan=starter", System.Text.Encoding.UTF8, "application/x-www-form-urlencoded"))).StatusCode);
+
+        // Nothing was created, replaced or sent to the provider.
+        Assert.Equal((0, 0, 0), await CountsAsync(host));
+        Assert.Empty(provider.Checkouts);
+        Assert.Empty(provider.CancelledCheckouts);
+        Assert.Equal("none", JsonDocument.Parse(await user.Http.GetStringAsync("/api/me/deploy")).RootElement.GetProperty("access").GetString());
+    }
+
+    [PostgresFact]
+    public async Task An_acceptance_is_recorded_with_the_version_the_documents_the_purchase_and_the_servers_own_time()
+    {
+        var provider = new TestProvider();
+        await using var host = await ControlPlaneHost.StartAsync(configureServices: s => s.AddSingleton<IPaymentProvider>(provider));
+        await OfferAsync(host, "starter");
+        var user = await host.CreateUserAsync("acceptor@example.com");
+
+        var before = DateTimeOffset.UtcNow.AddSeconds(-1);
+        // A browser-supplied time and version fields are not trusted: the body below also carries an old accepted-at and another "policy version".
+        var (status, answer) = await PostPlanAsync(user, new { plan = "starter", acceptedPolicyVersion = BillingPolicy.Version, acceptedAt = "2001-01-01T00:00:00Z", policyVersion = "1999-01-01" });
+        var after = DateTimeOffset.UtcNow.AddSeconds(1);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("checkout", answer.GetProperty("kind").GetString());
+
+        await using var scope = host.Gateway.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+        var userId = (await db.Users.AsNoTracking().SingleAsync(u => u.Email == "acceptor@example.com")).Id;
+        var pending = await db.Subscriptions.AsNoTracking().SingleAsync();
+        var row = await db.PolicyAcceptances.AsNoTracking().SingleAsync();
+        Assert.Equal((userId, BillingPolicy.Version, "terms,refund-policy", "checkout", "starter", (Guid?)pending.Id),
+            (row.UserId, row.PolicyVersion, row.Documents, row.Action, row.Plan, row.SubscriptionId));
+        Assert.InRange(row.AcceptedAt, before, after);   // the server's clock, not 2001
+        Assert.Equal("2026-12-05", BillingPolicy.Version);   // bump this assertion together with the version, when the Terms or the Refund policy change
+
+        // Choosing the plan again ("Continue to payment") is a new purchase: it needs and records a new acceptance, and the first record stays.
+        Assert.Equal("checkout", (await ChangePlanAsync(user, "starter")).GetProperty("kind").GetString());
+        var rows = await db.PolicyAcceptances.AsNoTracking().OrderBy(a => a.AcceptedAt).ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(row.Id, rows[0].Id);
+        Assert.NotEqual(rows[0].SubscriptionId, rows[1].SubscriptionId);
+        Assert.All(rows, r => Assert.Equal(BillingPolicy.Version, r.PolicyVersion));
+    }
+
+    [PostgresFact]
+    public async Task A_refused_attempt_leaves_an_unpaid_checkout_exactly_as_it_was()
+    {
+        var provider = new TestProvider();
+        await using var host = await ControlPlaneHost.StartAsync(configureServices: s => s.AddSingleton<IPaymentProvider>(provider));
+        await OfferAsync(host, "starter");
+        await OfferAsync(host, "pro");
+        var user = await host.CreateUserAsync("retrier@example.com");
+        Assert.Equal("checkout", (await ChangePlanAsync(user, "starter")).GetProperty("kind").GetString());
+        Assert.Equal((1, 1, 1), await CountsAsync(host));
+
+        var (status, _) = await PostPlanAsync(user, new { plan = "pro" });   // no acceptance
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+
+        // The earlier checkout was not expired, voided or cancelled at the provider, and no second one was created.
+        Assert.Equal((1, 1, 1), await CountsAsync(host));
+        Assert.Empty(provider.CancelledCheckouts);
+        Assert.Single(provider.Checkouts);
+        await using var scope = host.Gateway.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
+        Assert.Equal(SubscriptionStatuses.Pending, (await db.Subscriptions.AsNoTracking().SingleAsync()).Status);
+        Assert.Equal("open", (await db.Invoices.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [PostgresFact]
+    public async Task A_charged_upgrade_needs_the_acceptance_but_a_downgrade_or_a_cancellation_does_not()
+    {
+        var provider = new TestProvider();
+        await using var host = await ControlPlaneHost.StartAsync(configureServices: s => s.AddSingleton<IPaymentProvider>(provider));
+        await OfferAsync(host, "starter");
+        await OfferAsync(host, "pro");
+        var user = await host.CreateUserAsync("upgrader2@example.com");
+        await BuyAsync(host, user, "starter", "sub_accept");
+        Assert.Equal((1, 1, 1), await CountsAsync(host));   // the first purchase was accepted and recorded
+
+        // An upgrade is charged immediately: without the acceptance the provider is never asked and nothing is recorded.
+        var (refused, answer) = await PostPlanAsync(user, new { plan = "pro" });
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.True(answer.GetProperty("errors").TryGetProperty("acceptedPolicyVersion", out _));
+        Assert.Empty(provider.Changes);
+        Assert.Equal((1, 1, 1), await CountsAsync(host));
+
+        var (accepted, processing) = await PostPlanAsync(user, new { plan = "pro", acceptedPolicyVersion = BillingPolicy.Version });
+        Assert.Equal(HttpStatusCode.OK, accepted);
+        Assert.Equal("processing", processing.GetProperty("kind").GetString());
+        Assert.Single(provider.Changes);
+        await using (var scope = host.Gateway.Services.CreateAsyncScope())
+        {
+            var upgrade = await scope.ServiceProvider.GetRequiredService<AwidDbContext>().PolicyAcceptances.AsNoTracking().SingleAsync(a => a.Action == "upgrade");
+            Assert.Equal(("pro", BillingPolicy.Version), (upgrade.Plan, upgrade.PolicyVersion));
+        }
+
+        // Nothing is charged by a cancellation, so it never needs one (and records none).
+        var (cancel, scheduled) = await PostPlanAsync(user, new { plan = "free" });
+        Assert.Equal(HttpStatusCode.OK, cancel);
+        Assert.Equal("scheduled", scheduled.GetProperty("kind").GetString());
+        Assert.Equal((1, 1, 2), await CountsAsync(host));
+    }
+
+    [PostgresFact]
+    public async Task The_billing_overview_tells_the_dashboard_which_version_to_show_for_acceptance()
+    {
+        await using var host = await ControlPlaneHost.StartAsync();
+        var user = await host.CreateUserAsync("viewer@example.com");
+        var policy = JsonDocument.Parse(await user.Http.GetStringAsync("/api/billing")).RootElement.GetProperty("policy");
+        Assert.Equal(BillingPolicy.Version, policy.GetProperty("version").GetString());
+        Assert.Equal(new[] { "terms", "refund-policy" }, policy.GetProperty("documents").EnumerateArray().Select(d => d.GetString()));
+    }
+
     /// <summary>Stands in for a future provider: its "verification" simply trusts the test, and it records what it was asked to do.</summary>
     private sealed class TestProvider : IPaymentProvider
     {
@@ -148,9 +306,10 @@ public sealed class BillingTests
         }
     }
 
-    private static async Task<JsonElement> ChangePlanAsync(ApiClient user, string plan)
+    /// <summary>A plan change as the dashboard sends it: with the acceptance of the Terms and the Refund policy (the current version) unless a test says otherwise.</summary>
+    private static async Task<JsonElement> ChangePlanAsync(ApiClient user, string plan, string? accepted = BillingPolicy.Version)
     {
-        using var response = await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan });
+        using var response = await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan, acceptedPolicyVersion = accepted });
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
     }
 
@@ -333,10 +492,12 @@ public sealed class BillingTests
         var id = await BuyAsync(host, user, "starter", "sub_leave");
         var paidUntil = (await SubscriptionAsync(host, id)).EndsAt;
 
-        // Failed renewal: past due keeps access; an upgrade waits for a working payment method, Free is always possible.
+        // Failed renewal: past due. AWID Deploy treats it as inactive (payment_due: nothing granted; running deployments are stopped after a grace period by the Deploy API);
+        // an upgrade waits for a working payment method, Free is always possible.
         await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.PaymentFailed, "pay_leave_failed", null, null, "sub_leave", 500, "USD", null, "card declined"));
-        Assert.Equal("starter", await PlanAsync(user));
-        using (var refused = await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan = "pro" }))
+        Assert.Null(await PlanAsync(user));
+        Assert.Equal("payment_due", JsonDocument.Parse(await user.Http.GetStringAsync("/api/me/deploy")).RootElement.GetProperty("access").GetString());
+        using (var refused = await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan = "pro", acceptedPolicyVersion = BillingPolicy.Version }))
             Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.Empty(provider.Changes);
 
@@ -354,7 +515,7 @@ public sealed class BillingTests
         await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.SubscriptionCancelled, "evt_leave_1", null, null, "sub_leave", 0, "USD", paidUntil, null));
         var cancelling = await SubscriptionAsync(host, id);
         Assert.Equal((SubscriptionStatuses.PastDue, paidUntil, "free"), (cancelling.Status, cancelling.EndsAt, cancelling.ScheduledPlan));
-        Assert.Equal("starter", await PlanAsync(user));
+        Assert.Null(await PlanAsync(user));   // still past due: no Deploy
 
         // Effective now (the period is over, or the provider ended it): access ends.
         await ApplyAsync(host, new VerifiedPaymentEvent(PaymentEventKinds.SubscriptionCancelled, "evt_leave_2", null, null, "sub_leave", 0, "USD", DateTimeOffset.UtcNow.AddMinutes(-1), null));
@@ -369,7 +530,7 @@ public sealed class BillingTests
         await OfferAsync(host, "starter");
         var user = await host.CreateUserAsync("payer@example.com");
 
-        var change = JsonDocument.Parse(await (await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan = "starter" })).Content.ReadAsStringAsync()).RootElement;
+        var change = JsonDocument.Parse(await (await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan = "starter", acceptedPolicyVersion = BillingPolicy.Version })).Content.ReadAsStringAsync()).RootElement;
         Assert.Equal(("checkout", "https://pay.example/checkout/1"), (change.GetProperty("kind").GetString(), change.GetProperty("redirectUrl").GetString()));
         Assert.Equal("none", JsonDocument.Parse(await user.Http.GetStringAsync("/api/me/deploy")).RootElement.GetProperty("access").GetString());   // pending grants nothing
 
@@ -399,7 +560,7 @@ public sealed class BillingTests
 
         Assert.True(await billing.ApplyAsync(new VerifiedPaymentEvent(PaymentEventKinds.PaymentFailed, "pay_2", active.Id, null, "sub_1", 500, "USD", null, "card declined"), default));
         Assert.Equal(SubscriptionStatuses.PastDue, (await db.Subscriptions.AsNoTracking().SingleAsync()).Status);
-        Assert.Equal("subscription", JsonDocument.Parse(await user.Http.GetStringAsync("/api/me/deploy")).RootElement.GetProperty("access").GetString());   // past due keeps access
+        Assert.Equal("payment_due", JsonDocument.Parse(await user.Http.GetStringAsync("/api/me/deploy")).RootElement.GetProperty("access").GetString());   // past due: Deploy is paused
 
         // A downgrade to Free is scheduled for the end of the paid period; nothing is cut off now.
         var downgrade = JsonDocument.Parse(await (await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan = "free" })).Content.ReadAsStringAsync()).RootElement;

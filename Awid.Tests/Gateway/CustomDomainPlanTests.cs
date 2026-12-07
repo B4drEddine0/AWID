@@ -10,15 +10,15 @@ public sealed class CustomDomainPlanTests
     {
         Assert.Equal(new[] { ("free", 0), ("starter", 1), ("pro", 3), ("business", 10) }, PlanCatalog.All.Select(p => (p.Id, p.Limits.MaxCustomDomains)));
         Assert.Equal(new[] { 0L, 500, 1500, 2900 }, PlanCatalog.All.Select(PlanCatalog.ChargedAmount));
-        Assert.Equal(new[] { (1, 2), (1, 3), (2, 5), (3, 10) }, PlanCatalog.All.Select(p => (p.Limits.MaxActiveDeployments, p.Limits.MaxSavedProjects)));
+        Assert.Equal(new[] { (0, 0), (1, 3), (2, 5), (3, 10) }, PlanCatalog.All.Select(p => (p.Limits.MaxActiveDeployments, p.Limits.MaxSavedProjects)));   // Free: no Deploy
         Assert.Contains("Not included", PlanCatalog.Find("free")!.Policies.CustomDomains);
         Assert.Contains("Up to 3 custom domains", PlanCatalog.Find("pro")!.Policies.CustomDomains);
     }
 
     [Fact]
-    public void Beta_users_keep_exactly_their_entitlement_and_a_legacy_grant_gets_its_plans_current_allowance()
+    public void A_legacy_grant_gets_its_plans_current_allowance_and_the_Free_plan_has_none()
     {
-        Assert.Equal(0, DeployEntitlementResolver.BetaLimits.MaxCustomDomains);   // beta never included custom domains
+        Assert.Equal(0, PlanCatalog.Find("free")!.Limits.MaxCustomDomains);   // Free includes no Deploy at all, so no custom domains
         foreach (var plan in PlanCatalog.All)
             Assert.Equal(plan.Limits.MaxCustomDomains, PlanCatalog.LegacyLimits[plan.Id].MaxCustomDomains);
         // Combining a legacy grant with a paid plan keeps the larger allowance.

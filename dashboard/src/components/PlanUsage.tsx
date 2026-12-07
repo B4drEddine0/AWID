@@ -19,7 +19,7 @@ export function PlanUsage({ status, deployments }: { status: DeployStatus; deplo
   const counts = planCounts(deployments, status);
   const { saved, savedMax, running, runningMax, savedQuota, runningQuota } = counts;
   const blocked = createBlockedText(counts.createBlockedBy, counts);
-  const planName = status.planName ?? (status.access === "beta" ? "Beta" : status.access === "preview" ? "Free" : "No plan");
+  const planName = status.planName ?? (status.access === "payment_due" ? "Payment due" : status.access === "suspended" ? "Suspended" : "No paid plan");
 
   return (
     <Card title="Your plan" actions={<Link className="button button-small" to="/dashboard/billing">Plans and billing</Link>}>

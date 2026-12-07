@@ -3,7 +3,7 @@ import { Link, NavLink, useLocation, useParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { PublicLayout } from "../site/PublicLayout";
 import { textOf } from "./blocks";
-import { docPages, docPath, findDoc, type DocPage } from "./pages";
+import { docGroups, docPages, docPath, findDoc, type DocPage } from "./pages";
 import "../styles/docs.css";
 
 interface Hit { page: DocPage; sectionId?: string; title: string; text: string }
@@ -87,8 +87,11 @@ function DocsSearch({ onNavigate }: { onNavigate: () => void }) {
 function DocsNav({ current, onNavigate }: { current?: DocPage; onNavigate: () => void }) {
   return (
     <nav aria-label="Documentation" className="docs-nav">
-      <ul>
-        {docPages.map((page) => (
+      {docGroups.map((group) => (
+        <div key={group} className="docs-nav-group">
+          <p className="docs-nav-group-title" id={`docs-group-${group.replace(/\s+/g, "-").toLowerCase()}`}>{group}</p>
+          <ul aria-labelledby={`docs-group-${group.replace(/\s+/g, "-").toLowerCase()}`}>
+        {docPages.filter((p) => p.group === group).map((page) => (
           <li key={page.slug}>
             <NavLink to={docPath(page)} end onClick={onNavigate} className={({ isActive }) => (isActive ? "docs-nav-link active" : "docs-nav-link")}>
               {page.title}
@@ -102,10 +105,15 @@ function DocsNav({ current, onNavigate }: { current?: DocPage; onNavigate: () =>
             )}
           </li>
         ))}
-      </ul>
+          </ul>
+        </div>
+      ))}
     </nav>
   );
 }
+
+/** The first page of a page's group: where its breadcrumb's middle link goes. */
+const groupHome = (page: DocPage) => docPages.find((p) => p.group === page.group);
 
 export function DocsPage() {
   const slug = useParams()["*"]?.replace(/\/+$/, "") ?? "";
@@ -158,6 +166,13 @@ export function DocsPage() {
           {page ? (
             <>
               <header className="docs-header">
+                <nav aria-label="Breadcrumb" className="docs-breadcrumb">
+                  <ol>
+                    <li><Link to="/docs">Docs</Link></li>
+                    <li>{groupHome(page) && groupHome(page) !== page ? <Link to={docPath(groupHome(page)!)}>{page.group}</Link> : page.group}</li>
+                    <li aria-current="page">{page.title}</li>
+                  </ol>
+                </nav>
                 <h1 id="doc-title" ref={heading} tabIndex={-1}>{page.title}</h1>
                 <p className="docs-summary">{page.summary}</p>
               </header>

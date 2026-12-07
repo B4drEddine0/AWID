@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-do
 import { useAuth } from "../auth";
 import { api } from "../api";
 import { Icon, type IconName } from "./Icon";
+import { LegalLinks } from "../site/LegalLinks";
 import { Notifications } from "./Notifications";
 import { ThemeToggle } from "./ui";
 
@@ -157,6 +158,7 @@ export function Layout() {
               </button>
               <ThemeToggle />
             </div>
+            <LegalLinks className="sidebar-legal" />
           </div>
         </div>
       </aside>

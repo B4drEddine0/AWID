@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, type BillingView, type Plan } from "../api";
 import { Card, Empty, ErrorBanner, Loading, PageHeader, SuccessBanner, useAsync, WarningBanner } from "../components/ui";
 import { priceText } from "../deploy";
 import { formatDate } from "../format";
+import { policyVersion } from "../site/legal";
 import { bundledPlans, PricingTable } from "../site/Pricing";
 import "../styles/pricing.css";
 
@@ -32,6 +33,9 @@ export function BillingPage() {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [params, setParams] = useSearchParams();
   const [waiting, setWaiting] = useState<Waiting | null>(() => (params.get("checkout") === "complete" ? { kind: "checkout" } : null));
+  // Never pre-checked, never remembered: every purchase starts with the customer ticking the box for the version shown on this page.
+  const [accepted, setAccepted] = useState(false);
+  const [acceptanceMissing, setAcceptanceMissing] = useState(false);
 
   useEffect(() => {
     if (params.get("checkout")) setParams({}, { replace: true });   // a reload must not wait again
@@ -69,10 +73,23 @@ export function BillingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting]);
 
-  async function choose(plan: Plan) {
+  /** Whether choosing `plan` is a purchase that charges money now (a first paid plan, or a higher paid plan): the server then requires the acceptance. Cancelling or moving down charges nothing. */
+  function isPurchase(plan: Plan): boolean {
+    if (!plan.paid || !data?.catalog.paymentsAvailable) return false;
+    const rank = (id: string | null | undefined) => bundledPlans.findIndex((p) => p.id === id);
+    return rank(plan.id) > rank(data.plan ?? "free");
+  }
+
+  async function choose(plan: Plan, purchase = isPurchase(plan)) {
     setMessage(null);
+    if (purchase && !accepted) {   // nothing is sent: the server would refuse it anyway
+      setAcceptanceMissing(true);
+      document.getElementById("policy-accept")?.focus();
+      return;
+    }
     try {
-      const result = await api.changePlan(plan.id);
+      const result = await api.changePlan(plan.id, purchase ? policyVersion : undefined);
+      if (purchase) setAccepted(false);   // each purchase needs its own acceptance
       if (result.kind === "checkout" && result.redirectUrl) {
         window.location.assign(result.redirectUrl);   // a full page load: the checkout page's own policy allows the provider's checkout
         return;
@@ -87,11 +104,32 @@ export function BillingPage() {
 
   const pendingPlan = data?.pendingCheckout ? bundledPlans.find((p) => p.id === data.pendingCheckout?.plan) : undefined;
 
-  const planName = data?.plan === "beta" ? "Beta" : data?.catalog.plans.find((p) => p.id === data?.plan)?.name ?? (data?.access === "preview" ? "Free" : null);
+  // The billing plan: the one Deploy uses, or the subscription's (a failed renewal is still that plan until it ends), otherwise Free.
+  const billedPlan = data?.plan ?? data?.subscription?.plan ?? (data ? "free" : null);
+  const planName = data?.catalog.plans.find((p) => p.id === billedPlan)?.name ?? bundledPlans.find((p) => p.id === billedPlan)?.name ?? null;
 
   return (
     <>
       <PageHeader title="Plans and billing" description="Your AWID Deploy plan, what it includes, and how to change it. Plans are charged in US dollars; dirham amounts are approximate." />
+      {data?.catalog.paymentsAvailable ? (
+        <div className="policy-accept" data-testid="policy-acceptance">
+          <label className="row">
+            <input
+              id="policy-accept" type="checkbox" checked={accepted} aria-invalid={acceptanceMissing || undefined} aria-describedby={acceptanceMissing ? "policy-accept-error" : undefined}
+              onChange={(e) => { setAccepted(e.target.checked); if (e.target.checked) setAcceptanceMissing(false); }}
+            />
+            <span>
+              I have read and accept the <Link to="/terms" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and the{" "}
+              <Link to="/refund-policy" target="_blank" rel="noopener noreferrer">Refund and cancellation policy</Link> (version {policyVersion}). Required before you pay.
+            </span>
+          </label>
+          {acceptanceMissing && <p id="policy-accept-error" className="field-error" role="alert">Accept the Terms and Conditions and the Refund and cancellation policy to continue to payment.</p>}
+        </div>
+      ) : (
+        <p className="small muted">
+          Before you pay, read the <Link to="/terms">Terms and Conditions</Link> and the <Link to="/refund-policy">Refund and cancellation policy</Link>.
+        </p>
+      )}
       {waiting && (
         <div className="banner banner-info" role="status" aria-live="polite">
           <span className="banner-body">
@@ -103,7 +141,7 @@ export function BillingPage() {
       {!waiting && pendingPlan && data?.pendingCheckout && (
         <WarningBanner>
           A payment for the {pendingPlan.name} plan was started {formatDate(data.pendingCheckout.createdAt)} and is not complete; it grants nothing until it is paid.{" "}
-          <button type="button" className="button button-small" onClick={() => void choose(pendingPlan)}>Continue to payment</button>
+          <button type="button" className="button button-small" onClick={() => void choose(pendingPlan, true)}>Continue to payment</button>
         </WarningBanner>
       )}
       {error && !data ? <Card><ErrorBanner message={error} onRetry={reload} /></Card> : !data && loading ? <Card><Loading lines={3} /></Card> : data && (
@@ -127,7 +165,7 @@ export function BillingPage() {
           </Card>
 
           <Card title="Plans">
-            <PricingTable variant="dashboard" currentPlan={data.plan ?? (data.access === "preview" ? "free" : null)} onChoose={(plan) => void choose(plan)} />
+            <PricingTable variant="dashboard" currentPlan={billedPlan} onChoose={(plan) => void choose(plan)} />
           </Card>
 
           <Card title="Invoices">

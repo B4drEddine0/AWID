@@ -128,7 +128,7 @@ public sealed class EntitlementLookupFailureTests
     }
 
     [Fact]
-    public async Task A_core_that_answers_there_is_no_access_is_still_the_403_beta_access_required()
+    public async Task A_core_that_answers_there_is_no_access_is_still_a_403_about_the_users_plan()
     {
         await using var core = await Core.StartAsync(context => context.Response.WriteAsJsonAsync(new { userId = DeployApp.UserId, deploy = (object?)null, access = "none" }));
         await using var deploy = DeployAgainst(core);
@@ -136,7 +136,23 @@ public sealed class EntitlementLookupFailureTests
         using var response = await deploy.Client.SendAsync(deploy.Request(HttpMethod.Post, "/api/deploy/deployments", DeployApp.ValidBody()));
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);                             // the user's account, as before
-        Assert.Equal("Beta access required", JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("title").GetString());
+        Assert.Equal("Paid plan required", JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("title").GetString());
+        Assert.Empty(deploy.Repo.All);
+    }
+
+    [Fact]
+    public async Task A_core_that_answers_payment_due_is_a_403_that_says_the_payment_failed_and_access_comes_back_by_itself()
+    {
+        await using var core = await Core.StartAsync(context => context.Response.WriteAsJsonAsync(new { userId = DeployApp.UserId, deploy = (object?)null, access = "payment_due" }));
+        await using var deploy = DeployAgainst(core);
+
+        using var response = await deploy.Client.SendAsync(deploy.Request(HttpMethod.Post, "/api/deploy/deployments", DeployApp.ValidBody()));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("Payment required", problem.GetProperty("title").GetString());
+        Assert.Contains("did not go through", problem.GetProperty("detail").GetString());
+        Assert.Contains("never deleted", problem.GetProperty("detail").GetString());
         Assert.Empty(deploy.Repo.All);
     }
 

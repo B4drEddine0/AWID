@@ -1,10 +1,10 @@
 # Paddle Sandbox: setup and local end-to-end test
 
-AWID Deploy's paid plans are charged through **Paddle Billing, sandbox only**. This page lists what to set up in the Paddle sandbox, which credentials the Gateway needs and
+AWID Deploy's paid plans are charged through **Paddle Billing**. This page covers the **sandbox** (development, tests and staging); the separate live environment is in [paddle-live.md](paddle-live.md) and is not enabled anywhere. It lists what to set up in the Paddle sandbox, which credentials the Gateway needs and
 where they go, the webhook events it handles, and how to run a complete local test. No real money moves in the sandbox: only Paddle's test cards work.
 
-**Sandbox only, by construction:** the API host is fixed to `https://sandbox-api.paddle.com` (not a setting); a Live API key (`pdl_live_apikey_…`) or a Live client token
-(`live_…`) stops the Gateway at startup; and in the Production environment any `Billing:Paddle` setting stops the Gateway (a sandbox provider there would let anyone "pay" with a
+**The sandbox is kept apart from live by construction:** with `Environment` `sandbox` the API host is `https://sandbox-api.paddle.com` (never a separate setting); a Live API key (`pdl_live_apikey_…`) or a Live client token
+(`live_…`) stops the Gateway at startup; and a sandbox section in the Production environment stops it too (a sandbox provider there would let anyone "pay" with a
 test card). Never use `vendors.paddle.com` (Live) for this.
 
 ## What is already set up
@@ -238,8 +238,8 @@ Every command below is a single line that works unchanged in PowerShell (Windows
     dotnet user-secrets --project Awid.Gateway remove "Billing:Paddle:ClientToken"
     ```
 
-**Where test traffic goes:** only to the local Gateway, through the temporary tunnel. The API host is fixed to the sandbox's; the production Gateway refuses any `Billing:Paddle`
-setting and has none; the only database is the local container named in `ConnectionStrings:Awid`; no Deploy API is configured locally, so nothing reaches the Deploy VM or Azure
+**Where test traffic goes:** only to the local Gateway, through the temporary tunnel. The API host is fixed to the sandbox's; the production Gateway refuses a sandbox `Billing:Paddle`
+section and has none; the only database is the local container named in `ConnectionStrings:Awid`; no Deploy API is configured locally, so nothing reaches the Deploy VM or Azure
 and no deployment is created; emails are suppressed in Development; Paddle delivers webhooks only to the tunnel URL you register.
 
 ## 5. Automated tests

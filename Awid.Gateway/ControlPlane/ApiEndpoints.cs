@@ -44,7 +44,7 @@ public sealed record UsageDto(DateOnly Day, string Subdomain, long Requests, lon
 public sealed record AuditDto(string Type, DateTimeOffset CreatedAt, string? IpAddress, string? Detail);
 
 /// <summary>
-/// Returned by <c>GET /api/me/deploy</c>: the user's Deploy entitlements. <c>Access</c> is where they come from: "beta", "subscription", "preview" or "none"
+/// Returned by <c>GET /api/me/deploy</c>: the user's Deploy entitlements. <c>Access</c> is "subscription" (an active Starter, Pro or Business plan), "payment_due", "suspended" or "none"
 /// (the limits are then all zero). <c>BetaAccess</c> is kept for existing clients and is true only for "beta"; new clients should read the limits and <c>Access</c>.
 /// <c>MaxActiveDeployments</c> is how many may run at once, <c>MaxSavedProjects</c> how many may be kept (running or stopped); <c>MaxDeployments</c> is the older single count
 /// and equals <c>MaxSavedProjects</c>.

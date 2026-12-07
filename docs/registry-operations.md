@@ -196,9 +196,12 @@ These need a disposable registry or the staging environment and an operator; non
 - **Azure behavior not documented by Microsoft, to be measured:** the credential's exact expiry enforcement; whether a scope map can be deleted while a token still references it (the janitor always deletes the token first); concurrency and 409 behavior; that the custom role above is sufficient (and whether the `locations/operationResults/read` contingency above is needed); whether system scope maps count toward the 100-scope-map limit; `StorageUsed` freshness.
 - **CLI platform matrix:** one push each on Windows (Docker Desktop), macOS (Docker Desktop) and Linux (Engine, and rootless). The isolated-configuration mechanism was verified against a real authenticating registry on Docker Desktop for Windows by `Awid.Tests.Cli.RealDockerPushTests`; run that test on the other platforms too.
 
-## 10. Free-preview gate
+## 10. Before ordinary accounts can push
 
-The free preview (`DEPLOY_FREE_PREVIEW_ENABLED`) must stay off until: the kill-switch drill passed, both alerts and the budget were test-fired, this runbook was rehearsed, `StorageUsed` freshness was measured, and the accepted worst case in section 8 was recorded as accepted.
+The free preview of AWID Deploy that this section used to gate no longer exists: Deploy needs an active Starter, Pro or Business plan
+([pricing-and-billing.md](pricing-and-billing.md#who-may-use-awid-deploy)), and push credentials are issued only to such accounts. Turning the managed registry on for them still
+waits until: the kill-switch drill passed, both alerts and the budget were test-fired, this runbook was rehearsed, `StorageUsed` freshness was measured, and the accepted worst
+case in section 8 was recorded as accepted.
 
 ## 11. Accepted risks
 

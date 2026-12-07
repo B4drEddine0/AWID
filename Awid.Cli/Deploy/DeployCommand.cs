@@ -1323,7 +1323,10 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
     /// <summary>Why a push would fail after the build, found before it: no access, a paused registry, or an image outside the user's own namespace. Null when none applies.</summary>
     private string? PreflightProblem(string image, RegistryStatus status)
     {
-        if (status.Access == "none") return "AWID Deploy access is not enabled for your account.";
+        // AWID Deploy needs an active Starter, Pro or Business plan: say so before anything is built.
+        if (status.Access == "none") return "AWID Deploy needs an active Starter, Pro or Business plan, and this account has none. Choose a plan in the dashboard under Plans and billing.";
+        if (status.Access == "payment_due")
+            return "The last payment for your AWID plan did not go through, so AWID Deploy is paused for this account. Update your payment method in the dashboard (Plans and billing); access comes back by itself once the payment is confirmed.";
         if (status.Paused) return "Registry access is temporarily paused by the platform operator. Try again later.";
 
         var parts = image.Split('/');

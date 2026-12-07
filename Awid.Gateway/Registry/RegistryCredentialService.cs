@@ -128,7 +128,8 @@ public sealed class RegistryCredentialService(
         if (!caller.EmailVerified) return new RegistryIssueResult(RegistryIssueStatus.EmailNotVerified);
         if ((await store.GetSettingsAsync(requestAborted)).IssuancePaused) return new RegistryIssueResult(RegistryIssueStatus.Paused, RetryAfter: PausedRetry);
         var entitlement = await entitlements.ResolveAsync(caller.UserId, requestAborted);
-        if (entitlement is null || entitlement.Source == DeployAccessSource.None) return new RegistryIssueResult(RegistryIssueStatus.AccessRequired);
+        // Only an active paid plan: "none", "payment_due" (a failed renewal) and "suspended" all have no limits, and get no push credential.
+        if (entitlement?.Limits is null) return new RegistryIssueResult(RegistryIssueStatus.AccessRequired);
 
         // 2. The database decides, atomically (see RegistryCredentialStore.OpenAsync). Nothing has gone to Azure yet.
         var now = clock.GetUtcNow();

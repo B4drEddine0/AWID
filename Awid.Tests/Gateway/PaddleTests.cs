@@ -310,9 +310,10 @@ public sealed class PaddleProviderTests
         return response.StatusCode;
     }
 
-    private static async Task<JsonElement> ChangePlanAsync(ApiClient user, string plan)
+    /// <summary>A plan change as the dashboard sends it: with the acceptance of the Terms and the Refund policy (the current version) unless a test says otherwise.</summary>
+    private static async Task<JsonElement> ChangePlanAsync(ApiClient user, string plan, string? accepted = BillingPolicy.Version)
     {
-        using var response = await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan });
+        using var response = await user.Http.PostAsJsonAsync("/api/billing/plan", new { plan, acceptedPolicyVersion = accepted });
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
     }
 
@@ -487,17 +488,17 @@ public sealed class PaddleProviderTests
         Assert.Equal("starter", await PlanAsync(user));
         Assert.Equal("ignored", await DbAsync(host, db => db.PaymentProviderEvents.Where(e => e.EventId == "evt_stale").Select(e => e.Outcome).SingleAsync()));
 
-        // Failed renewal: past due, access continues.
+        // Failed renewal: past due. The billing record stays Starter (Paddle retries), but AWID Deploy treats it as inactive: no Deploy access until a payment succeeds.
         paddle.Subscriptions[sub]["status"] = "past_due";
         Assert.Equal(HttpStatusCode.OK, await WebhookAsync(host, "evt_pastdue", "subscription.past_due", paddle.Subscriptions[sub], t0.AddSeconds(40)));
         Assert.Equal(SubscriptionStatuses.PastDue, await DbAsync(host, db => db.Subscriptions.Select(s => s.Status).SingleAsync()));
-        Assert.Equal("starter", await PlanAsync(user));
+        Assert.Null(await PlanAsync(user));
 
-        // Cancel at the period end (Free): Paddle schedules it; access continues.
+        // Cancel at the period end (Free): Paddle schedules it; still past due, so still no Deploy.
         Assert.Equal("scheduled", (await ChangePlanAsync(user, "free")).GetProperty("kind").GetString());
         Assert.Equal("next_billing_period", (string)paddle.Bodies("POST", $"/subscriptions/{sub}/cancel").Last()["effective_from"]!);
         Assert.Equal(HttpStatusCode.OK, await WebhookAsync(host, "evt_cancel", "subscription.updated", paddle.Subscriptions[sub], t0.AddSeconds(50)));
-        Assert.Equal("starter", await PlanAsync(user));
+        Assert.Null(await PlanAsync(user));
         Assert.Equal("free", await DbAsync(host, db => db.Subscriptions.Select(s => s.ScheduledPlan).SingleAsync()));
 
         // A full refund of the renewal: access ends now and the Paddle subscription is cancelled immediately, so it never renews.

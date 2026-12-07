@@ -60,6 +60,11 @@ public sealed class DeployOptions
     /// </summary>
     public TimeSpan StartGrace { get; set; } = TimeSpan.FromMinutes(10);
 
+    /// <summary>
+    /// What happens to RUNNING deployments of an account that no longer has an active paid plan (<c>Deploy:Eligibility</c>; <see cref="EligibilityEnforcer"/>).
+    /// </summary>
+    public EligibilityOptions Eligibility { get; set; } = new();
+
     /// <summary>How often unconfirmed deletions are retried; a deployment whose delete keeps failing is retried with exponential back-off up to <see cref="DeletionRetryMaxBackoff"/>.</summary>
     public TimeSpan DeletionRetryInterval { get; set; } = TimeSpan.FromSeconds(30);
 
@@ -96,4 +101,21 @@ public sealed class DeployOptions
 
     /// <summary>Why the configuration is unusable (null when fine): the registry host must be a valid ACR hostname.</summary>
     public string? AcrHostnameProblem() => Awid.Runtime.ImageReference.HostnameProblem(AcrHostname);
+}
+
+/// <summary>
+/// AWID Deploy requires an active Starter, Pro or Business subscription. When an account no longer has one (the Free plan, a canceled or expired subscription, or a renewal whose
+/// payment failed), nothing can be created, started, restarted, updated or reconfigured at once, and its RUNNING deployments are stopped - never deleted - once the account has been
+/// without a paid plan for <see cref="GracePeriod"/>. Their configuration, environment variables, address and history are kept; the owner starts them again once a paid plan is active.
+/// </summary>
+public sealed class EligibilityOptions
+{
+    /// <summary>On by default: the stop after the grace period is the platform's policy. Off: nothing is stopped for this reason (creations and starts are still refused).</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>How long a running deployment keeps running after its account was first seen without a paid plan. Default 72 hours.</summary>
+    public TimeSpan GracePeriod { get; set; } = TimeSpan.FromHours(72);
+
+    /// <summary>How often accounts with running deployments are checked. Default 10 minutes.</summary>
+    public TimeSpan Interval { get; set; } = TimeSpan.FromMinutes(10);
 }

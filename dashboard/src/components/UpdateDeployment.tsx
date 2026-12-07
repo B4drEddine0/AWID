@@ -158,6 +158,7 @@ function UpdateWithPlan(props: { deployment: Deployment; userId: string; emailVe
 
   if (plan.error && !plan.data) return <ErrorBanner message={plan.error} onRetry={plan.reload} />;
   if (!plan.data) return <Loading lines={3} label="Loading your plan…" />;
-  if (plan.data.access === "none") return <p className="section-note">Deploy is not enabled for your account, so its deployments cannot be updated. You can still delete this one.</p>;
+  if (plan.data.access === "payment_due") return <p className="section-note">The last payment for your plan did not go through, so this deployment cannot be updated until it is paid (update your payment method in Plans and billing). Running deployments are stopped after 72 hours, never deleted.</p>;
+  if (plan.data.access === "none") return <p className="section-note">AWID Deploy needs an active Starter, Pro or Business plan, so its deployments cannot be updated. You can still delete this one.</p>;
   return <UpdateDeploymentForm {...props} limits={plan.data} />;
 }

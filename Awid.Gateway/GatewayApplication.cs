@@ -21,14 +21,23 @@ public static class GatewayApplication
     public const string DeployCreatePolicy = "deploy-create";
     private const string TunnelConnectPolicy = "tunnel-connect";
 
-    /// <summary>The dashboard page that opens Paddle's checkout (the only page whose policy allows Paddle's sandbox hosts).</summary>
+    /// <summary>The dashboard page that opens Paddle's checkout (the only page whose policy allows Paddle's hosts).</summary>
     public const string CheckoutPagePath = "/dashboard/checkout";
 
-    /// <summary>The Content-Security-Policy of <see cref="CheckoutPagePath"/> when the Paddle sandbox provider is configured.</summary>
+    /// <summary>The Content-Security-Policy of <see cref="CheckoutPagePath"/> when the Paddle SANDBOX provider is configured.</summary>
     public const string PaddleCheckoutCsp =
         "default-src 'self'; script-src 'self' https://cdn.paddle.com; style-src 'self' 'unsafe-inline' https://sandbox-cdn.paddle.com; " +
         "img-src 'self' data: https://sandbox-cdn.paddle.com; connect-src 'self' https://sandbox-api.paddle.com; " +
         "frame-src https://sandbox-buy.paddle.com https://sandbox-cdn.paddle.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+
+    /// <summary>
+    /// The same policy for the LIVE provider: exactly the hosts paddle.js v2 uses in production (its script, styles and images from cdn.paddle.com, its price previews from
+    /// api.paddle.com, the checkout frame from buy.paddle.com), and none of the sandbox's.
+    /// </summary>
+    public const string PaddleLiveCheckoutCsp =
+        "default-src 'self'; script-src 'self' https://cdn.paddle.com; style-src 'self' 'unsafe-inline' https://cdn.paddle.com; " +
+        "img-src 'self' data: https://cdn.paddle.com; connect-src 'self' https://api.paddle.com; " +
+        "frame-src https://buy.paddle.com https://cdn.paddle.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
     public static WebApplication Create(string[] args, Action<WebApplicationBuilder>? configure = null, Action<IServiceCollection>? postConfigure = null)
     {
@@ -172,10 +181,15 @@ public static class GatewayApplication
               "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
             : "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
               "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
-        // The dashboard's checkout page, and only it, may load Paddle's SANDBOX checkout (when the Paddle provider is configured): the hosts below are exactly those paddle.js v2
-        // uses in the sandbox (its script from cdn.paddle.com; its styles, images and error page from sandbox-cdn; its price previews from sandbox-api; the checkout frame from
-        // sandbox-buy). Paddle.js injects <style> elements and style attributes, hence 'unsafe-inline' for STYLES on this page only; scripts stay restricted.
+        // The dashboard's checkout page, and only it, may load Paddle's checkout (when the Paddle provider is configured): the hosts are exactly those paddle.js v2 uses in the
+        // configured environment (its script from cdn.paddle.com; in the sandbox its styles, images and error page from sandbox-cdn, its price previews from sandbox-api and the checkout
+        // frame from sandbox-buy; live: cdn, api and buy.paddle.com). Never both sets. Paddle.js injects <style> elements and style attributes, hence 'unsafe-inline' for STYLES on this page only; scripts stay restricted.
         var paddleCheckout = app.Services.GetService<Billing.IPaymentProvider>() is Billing.Paddle.PaddlePaymentProvider;
+        var paddleLive = paddleCheckout && app.Services.GetService<Microsoft.Extensions.Options.IOptions<Billing.PaddleCatalogOptions>>()?.Value.IsLive == true;
+        if (settings.DeployFreePreview.Enabled)
+            app.Logger.LogWarning("Gateway:DeployFreePreview:Enabled is true but is ignored: AWID Deploy requires an active Starter, Pro or Business subscription. Remove DEPLOY_FREE_PREVIEW_ENABLED.");
+        if (paddleLive) app.Logger.LogWarning("Paddle LIVE payments are enabled: real customers can be charged (Billing:Paddle:Environment is production).");
+        else if (paddleCheckout) app.Logger.LogInformation("The Paddle SANDBOX provider is enabled: test payments only.");
         if (settings.AllowAnonymousTunnels && !(app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing")))
         {
             throw new InvalidOperationException("Gateway:AllowAnonymousTunnels may only be enabled in the Development environment.");
@@ -213,7 +227,7 @@ public static class GatewayApplication
             // The checkout sends Paddle's frame this site's origin (never a path or query).
             headers["Referrer-Policy"] = checkout ? "strict-origin-when-cross-origin" : "same-origin";
             headers.XFrameOptions = "DENY";
-            headers.ContentSecurityPolicy = checkout ? PaddleCheckoutCsp : csp;
+            headers.ContentSecurityPolicy = checkout ? (paddleLive ? PaddleLiveCheckoutCsp : PaddleCheckoutCsp) : csp;
             // Prevent cross-origin openers from accessing this window (e.g. via opener.document). The checkout lets Paddle's payment popups (PayPal, 3-D Secure) report back.
             headers["Cross-Origin-Opener-Policy"] = checkout ? "same-origin-allow-popups" : "same-origin";
             // Prevent cross-origin loads of gateway resources (dashboard, API responses) from other origins.

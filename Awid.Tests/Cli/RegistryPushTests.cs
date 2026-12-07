@@ -199,7 +199,11 @@ public sealed class RegistryPushTests : IAsyncDisposable
         await StartAsync();
         _gateway.Status = () => _gateway.Json(200, _gateway.StatusBody(access: "none"));
         Assert.Equal(ExitCodes.Error, await PushAsync());
-        Assert.Contains("not enabled for your account", _err.ToString());
+        Assert.Contains("needs an active Starter, Pro or Business plan", _err.ToString());
+
+        _gateway.Status = () => _gateway.Json(200, _gateway.StatusBody(access: "payment_due"));   // a failed renewal: refused before the build too
+        Assert.Equal(ExitCodes.Error, await PushAsync());
+        Assert.Contains("The last payment for your AWID plan did not go through", _err.ToString());
 
         _gateway.Status = () => _gateway.Json(200, _gateway.StatusBody(paused: true));
         Assert.Equal(ExitCodes.Error, await PushAsync());
@@ -264,7 +268,7 @@ public sealed class RegistryPushTests : IAsyncDisposable
     [InlineData(503, "REGISTRY_UNAVAILABLE", "30", "busy or unavailable", "30 seconds")]
     [InlineData(502, "REGISTRY_ERROR", null, "could not issue", null)]
     [InlineData(403, "EMAIL_NOT_VERIFIED", null, "email address is not verified", null)]
-    [InlineData(403, "DEPLOY_ACCESS_REQUIRED", null, "not enabled for your account", null)]
+    [InlineData(403, "DEPLOY_ACCESS_REQUIRED", null, "needs an active Starter, Pro or Business plan", null)]
     public async Task A_refused_credential_request_is_explained_with_the_wait_and_never_retried(int status, string code, string? retryAfter, string message, string? wait)
     {
         await StartAsync();

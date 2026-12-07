@@ -148,7 +148,8 @@ public sealed class GatewayOptions
     public TimeSpan DeployCreateTimeout { get; set; } = TimeSpan.FromSeconds(90);
 
     /// <summary>
-    /// The AWID Deploy free preview (<c>Gateway:DeployFreePreview</c>). OFF by default: nothing changes until the operator turns it on at release.
+    /// OBSOLETE: the former AWID Deploy free preview (<c>Gateway:DeployFreePreview</c>). Still read, so that an existing <c>deploy/.env</c> keeps working, but it no longer grants
+    /// anything: AWID Deploy requires an active Starter, Pro or Business subscription. The gateway logs a warning at startup when it is set to true.
     /// </summary>
     public DeployFreePreviewOptions DeployFreePreview { get; set; } = new();
 
@@ -235,7 +236,7 @@ public sealed class AdminOptions
 
 public sealed class DeployFreePreviewOptions
 {
-    /// <summary>Off unless set to true (<c>Gateway:DeployFreePreview:Enabled</c>, from <c>DEPLOY_FREE_PREVIEW_ENABLED</c> in <c>deploy/.env</c>).</summary>
+    /// <summary>Obsolete and ignored (<c>Gateway:DeployFreePreview:Enabled</c>, from <c>DEPLOY_FREE_PREVIEW_ENABLED</c> in <c>deploy/.env</c>): it no longer opens Deploy to the Free plan.</summary>
     public bool Enabled { get; set; }
 }
 

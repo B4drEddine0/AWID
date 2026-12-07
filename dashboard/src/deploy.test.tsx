@@ -367,7 +367,10 @@ describe("status and error wording", () => {
   it("words create and delete failures in plain language", () => {
     const create = (e: unknown) => describeDeployError(e, "create");
     expect(create(toError(403, { title: "x", extensions: { code: "EMAIL_NOT_VERIFIED" } })).message).toMatch(/Verify your email/);
-    expect(create(toError(403, { title: "Beta access required", detail: "Deploy is currently in private beta." })).message).toBe("Deploy is not enabled for your account.");
+    expect(create(toError(403, { title: "Beta access required", detail: "Deploy is currently in private beta." })).message).toBe("AWID Deploy needs an active Starter, Pro or Business plan. Choose one in Plans and billing.");
+    // The current server's own words, which say what to do, are kept.
+    expect(create(toError(403, { title: "Paid plan required", detail: "AWID Deploy needs an active Starter, Pro or Business plan, and your account has none." })).message).toBe("AWID Deploy needs an active Starter, Pro or Business plan, and your account has none.");
+    expect(create(toError(403, { title: "Payment required", detail: "The last payment for your plan did not go through." })).message).toBe("The last payment for your plan did not go through.");
     expect(create(toError(401, undefined)).message).toMatch(/Sign in again/);
     expect(create(toError(409, { title: "Deployment limit reached", detail: "You have reached your limit of 2 deployment(s)." })).message).toBe("Deployment limit reached: You have reached your limit of 2 deployment(s).");
     expect(create(toError(400, { title: "Invalid deployment request", errors: { request: ["Memory must be at least 32 MB (got 1).", "Port must be between 1 and 65535."] } })).problems).toEqual(["Memory must be at least 32 MB (got 1).", "Port must be between 1 and 65535."]);
@@ -505,7 +508,7 @@ describe("Deploy page", () => {
   it("says Deploy is not enabled, and offers no form, when the account has no access and no deployments", async () => {
     const spy = gateway(base({ "GET /api/me/deploy": () => json(noAccess) }));
     renderDeploy("/dashboard/deploy");
-    expect(await screen.findByText("Deploy is not enabled for your account yet", {}, slow)).toBeTruthy();
+    expect(await screen.findByText("AWID Deploy needs a paid plan", {}, slow)).toBeTruthy();
     expect(calls(spy, "GET /api/deploy/deployments")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Create deployment" })).toBeNull();
     expect(screen.queryByText("Create a deployment")).toBeNull();
@@ -520,8 +523,8 @@ describe("Deploy page", () => {
     expect(await screen.findByText("Your deployments (2)", {}, slow)).toBeTruthy();
     expect(screen.getByRole("link", { name: "my-app" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "worker" })).toBeTruthy();
-    expect(screen.getByText(/Deploy is not enabled for your account, so you cannot create new deployments/)).toBeTruthy();
-    expect(screen.queryByText("Deploy is not enabled for your account yet")).toBeNull();
+    expect(screen.getByText(/Your account has no active Starter, Pro or Business plan, so deployments cannot be created/)).toBeTruthy();
+    expect(screen.queryByText("AWID Deploy needs a paid plan")).toBeNull();
     expect(screen.queryByText(/Each deployment may use up to/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Create deployment" })).toBeNull();
     expect(screen.queryByText("Create a deployment")).toBeNull();
@@ -548,7 +551,7 @@ describe("Deploy page", () => {
     expect(await screen.findByText('Deployment "my-app" was deleted.', {}, slow)).toBeTruthy();
     expect(calls(spy, `DELETE /api/deploy/deployments/${id}`)).toHaveLength(1);
     // Nothing left, and still no way to create: the plain "not enabled" state.
-    expect(await screen.findByText("Deploy is not enabled for your account yet", {}, slow)).toBeTruthy();
+    expect(await screen.findByText("AWID Deploy needs a paid plan", {}, slow)).toBeTruthy();
   });
 
   it("keeps the page, and what was typed into the form, when a background refresh fails", async () => {
@@ -691,7 +694,7 @@ describe("Deploy page", () => {
   it.each([
     ["the plan's deployment limit", problem(409, "Deployment limit reached", "You have reached your limit of 2 deployment(s). Delete an existing deployment to create a new one."), /Deployment limit reached: You have reached your limit of 2/],
     ["an image that cannot be pulled", problem(502, "Image pull failed", "The image could not be pulled from the registry. Check that it exists in your namespace and the digest is correct."), /Image pull failed: The image could not be pulled/],
-    ["a missing entitlement, without the server's wording", problem(403, "Beta access required", "Deploy is currently in private beta."), /^Deploy is not enabled for your account\.$/],
+    ["a missing entitlement, without the server's wording", problem(403, "Beta access required", "Deploy is currently in private beta."), /^AWID Deploy needs an active Starter, Pro or Business plan\. Choose one in Plans and billing\.$/],
     ["an unverified email", json({ title: "Please verify your email address before deploying.", status: 403, extensions: { code: "EMAIL_NOT_VERIFIED" } }, 403), /Verify your email address to create or delete deployments/],
     ["the gateway's rate limit", new Response("Deployment creation rate limit exceeded. Try again in a minute.", { status: 429 }), /rate limit exceeded/],
   ])("explains %s", async (_name, response, message) => {

@@ -70,6 +70,19 @@ services:
       Gateway__DeployFreePreview__Enabled: ${DEPLOY_FREE_PREVIEW_ENABLED:-false}
       # Administrators (docs/admin-dashboard.md): comma-separated user ids. Empty: nobody, and /api/admin/* answers 404. Not a secret.
       Gateway__Admin__UserIds: ${ADMIN_USER_IDS:-}
+      # Paddle billing (docs/paddle-live.md). OFF unless deploy/.env sets the variables below: with none of them set there is no payment provider and paid plans stay "coming soon".
+      # PADDLE_ENVIRONMENT is "sandbox" (test payments; refused in Production) or "production" (LIVE: real customers are charged). Live also needs PADDLE_LIVE_DOMAIN to equal PUBLIC_DOMAIN
+      # (the one domain real payments may run on) and the three credentials together; a half-set live section stops the Gateway at startup. The product and price ids are not secrets;
+      # the API key, webhook secret and client-side token are, and live only in deploy/.env (mode 0600), never in Git. Empty strings count as not set.
+      Billing__Paddle__Environment: ${PADDLE_ENVIRONMENT:-}
+      Billing__Paddle__LiveDomain: ${PADDLE_LIVE_DOMAIN:-}
+      Billing__Paddle__ProductId: ${PADDLE_PRODUCT_ID:-}
+      Billing__Paddle__Prices__starter: ${PADDLE_PRICE_STARTER:-}
+      Billing__Paddle__Prices__pro: ${PADDLE_PRICE_PRO:-}
+      Billing__Paddle__Prices__business: ${PADDLE_PRICE_BUSINESS:-}
+      Billing__Paddle__ApiKey: ${PADDLE_API_KEY:-}
+      Billing__Paddle__WebhookSecret: ${PADDLE_WEBHOOK_SECRET:-}
+      Billing__Paddle__ClientToken: ${PADDLE_CLIENT_TOKEN:-}
       # AWID Deploy registry credentials (docs/registry-operations.md): the Gateway mints short-lived Azure Container Registry push credentials for `awid deploy push`.
       # OFF unless deploy/.env says REGISTRY_ENABLED=true; while off, /api/registry/* and /api/operator/registry/* answer 404 and the janitor does nothing. NO SECRET is involved:
       # the Gateway authenticates to Azure with its user-assigned managed identity (REGISTRY_MANAGED_IDENTITY_CLIENT_ID is a client id, not a credential). The values below are

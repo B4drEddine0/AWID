@@ -105,7 +105,7 @@ public sealed class RegistryCliGatewayTests
             {
                 var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
                 var user = await db.Users.SingleAsync(u => u.Email == "cli@example.test");
-                db.BetaEntitlements.Add(new BetaEntitlement { Id = Guid.NewGuid(), UserId = user.Id, Product = "deploy", GrantedAt = DateTimeOffset.UtcNow });
+                db.Subscriptions.Add(DeployAccess.PaidPlan(user.Id));   // Deploy requires an active paid plan
                 var token = await scope.ServiceProvider.GetRequiredService<AccessTokenService>().CreateAsync(user.Id, "cli test", DateTimeOffset.UtcNow.AddDays(1), null, CancellationToken.None);
                 await db.SaveChangesAsync();
                 (userId, bearer) = (user.Id, token!.Secret);

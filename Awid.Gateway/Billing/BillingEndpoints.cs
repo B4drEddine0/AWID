@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 
 namespace Awid.Gateway.Billing;
 
-public sealed record PlanChangeRequest(string? Plan);
+/// <param name="AcceptedPolicyVersion">The version of the Terms and the Refund policy the customer accepted; required for a purchase and it must equal the server's current version.</param>
+public sealed record PlanChangeRequest(string? Plan, string? AcceptedPolicyVersion = null);
 
 /// <summary>
 /// <c>GET /api/plans</c> (public: what the pricing page shows), <c>GET /api/billing</c> and <c>POST /api/billing/plan</c> (the signed-in user's plan, subscription, invoices and plan
@@ -73,6 +74,8 @@ public static class BillingEndpoints
             // A checkout started and not paid yet (choosing the plan again starts a fresh one). It grants nothing until a verified payment.
             pendingCheckout = pending is null ? null : new { pending.Plan, pending.CreatedAt },
             catalog = await CatalogAsync(settings, provider, rates, ct),
+            // The version of the Terms and the Refund policy a purchase must be accepted under (the dashboard sends back the version it showed).
+            policy = new { version = BillingPolicy.Version, documents = BillingPolicy.Documents.Split(',') },
         });
     }
 
@@ -80,11 +83,12 @@ public static class BillingEndpoints
     {
         var email = http.User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value ?? "";
         var returnUrl = $"{controlPlane.Value.DashboardUrl?.TrimEnd('/')}/dashboard/billing";
-        var result = await billing.RequestPlanChangeAsync(http.User.GetUserId(), email, body.Plan, returnUrl, ct);
+        var result = await billing.RequestPlanChangeAsync(http.User.GetUserId(), email, body.Plan, body.AcceptedPolicyVersion, returnUrl, ct);
         return result.Kind switch
         {
             "invalid" => Results.ValidationProblem(new Dictionary<string, string[]> { ["plan"] = [result.Message] }),
             "unavailable" => Results.Problem(result.Message, statusCode: 409, title: "Plan not available"),
+            "acceptance_required" => Results.ValidationProblem(new Dictionary<string, string[]> { ["acceptedPolicyVersion"] = [result.Message] }),
             _ => Results.Ok(result),
         };
     }

@@ -5,6 +5,7 @@ import { useAuth } from "../auth";
 import { ErrorBanner, Field, useAsync } from "../components/ui";
 import { TurnstileWidget } from "../components/Turnstile";
 import { dashboardPath } from "../routes";
+import { LegalLinks } from "../site/LegalLinks";
 
 /** Only same-site relative paths are allowed as a post-login destination (no open redirect). */
 export function safeNext(next: string | null): string {
@@ -23,6 +24,9 @@ function AuthFrame({ title, children }: { title: string; children: React.ReactNo
           {children}
         </div>
       </main>
+      <footer className="auth-legal">
+        <LegalLinks />
+      </footer>
     </div>
   );
 }

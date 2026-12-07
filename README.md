@@ -22,20 +22,25 @@ The whole platform is in this repository: the gateway and control plane (ASP.NET
 
 * `awid deploy init` recognises a project (Next.js, Node.js, Vite, Angular, ASP.NET Core, FastAPI, Flask, Django, Go, Spring Boot, Laravel, Rails and others) and writes `awid.toml`, a non-root `Dockerfile` and a `.dockerignore`; `awid deploy push` builds, pushes and deploys.
 * Updates replace the same deployment in place and roll back automatically if the new version does not start or does not answer its health path. Environment variables are secret or plain, encrypted at rest, and never read back. Logs, stop, start, restart and delete.
+* Requires an **active Starter, Pro or Business plan**: the Free plan covers tunnels and the dashboard only. Without an active paid plan (including a renewal whose payment failed) nothing can be created, started or changed, and running deployments are stopped, never deleted, after a 72-hour grace period (`Deploy:Eligibility`).
 * Plans with enforced limits, an administration dashboard for operators, and **custom domains** (an extra host name for a deployment; **off until an operator enables them**, see [docs/custom-domains.md](docs/custom-domains.md)).
 
 **Accounts, billing and administration**
 
 * Server-side sessions, hashed access tokens, optional email verification and password reset, optional Cloudflare Turnstile on browser login.
-* Free, Starter, Pro and Business plans and online payment through Paddle, **in Paddle's sandbox only** ([docs/paddle-sandbox.md](docs/paddle-sandbox.md), [docs/pricing-and-billing.md](docs/pricing-and-billing.md)).
+* Free, Starter, Pro and Business plans and online payment through Paddle, **in Paddle's sandbox only** ([docs/paddle-sandbox.md](docs/paddle-sandbox.md), [docs/pricing-and-billing.md](docs/pricing-and-billing.md)); live support exists but is not enabled ([docs/paddle-live.md](docs/paddle-live.md)).
+* Public Terms, Privacy, Refund and cancellation and Contact pages, with an unchecked acceptance box before a first purchase; not final until the operator's details are supplied ([docs/legal-pages.md](docs/legal-pages.md)).
 
 ## Project status
 
-> **Status (2026-12-02):** early stage, run by its maintainer. What the repository's own records show:
+> **The hosted service (intended offering).** AWID is meant to be used as a hosted service at `awid.dev`, run by its maintainer: AWID Tunnel free during the public preview, and AWID Deploy on the paid plans (Starter, Pro, Business). That is the product the website and the documentation describe. It is a description of the offering, **not a statement that the service is up**: its availability is not monitored or verified by this repository.
+
+> **Status (2026-12-07):** early stage, run by its maintainer. What the repository's own records show:
 >
-> * **Operated by the maintainer, availability not guaranteed:** an instance at `awid.dev` (the CLI's default gateway, and where the installers and CLI releases are served) on the single-VM setup in [`docs/staging.md`](docs/staging.md), and AWID Deploy on a separate VM with limited capacity ([`docs/deploy-operations.md`](docs/deploy-operations.md)). It is a single-maintainer deployment and can be offline; everything in this repository also works against a gateway you run yourself.
-> * **Sandbox only:** paid plans and online payment. The Paddle sandbox checkout, webhooks and plan limits were verified end to end locally; no real payment can be taken, a production gateway refuses Paddle sandbox settings and live credentials, and paid plans are not offered unless an administrator enables them.
-> * **Implemented but off by default, not verified with real use:** email verification and password reset (off in the shipped Compose stack; they need Azure Communication Services, see [`docs/deployment.md`](docs/deployment.md#email-optional)), the platform-managed container registry, the free preview of AWID Deploy, and custom domains.
+> * **Operated by the maintainer, availability not guaranteed:** an instance at `awid.dev` (the CLI's default gateway, and where the installers and CLI releases are served) on the single-VM setup in [`docs/staging.md`](docs/staging.md), and AWID Deploy on a separate VM with limited capacity ([`docs/deploy-operations.md`](docs/deploy-operations.md)). It is a single-maintainer deployment and can be offline (every `awid.dev` address answered HTTP 522 on 2026-12-03); everything in this repository also works against a gateway you run yourself.
+> * **Sandbox only:** paid plans and online payment. The Paddle sandbox checkout, webhooks and plan limits were verified end to end locally; no real payment can be taken, a production gateway refuses Paddle sandbox settings and live credentials unless live mode is deliberately configured ([`docs/paddle-live.md`](docs/paddle-live.md)), and paid plans are not offered unless an administrator enables them.
+> * **Built in this repository, not yet released to the hosted instance:** AWID Deploy for active paid plans only, with running deployments stopped after the 72-hour grace period; the public Terms, Privacy, Refund and cancellation and Contact pages, which are not final until the operator's details are supplied ([`docs/legal-pages.md`](docs/legal-pages.md)).
+> * **Implemented but off by default, not verified with real use:** email verification and password reset (off in the shipped Compose stack; they need Azure Communication Services, see [`docs/deployment.md`](docs/deployment.md#email-optional)), the platform-managed container registry, and custom domains (they need the Deploy VM's ports 80 and 443 open to the internet and a static public IPv4 first; see the rollout in [`docs/custom-domains.md`](docs/custom-domains.md#rollout-in-order-each-step-is-reversible)).
 > * **Not verified on a real host:** the production stack in [`docs/deployment.md`](docs/deployment.md) (`deploy/docker-compose.yml`); CI builds and smoke-tests it.
 > * **Planned, not started:** deploying images from other registries (Docker Hub, GHCR and others). Until then a deployment's image must be in the platform registry under the owner's user id, which ordinary accounts cannot push to while the managed registry is off.
 >
@@ -90,6 +95,7 @@ The control plane runs inside the gateway process (a modular monolith), so a rev
 | `deploy/`, `Dockerfile` | Gateway stack: Caddy (TLS) → gateway → PostgreSQL, for production and staging |
 | `deploy-vm/` | Host files of the AWID Deploy VM: services, firewall, backups, packaging |
 | `install.ps1`, `install.sh` | The CLI installers served from `awid.dev` (see [Installing the CLI](#installing-the-cli)) |
+| `.claude/skills/awid-infrastructure-setup/` | A Claude skill for setting up and running AWID's own infrastructure on Azure: discovery, a costed plan, approval-gated provisioning, host setup, DNS/TLS, backups, verification and migration (see [Infrastructure with Claude](docs/README.md#infrastructure-with-claude)) |
 | `.claude/skills/impeccable/`, `.impeccable/` | Vendored third-party design guidance used with AI coding tools while building the UI. Not part of the product; Apache 2.0, see `NOTICE` |
 | `docs/` | [protocol](docs/protocol.md), [architecture & threat model](docs/architecture.md), [deployment](docs/deployment.md), [staging without a domain](docs/staging.md), [release checklist](docs/release-checklist.md), [registry credentials runbook](docs/registry-operations.md) |
 
@@ -477,6 +483,7 @@ The [documentation index](docs/README.md) lists every document and separates the
 | [docs/configuration.md](docs/configuration.md) | Settings and environment variables of the gateway, Deploy API and runtime manager |
 | [docs/deployment.md](docs/deployment.md) | Running the gateway stack; what is verified and what is only documented |
 | [docs/deploy-vm-setup.md](docs/deploy-vm-setup.md), [docs/deploy-operations.md](docs/deploy-operations.md) | Provisioning and operating the AWID Deploy VM |
+| [.claude/skills/awid-infrastructure-setup](.claude/skills/awid-infrastructure-setup/SKILL.md) | A Claude skill that walks through provisioning, configuring, verifying, backing up and migrating the infrastructure, with a plan and your approval before anything is created |
 | [docs/protocol.md](docs/protocol.md) | The tunnel wire protocol |
 | [docs/custom-domains.md](docs/custom-domains.md), [docs/pricing-and-billing.md](docs/pricing-and-billing.md), [docs/paddle-sandbox.md](docs/paddle-sandbox.md), [docs/admin-dashboard.md](docs/admin-dashboard.md) | Product areas |
 
@@ -493,7 +500,7 @@ Contributions are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Everyo
 What the repository's records say is open, in no particular order and without dates:
 
 * Verify the production stack on a real host with DNS and TLS, and publish a CLI release that contains AWID Deploy (0.2.0).
-* Enable and verify, with real use, what is implemented but off by default: email delivery, the managed registry, the free preview of AWID Deploy and custom domains (each has prerequisites in its document).
+* Enable and verify, with real use, what is implemented but off by default: email delivery, the managed registry and custom domains (each has prerequisites in its document).
 * Move online payment from Paddle's sandbox to production, which needs a separate, deliberate step and is not done.
 * Deploy images from registries other than the platform's own (planned, not started).
 

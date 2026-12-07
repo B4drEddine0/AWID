@@ -17,7 +17,8 @@ public sealed class PaddleApiException(int status, string? code, string? detail)
 }
 
 /// <summary>
-/// The Paddle Billing API, SANDBOX only: the host is fixed (<see cref="PaddleCatalogOptions.ApiBaseUrl"/>) and the API key is a sandbox key (checked at startup). Requests and answers
+/// The Paddle Billing API: the host follows the configured environment (<see cref="PaddleCatalogOptions.ApiBaseUrl"/>: the sandbox's, or api.paddle.com only for a validated live
+/// configuration) and cannot be set separately; the API key belongs to that environment (checked at startup). Requests and answers
 /// are JSON in snake_case; an answer is the entity in <c>data</c>. The key is sent per request and never logged.
 /// </summary>
 public sealed class PaddleApi(IHttpClientFactory clients, IOptions<PaddleCatalogOptions> options)
@@ -33,8 +34,8 @@ public sealed class PaddleApi(IHttpClientFactory clients, IOptions<PaddleCatalog
     /// <summary>The <c>data</c> of the answer (an entity, or an array for a list).</summary>
     public async Task<JsonElement> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
     {
-        if (path.Contains("://", StringComparison.Ordinal) || !path.StartsWith('/')) throw new InvalidOperationException("Paddle API paths are relative to the sandbox API host.");
-        using var request = new HttpRequestMessage(method, PaddleCatalogOptions.ApiBaseUrl + path);
+        if (path.Contains("://", StringComparison.Ordinal) || !path.StartsWith('/')) throw new InvalidOperationException("Paddle API paths are relative to the configured Paddle API host.");
+        using var request = new HttpRequestMessage(method, options.Value.ApiBaseUrl + path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.ApiKey);
         request.Headers.Add("Paddle-Version", "1");
         if (body is not null) request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");

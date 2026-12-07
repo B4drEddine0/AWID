@@ -16,7 +16,8 @@ const pages: Record<string, { title: string; body: string; json?: string; ms: [n
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
-export function Experience({ actions }: { actions?: ReactNode }) {
+/** The hero. `title` and `lede` let the landing page introduce the whole platform; the defaults describe the tunnel alone. */
+export function Experience({ actions, kicker, title, lede }: { actions?: ReactNode; kicker?: ReactNode; title?: ReactNode; lede?: ReactNode }) {
   const [stage, setStage] = useState<Stage>("idle");
   const [port, setPort] = useState(3000);
   const [lines, setLines] = useState<Line[]>([{ text: "Type a command and press Enter. An empty prompt runs awid http 3000; try help for more.", tone: "demo" }]);
@@ -267,11 +268,11 @@ export function Experience({ actions }: { actions?: ReactNode }) {
 
       <div ref={spaceRef} className="xp-space" aria-hidden="true" />
       <div className="xp-head">
+        {kicker && <p className="xp-kicker">{kicker}</p>}
         <h1 id="hero-title" className="xp-title">
-          <span>Your localhost,</span>{" "}
-          <span className="xp-title-accent">on a public HTTPS address.</span>
+          {title ?? <><span>Your localhost,</span>{" "}<span className="xp-title-accent">on a public HTTPS address.</span></>}
         </h1>
-        <p className="xp-lede">One command opens an outbound tunnel from your machine to awid.dev. Type it on the laptop below, then open the address from the visitor&apos;s phone.</p>
+        <p className="xp-lede">{lede ?? <>One command opens an outbound tunnel from your machine to awid.dev. Type it on the laptop below, then open the address from the visitor&apos;s phone.</>}</p>
         {actions && <div className="xp-actions">{actions}</div>}
       </div>
 

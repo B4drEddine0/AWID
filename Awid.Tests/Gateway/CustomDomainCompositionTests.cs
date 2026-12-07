@@ -35,8 +35,8 @@ public sealed class CustomDomainCompositionTests
     public async Task Through_the_gateway_the_plans_allowance_isolation_and_activation_hold_end_to_end()
     {
         await using var stack = await GatewayDeployCompositionTests.Stack.StartAsync(freePreview: true);
-        var (pro, proId) = await stack.CreateUserAsync("pro-domains@example.com", betaAccess: false);
-        var (free, freeId) = await stack.CreateUserAsync("free-domains@example.com", betaAccess: false);
+        var (pro, proId) = await stack.CreateUserAsync("pro-domains@example.com", deployAccess: false);
+        var (free, freeId) = await stack.CreateUserAsync("free-domains@example.com", deployAccess: false);
         using var _ = pro;
         using var __ = free;
         await PaidAsync(stack, proId, PlanCatalog.Pro);
@@ -47,9 +47,9 @@ public sealed class CustomDomainCompositionTests
         string deployment;
         using (var created = await pro.Http.PostAsJsonAsync("/api/deploy/deployments", GatewayDeployCompositionTests.CreateBody("pro-app", proId)))
             deployment = (await JsonAsync(created)).GetProperty("deploymentId").GetString()!;
-        string freeDeployment;
-        using (var created = await free.Http.PostAsJsonAsync("/api/deploy/deployments", GatewayDeployCompositionTests.CreateBody("free-app", freeId)))
-            freeDeployment = (await JsonAsync(created)).GetProperty("deploymentId").GetString()!;
+        // Free: AWID Deploy is not included at all, so there is no deployment to give a domain to.
+        using (var refused = await free.Http.PostAsJsonAsync("/api/deploy/deployments", GatewayDeployCompositionTests.CreateBody("free-app", freeId)))
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
 
         // Pro: three domains (its allowance, from the real Gateway's answer), then a clear refusal.
         var ids = new List<string>();
@@ -65,10 +65,6 @@ public sealed class CustomDomainCompositionTests
             Assert.Contains("up to 3 custom domains", (await JsonAsync(fourth)).GetProperty("detail").GetString());
         }
 
-        // Free: not included.
-        using (var refused = await free.Http.PostAsJsonAsync($"/api/deploy/deployments/{freeDeployment}/domains", new { hostname = "free.example.com" }))
-            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-
         // Another user cannot reach the Pro user's domains through the proxy.
         using (var peek = await free.Http.GetAsync($"/api/deploy/deployments/{deployment}/domains")) Assert.Equal(HttpStatusCode.NotFound, peek.StatusCode);
         using (var steal = await free.Http.DeleteAsync($"/api/deploy/deployments/{deployment}/domains/{ids[0]}")) Assert.Equal(HttpStatusCode.NotFound, steal.StatusCode);
@@ -79,14 +75,14 @@ public sealed class CustomDomainCompositionTests
         using (var verified = await pro.Http.PostAsync($"/api/deploy/deployments/{deployment}/domains/{ids[0]}/verify", null))
             Assert.Equal("active", (await JsonAsync(verified)).GetProperty("status").GetString());
         Assert.Equal(["site1.example.com"], stack.DeployApi.Runtime.Hostnames[deployment]);
-        Assert.False(stack.DeployApi.Runtime.Hostnames.ContainsKey(freeDeployment));
+        Assert.Single(stack.DeployApi.Runtime.Hostnames);   // only the Pro user's deployment has a route with a custom name
     }
 
     [PostgresFact]
     public async Task The_gateway_limits_how_often_one_user_can_claim_or_check_domains()
     {
         await using var stack = await GatewayDeployCompositionTests.Stack.StartAsync();
-        var (user, userId) = await stack.CreateUserAsync("busy-domains@example.com", betaAccess: false);
+        var (user, userId) = await stack.CreateUserAsync("busy-domains@example.com", deployAccess: false);
         using var _ = user;
         await PaidAsync(stack, userId, PlanCatalog.Business);
         string deployment;
@@ -109,7 +105,7 @@ public sealed class CustomDomainCompositionTests
     public async Task Spelling_a_domain_path_in_other_letters_reaches_the_same_endpoint_and_is_still_counted()
     {
         await using var stack = await GatewayDeployCompositionTests.Stack.StartAsync();
-        var (user, userId) = await stack.CreateUserAsync("case-domains@example.com", betaAccess: false);
+        var (user, userId) = await stack.CreateUserAsync("case-domains@example.com", deployAccess: false);
         using var _ = user;
         await PaidAsync(stack, userId, PlanCatalog.Business);
         string deployment;

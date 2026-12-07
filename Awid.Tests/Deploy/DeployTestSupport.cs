@@ -554,13 +554,20 @@ internal sealed class DeployApp : IAsyncDisposable
         public bool None { get; set; }
         /// <summary>The Core answers 503.</summary>
         public bool Down { get; set; }
+        /// <summary>The account's renewal payment failed: the Core answers <c>payment_due</c> with no entitlements.</summary>
+        public bool PaymentDue { get; set; }
+        /// <summary>The account is suspended: the Core answers <c>suspended</c> with no entitlements.</summary>
+        public bool Suspended { get; set; }
     }
 
     private sealed class EntitlementsHandler(int maxDeployments, TestPlan plan) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(plan.Down ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : plan.None
-                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"deploy\":null,\"access\":\"none\"}", Encoding.UTF8, "application/json") }
+            Task.FromResult(plan.Down ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : plan.None || plan.PaymentDue || plan.Suspended
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"{{\"deploy\":null,\"access\":\"{(plan.Suspended ? "suspended" : plan.PaymentDue ? "payment_due" : "none")}\"}}", Encoding.UTF8, "application/json"),
+                }
                 : new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent($"{{\"deploy\":{{\"maxDeployments\":{maxDeployments},\"maxMemoryMb\":1024,\"maxCpuCores\":2,\"maxDiskMb\":4096,\"maxCustomDomains\":{plan.MaxCustomDomains}}}}}", Encoding.UTF8, "application/json"),

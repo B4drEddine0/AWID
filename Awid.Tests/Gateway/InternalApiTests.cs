@@ -122,11 +122,16 @@ public sealed class InternalApiTests
         var db = scope.ServiceProvider.GetRequiredService<Awid.ControlPlane.Data.AwidDbContext>();
         var userId = await db.Users.Where(u => u.Email == "beta-user@example.com").Select(u => u.Id).FirstAsync();
 
-        // Grant beta access via operator endpoint.
+        // The operator grants a PAID plan (AWID Deploy requires one; a beta allowlist entry no longer grants anything).
         using var operatorHttp = new HttpClient { BaseAddress = host.Gateway.BaseUri };
         operatorHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", operatorSecret);
-        using var grantResponse = await operatorHttp.PostAsJsonAsync("/api/operator/beta-entitlements",
+        using var betaResponse = await operatorHttp.PostAsJsonAsync("/api/operator/beta-entitlements",
             new { userId = userId.ToString(), product = "deploy", note = "test cohort" });
+        Assert.Equal(HttpStatusCode.Created, betaResponse.StatusCode);
+        using (var none = await CreateServiceClient(host.Gateway).GetAsync($"/api/internal/users/{userId}/entitlements"))
+            Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(await none.Content.ReadAsStringAsync()).RootElement.GetProperty("deploy").ValueKind);
+        using var grantResponse = await operatorHttp.PostAsJsonAsync("/api/operator/subscriptions",
+            new { userId = userId.ToString(), product = "deploy", plan = "starter", startsAt = DateTimeOffset.UtcNow.AddMinutes(-1), endsAt = DateTimeOffset.UtcNow.AddDays(30) });
         Assert.Equal(HttpStatusCode.Created, grantResponse.StatusCode);
 
         // Check entitlements.
@@ -136,8 +141,9 @@ public sealed class InternalApiTests
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
         var deploy = body.GetProperty("deploy");
         Assert.NotEqual(JsonValueKind.Null, deploy.ValueKind);
-        Assert.Equal(2, deploy.GetProperty("maxDeployments").GetInt32());
-        Assert.Equal(256, deploy.GetProperty("maxMemoryMb").GetInt32());
+        Assert.Equal(3, deploy.GetProperty("maxDeployments").GetInt32());   // Starter keeps 3
+        Assert.Equal(512, deploy.GetProperty("maxMemoryMb").GetInt32());
+        Assert.Equal("subscription", body.GetProperty("access").GetString());
     }
 
     [PostgresFact]

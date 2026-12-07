@@ -70,7 +70,7 @@ public sealed partial class RegistryApiContractTests
         {
             var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
             var user = await db.Users.SingleAsync(u => u.Email == "alice@example.test");
-            db.BetaEntitlements.Add(new BetaEntitlement { Id = Guid.NewGuid(), UserId = user.Id, Product = "deploy", GrantedAt = DateTimeOffset.UtcNow });
+            db.Subscriptions.Add(DeployAccess.PaidPlan(user.Id));   // Deploy requires an active paid plan
             await db.SaveChangesAsync();
             userId = user.Id;
         }
@@ -86,7 +86,7 @@ public sealed partial class RegistryApiContractTests
         var idle = await GetAsync();
         AssertSameShape("idle", idle);
         Assert.Equal(userId.ToString("D"), idle!["namespace"]!.GetValue<string>());
-        Assert.Equal("beta", idle["access"]!.GetValue<string>());
+        Assert.Equal("subscription", idle["access"]!.GetValue<string>());
 
         // pending: a row exists, the Azure calls are in flight
         await Db(async db => await new RegistryCredentialStore(db).OpenAsync(userId, DateTimeOffset.UtcNow, new RegistryIssuanceLimits(6, 60), default));

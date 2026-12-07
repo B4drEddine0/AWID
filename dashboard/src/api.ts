@@ -25,7 +25,8 @@ export interface DeviceRequest { userCode: string; clientName: string | null; cr
 export interface PublicConfig { turnstileEnabled: boolean; turnstileSiteKey: string }
 
 /** Where a user's Deploy access comes from ("none": no access, and the limits are all zero). */
-export type DeployAccess = "beta" | "subscription" | "preview" | "suspended" | "none";
+/** "subscription" (an active Starter, Pro or Business plan) is the only access that grants Deploy; "payment_due" is a failed renewal. "beta" and "preview" are no longer sent. */
+export type DeployAccess = "beta" | "subscription" | "preview" | "suspended" | "payment_due" | "none";
 /**
  * `GET /api/me/deploy`: what the account may deploy. The same decision the Deploy API enforces. Two counts: `maxActiveDeployments` may RUN at once, `maxSavedProjects` may be
  * KEPT (running or stopped); `maxDeployments` is the older single count and equals `maxSavedProjects`.
@@ -86,6 +87,8 @@ export interface BillingView {
   invoices: { number: string; status: string; plan: string; amountMinor: number; currency: string; periodStart: string; periodEnd: string; createdAt: string; paidAt: string | null }[];
   /** A checkout started and not paid yet: it grants nothing until the payment provider confirms a payment. */
   pendingCheckout?: { plan: string; createdAt: string } | null;
+  /** The version of the Terms and the Refund policy a purchase must be accepted under (older gateways omit it). */
+  policy?: { version: string; documents: string[] };
   catalog: { plans: (Omit<Plan, "prices" | "support" | "logs" | "traffic" | "builds" | "customDomains"> & { prices: { currency: string; amountMinor: number }[] })[]; paymentsAvailable: boolean; currency: string };
 }
 /** One DNS record a user must create for a custom domain (ownership: the TXT record; routing: a CNAME, or A records for an apex domain). */
@@ -105,7 +108,7 @@ export interface CustomDomain {
 /** `available`: the platform offers custom domains; `used` / `max`: the account's allowance (max null when it could not be read). */
 export interface DomainList { available: boolean; used: number; max: number | null; domains: CustomDomain[] }
 
-export interface CheckoutConfig { provider: "paddle"; environment: "sandbox"; clientToken: string }
+export interface CheckoutConfig { provider: "paddle"; environment: "sandbox" | "production"; clientToken: string }
 export interface PlanChangeResult { kind: "coming_soon" | "checkout" | "processing" | "declined" | "scheduled" | "unchanged" | "unavailable" | "invalid"; message: string; redirectUrl?: string | null }
 export interface BuildVariables { args: string[]; secrets: string[] }
 export interface CreateDeployment {
@@ -314,7 +317,8 @@ export const api = {
 
   plans: () => request<PlanCatalogView>("GET", "/plans"),
   billing: () => request<BillingView>("GET", "/billing"),
-  changePlan: (plan: string) => request<PlanChangeResult>("POST", "/billing/plan", { plan }),
+  /** `acceptedPolicyVersion`: the version of the Terms and the Refund policy the customer accepted. The server REQUIRES it (and refuses anything but its current version) for a purchase: a first paid plan or a charged upgrade. */
+  changePlan: (plan: string, acceptedPolicyVersion?: string) => request<PlanChangeResult>("POST", "/billing/plan", acceptedPolicyVersion ? { plan, acceptedPolicyVersion } : { plan }),
   /** What the checkout page needs to open the provider's checkout: public values (the environment and Paddle's client-side token). */
   checkoutConfig: () => request<CheckoutConfig>("GET", "/billing/checkout-config"),
 

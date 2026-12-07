@@ -639,9 +639,8 @@ public static class AdminEndpoints
         if (reason is null) return NeedReason();
         if (PlatformSettings.Problem(key, body.Value) is { } problem) return Results.ValidationProblem(new Dictionary<string, string[]> { ["value"] = [problem] });
 
-        // Offering a plan (or opening the Free plan to everyone) is refused unless the Runtime's configured capacity holds ONE account at that plan's limits. Fails closed.
-        var offered = key == PlatformSettings.FreePlanOpen ? PlanCatalog.Find(PlanCatalog.Free)
-            : PlanCatalog.All.FirstOrDefault(p => key == PlatformSettings.PlanAvailable(p.Id));
+        // Offering a plan is refused unless the Runtime's configured capacity holds ONE account at that plan's limits. Fails closed.
+        var offered = PlanCatalog.All.FirstOrDefault(p => key == PlatformSettings.PlanAvailable(p.Id));
         if (offered is not null && body.Value == "true")
         {
             var fit = CapacityGuard.Evaluate(offered, await CapacityGuard.ReadAsync(deploy, admin, ct));

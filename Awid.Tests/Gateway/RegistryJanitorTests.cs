@@ -486,7 +486,7 @@ public sealed class RegistryJanitorTests
         {
             var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
             var user = await db.Users.SingleAsync(u => u.Email == "alice@example.test");
-            db.BetaEntitlements.Add(new BetaEntitlement { Id = Guid.NewGuid(), UserId = user.Id, Product = "deploy", GrantedAt = DateTimeOffset.UtcNow });
+            db.Subscriptions.Add(DeployAccess.PaidPlan(user.Id));   // Deploy requires an active paid plan
             await db.SaveChangesAsync();
         }
 

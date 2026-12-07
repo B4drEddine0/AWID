@@ -36,7 +36,7 @@ How the environment variables get there depends on where the service runs:
 |---|---|---|
 | Anonymous (temporary) tunnels | `Gateway:AnonymousTunnels:Enabled` (`ANONYMOUS_TUNNELS_ENABLED`) | off |
 | AWID Deploy integration in the gateway | the four Deploy service values below | off (all empty) |
-| Free preview of AWID Deploy | `Gateway:DeployFreePreview:Enabled` (`DEPLOY_FREE_PREVIEW_ENABLED`) | off |
+| Former free preview of AWID Deploy | `Gateway:DeployFreePreview:Enabled` (`DEPLOY_FREE_PREVIEW_ENABLED`) | obsolete and ignored: Deploy needs an active paid plan |
 | Managed container registry | `Gateway:Registry:Enabled` (`REGISTRY_ENABLED`) | off |
 | Custom domains | `Deploy:CustomDomains:Enabled` **and** an expected IPv4 address | off |
 | Administrators | `Gateway:Admin:UserIds` (`ADMIN_USER_IDS`) | empty: nobody; `/api/admin/*` answers 404 |

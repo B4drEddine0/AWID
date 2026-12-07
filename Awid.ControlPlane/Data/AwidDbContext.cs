@@ -31,6 +31,8 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
 
     public DbSet<Invoice> Invoices => Set<Invoice>();
 
+    public DbSet<PolicyAcceptance> PolicyAcceptances => Set<PolicyAcceptance>();
+
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<PaymentProviderEvent> PaymentProviderEvents => Set<PaymentProviderEvent>();
 
@@ -195,6 +197,18 @@ public sealed class AwidDbContext(DbContextOptions<AwidDbContext> options) : DbC
             e.Property(i => i.Provider).HasMaxLength(32);
             e.Property(i => i.ProviderRef).HasMaxLength(128);
             e.HasIndex(i => new { i.UserId, i.CreatedAt });
+        });
+
+        model.Entity<PolicyAcceptance>(e =>
+        {
+            e.ToTable("policy_acceptances");
+            e.HasOne(a => a.User).WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<Subscription>().WithMany().HasForeignKey(a => a.SubscriptionId).OnDelete(DeleteBehavior.SetNull);
+            e.Property(a => a.PolicyVersion).HasMaxLength(32);
+            e.Property(a => a.Documents).HasMaxLength(64);
+            e.Property(a => a.Action).HasMaxLength(16);
+            e.Property(a => a.Plan).HasMaxLength(32);
+            e.HasIndex(a => new { a.UserId, a.AcceptedAt });
         });
 
         model.Entity<Payment>(e =>

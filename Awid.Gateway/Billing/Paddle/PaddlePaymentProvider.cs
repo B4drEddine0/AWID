@@ -8,14 +8,15 @@ namespace Awid.Gateway.Billing.Paddle;
 /// <summary>What the dashboard's checkout page needs to open a provider checkout: public values only (a Paddle client-side token is meant for the browser).</summary>
 public interface ICheckoutClient
 {
-    /// <summary>The environment (<c>sandbox</c>) and the client-side token.</summary>
+    /// <summary>The environment (<c>sandbox</c> or <c>production</c>) and the client-side token.</summary>
     object ClientConfiguration { get; }
 }
 
 /// <summary>
-/// The Paddle Billing provider, SANDBOX only (<see cref="PaddleCatalogOptions"/>: the host is fixed, Live credentials are refused, and it is never registered in Production).
+/// The Paddle Billing provider (<see cref="PaddleCatalogOptions"/>): the sandbox for development, tests and staging, and live only in a validated Production configuration; it is not
+/// registered at all without all three credentials and a valid section.
 /// <list type="bullet">
-///   <item><b>Checkout</b>: a transaction for the plan's sandbox price, for the user's Paddle customer, with AWID's ids in <c>custom_data</c> (set by the server, so the browser cannot
+///   <item><b>Checkout</b>: a transaction for the plan's Paddle price, for the user's Paddle customer, with AWID's ids in <c>custom_data</c> (set by the server, so the browser cannot
 ///     change the plan, the price or the owner); the user pays on Paddle's overlay, opened by AWID's own page <c>/dashboard/checkout</c>. The redirect is never proof of payment.</item>
 ///   <item><b>Plan changes</b> on the existing subscription: an upgrade is <c>prorated_immediately</c> with <c>prevent_change</c> (applied only if the charge succeeds), a downgrade
 ///     <c>full_next_billing_period</c>; both remove a scheduled cancellation first.</item>
@@ -33,7 +34,7 @@ public sealed class PaddlePaymentProvider(
     public string Name => ProviderName;
     public bool IsAvailable => true;
 
-    public object ClientConfiguration => new { provider = ProviderName, environment = PaddleCatalogOptions.Sandbox, clientToken = options.Value.ClientToken };
+    public object ClientConfiguration => new { provider = ProviderName, environment = options.Value.EnvironmentName, clientToken = options.Value.ClientToken };
 
     /// <summary>The dashboard page that opens Paddle's checkout for a transaction.</summary>
     private string CheckoutPage => $"{controlPlane.Value.DashboardUrl?.TrimEnd('/')}/dashboard/checkout";
@@ -41,7 +42,7 @@ public sealed class PaddlePaymentProvider(
     private string PriceFor(string plan, long amountMinor, string currency)
     {
         var definition = PlanCatalog.Find(plan) ?? throw new InvalidOperationException($"Unknown plan {plan}.");
-        if (!options.Value.Prices.TryGetValue(definition.Id, out var price)) throw new InvalidOperationException($"The {definition.Name} plan has no Paddle sandbox price.");
+        if (!options.Value.ActivePrices.TryGetValue(definition.Id, out var price)) throw new InvalidOperationException($"The {definition.Name} plan has no Paddle price.");
         if (amountMinor != PlanCatalog.ChargedAmount(definition) || currency != PlanCatalog.ChargeCurrency)
             throw new InvalidOperationException($"A checkout for {definition.Name} must be for its price in {PlanCatalog.ChargeCurrency}.");
         return price;

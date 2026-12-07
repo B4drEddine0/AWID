@@ -5,7 +5,8 @@ import { App } from "./App";
 import { AuthProvider } from "./auth";
 import { textOf } from "./docs/blocks";
 import { searchDocs } from "./docs/DocsPage";
-import { docPages } from "./docs/pages";
+import { docPages, docPath } from "./docs/pages";
+import { renderToStaticMarkup } from "react-dom/server";
 import { LandingPage } from "./site/LandingPage";
 
 afterEach(() => {
@@ -48,7 +49,7 @@ describe("documentation content", () => {
     const commands = [...allText.matchAll(/\bawid ([a-z][\w-]*)/g)].map((m) => m[1]);
     for (const c of new Set(commands)) expect(["http", "login", "logout", "status", "config", "version", "on", "at", "deploy", "update"], c).toContain(c);
     const options = new Set([...allText.matchAll(/(?<![\w-])--([a-z][a-z-]+)/g)].map((m) => m[1]));
-    for (const o of options) expect(["subdomain", "anonymous", "https", "gateway", "token", "timeout", "no-browser", "paste", "version", "trust", "project", "add-source", "global", "name", "image", "tail", "build-arg", "tech", "print", "regenerate", "toml-only", "secret", "plain", "stdin", "from-env", "from-file", "yes", "allow-env-removal", "check"], o).toContain(o);
+    for (const o of options) expect(["subdomain", "anonymous", "https", "gateway", "token", "timeout", "no-browser", "paste", "version", "trust", "project", "add-source", "global", "name", "image", "tail", "build-arg", "tech", "print", "regenerate", "toml-only", "secret", "plain", "stdin", "from-env", "from-file", "yes", "allow-env-removal", "check", "port", "memory", "cpu", "health-path", "tag", "no-cache", "build-secret"], o).toContain(o);
   });
 
   it("keeps internal infrastructure out of public pages", () => {
@@ -59,7 +60,9 @@ describe("documentation content", () => {
   });
 
   it("states the availability exactly", () => {
-    expect(allText).toContain("Free during the public preview. AWID is currently available at no charge. Usage limits and availability may change as the service evolves.");
+    // AWID Deploy requires a paid plan (Starter, Pro or Business): the availability statement must not suggest that everything is free.
+    expect(allText).toContain("Free during the public preview: AWID Tunnel is currently available at no charge, and AWID Deploy runs on the paid plans. Usage limits and availability may change as the service evolves.");
+    expect(allText).not.toContain("AWID is currently available at no charge");
   });
 });
 
@@ -95,6 +98,61 @@ describe("documentation pages", () => {
     const result = await screen.findByRole("link", { name: /Login and authentication: Where the token is stored/ });
     fireEvent.click(result);
     await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/docs/login#storage"));
+  });
+
+  it("group Tunnel and Deploy in the navigation, with a breadcrumb on every page", async () => {
+    signedOut();
+    renderAt("/docs/deploy-manage#status");
+    expect(await screen.findByRole("heading", { level: 1, name: "Managing deployments" })).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Documentation" });
+    const groups = within(nav).getAllByRole("list").filter((l) => l.getAttribute("aria-labelledby")?.startsWith("docs-group-"));
+    const titles = groups.map((g) => document.getElementById(g.getAttribute("aria-labelledby")!)!.textContent);
+    expect(titles).toEqual(["Get started", "AWID Tunnel", "AWID Deploy", "Reference"]);
+    const deploy = groups[2];
+    for (const name of ["AWID Deploy overview", "Projects and awid.toml", "Managing deployments", "Environment variables", "Custom domains", "Plans and capacity"])
+      expect(within(deploy).getByRole("link", { name })).toBeTruthy();
+    for (const name of ["Starting and stopping tunnels", "Temporary tunnels", "Custom subdomains and projects", "Access tokens and CI"])
+      expect(within(groups[1]).getByRole("link", { name })).toBeTruthy();
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByRole("link", { name: "AWID Deploy" }).getAttribute("href")).toBe("/docs/deploy");
+    expect(within(crumbs).getByText("Managing deployments").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("introduce both capabilities and route new visitors to each", async () => {
+    signedOut();
+    renderAt("/docs");
+    expect(await screen.findByRole("heading", { level: 1, name: "Introduction" })).toBeTruthy();
+    const intro = screen.getByRole("article");
+    expect(within(intro).getByRole("columnheader", { name: "AWID Tunnel" })).toBeTruthy();
+    expect(within(intro).getByRole("columnheader", { name: "AWID Deploy" })).toBeTruthy();
+    expect(within(intro).getAllByRole("link", { name: "AWID Deploy overview" }).length).toBeGreaterThan(0);
+  });
+
+  it("show the Deploy plans exactly as the catalog has them, and custom domains as not switched on", () => {
+    const plans = docPages.find((p) => p.slug === "deploy-plans")!;
+    const text = plans.sections.map((s) => textOf(s.body)).join(" ");
+    expect(text).toContain("$5 / month");
+    expect(text).toContain("$15 / month");
+    expect(text).toContain("$29 / month");
+    const guide = docPages.find((p) => p.slug === "custom-domains")!;
+    const domains = textOf(guide.sections.find((s) => s.id === "availability")!.body);
+    expect(domains).toContain("not switched on for the hosted platform yet");
+    expect(guide.sections.map((s) => s.id)).toEqual(["availability", "address", "plans", "connect", "records", "verification", "https", "manage", "troubleshooting", "limits"]);
+    const records = guide.sections.map((s) => textOf(s.body)).join(" ");
+    for (const fact of ["_awid-challenge.app.example.com", "awid-domain-verification=", "<name>.awid.tech", "letsencrypt.org", "IPv4 only"]) expect(records).toContain(fact);
+    expect(records).not.toMatch(/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/);   // no address is invented: an apex domain uses the A record(s) the dashboard shows
+    expect(domains).toContain("Custom domains are not available on this platform yet.");
+  });
+
+  it("keep every internal documentation link pointing at a page and section that exist", () => {
+    const anchors = new Set(docPages.flatMap((p) => [docPath(p), ...p.sections.map((s) => docPath(p, s.id))]));
+    const links = [...allText.matchAll(/\/docs(?:\/[a-z-]+)?(?:#[a-z0-9-]+)?/g)].map((m) => m[0]);
+    for (const page of docPages) for (const section of page.sections) {
+      const html = renderToStaticMarkup(<MemoryRouter>{section.body}</MemoryRouter>);
+      for (const m of html.matchAll(/href="(\/docs[^"]*)"/g)) links.push(m[1]);
+    }
+    expect(links.length).toBeGreaterThan(20);
+    for (const link of links) expect(anchors.has(link) || anchors.has(link.replace(/#.*$/, "")) && !link.includes("#"), link).toBe(true);
   });
 
   it("shows a not-found page for unknown addresses", async () => {

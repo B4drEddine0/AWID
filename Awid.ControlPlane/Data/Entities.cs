@@ -376,6 +376,34 @@ public sealed class Invoice
     public string? ProviderRef { get; set; }
 }
 
+/// <summary>
+/// Evidence that an account accepted the Terms and Conditions and the Refund and cancellation policy, in the version it was shown, before a purchase. Append-only: rows are never
+/// updated or deleted by the application, and are kept for as long as the account exists (they are not covered by the usage or audit retention). <see cref="AcceptedAt"/> is the
+/// SERVER's clock, never a value from the browser. Holds no payment detail.
+/// </summary>
+public sealed class PolicyAcceptance
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+
+    /// <summary>The policy version the account accepted (the version the server required at that moment: a request for any other version is refused, not recorded).</summary>
+    public required string PolicyVersion { get; set; }
+
+    /// <summary>What was accepted, comma-separated document ids (<c>terms,refund-policy</c>).</summary>
+    public required string Documents { get; set; }
+
+    /// <summary>The purchase the acceptance was for: <c>checkout</c> (a first paid plan) or <c>upgrade</c> (a charged move to a higher paid plan).</summary>
+    public required string Action { get; set; }
+
+    public required string Plan { get; set; }
+
+    /// <summary>The subscription the purchase created or changed, when there is one (null if it is gone).</summary>
+    public Guid? SubscriptionId { get; set; }
+
+    public DateTimeOffset AcceptedAt { get; set; }
+}
+
 /// <summary>One payment attempt as the provider reported it (verified server-side). Never holds card numbers or other payment details: only the provider's reference.</summary>
 public sealed class Payment
 {

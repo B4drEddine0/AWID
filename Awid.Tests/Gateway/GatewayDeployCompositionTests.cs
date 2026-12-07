@@ -108,34 +108,52 @@ public sealed class GatewayDeployCompositionTests
             }
         }
 
-        /// <summary>A signed-in, email-verified user. With <paramref name="betaAccess"/> the operator has granted the "deploy" entitlement.</summary>
-        public async Task<(ApiClient Client, Guid UserId)> CreateUserAsync(string email, bool betaAccess)
+        /// <summary>
+        /// A signed-in, email-verified user. With <paramref name="deployAccess"/> the operator has granted an active subscription to a PAID plan (Business), which is what AWID Deploy
+        /// requires; without it the account is on the Free plan and has no Deploy access.
+        /// </summary>
+        public async Task<(ApiClient Client, Guid UserId)> CreateUserAsync(string email, bool deployAccess)
         {
             var client = await Host.CreateUserAsync(email);
             using var me = await client.Http.GetAsync("/api/me");
             me.EnsureSuccessStatusCode();
             var userId = Guid.Parse(JsonDocument.Parse(await me.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!);
 
-            if (betaAccess)
+            if (deployAccess)
             {
-                using var operatorHttp = new HttpClient { BaseAddress = Host.Gateway.BaseUri };
-                operatorHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _operatorToken);
-                operatorHttp.DefaultRequestHeaders.Add("X-Awid-Csrf", "1");
-                using var grant = await operatorHttp.PostAsJsonAsync("/api/operator/beta-entitlements", new { userId, product = "deploy" });
+                using var operatorHttp = OperatorHttp();
+                using var grant = await operatorHttp.PostAsJsonAsync("/api/operator/subscriptions", new
+                {
+                    userId, product = "deploy", plan = "business", startsAt = DateTimeOffset.UtcNow.AddMinutes(-1), endsAt = DateTimeOffset.UtcNow.AddDays(30),
+                });
                 Assert.Equal(HttpStatusCode.Created, grant.StatusCode);
             }
 
             return (client, userId);
         }
 
-        /// <summary>The operator revokes a user's beta entitlement for Deploy.</summary>
-        public async Task RevokeBetaAsync(Guid userId)
+        /// <summary>The operator grants the former beta allowlist entry for Deploy (which no longer grants anything).</summary>
+        public async Task GrantBetaAsync(Guid userId)
         {
-            using var operatorHttp = new HttpClient { BaseAddress = Host.Gateway.BaseUri };
-            operatorHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _operatorToken);
-            operatorHttp.DefaultRequestHeaders.Add("X-Awid-Csrf", "1");
-            using var revoke = await operatorHttp.DeleteAsync($"/api/operator/beta-entitlements/{userId}/deploy");
-            Assert.True(revoke.IsSuccessStatusCode, $"revoke answered {(int)revoke.StatusCode}");
+            using var operatorHttp = OperatorHttp();
+            using var grant = await operatorHttp.PostAsJsonAsync("/api/operator/beta-entitlements", new { userId, product = "deploy" });
+            Assert.Equal(HttpStatusCode.Created, grant.StatusCode);
+        }
+
+        /// <summary>Sets the status of every Deploy subscription of the user, as the billing service does when a renewal fails (<c>past_due</c>) or a plan ends.</summary>
+        public async Task SetSubscriptionStatusAsync(Guid userId, string status)
+        {
+            await using var scope = Host.Gateway.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<Awid.ControlPlane.Data.AwidDbContext>().Subscriptions.Where(s => s.UserId == userId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, status));
+        }
+
+        private HttpClient OperatorHttp()
+        {
+            var http = new HttpClient { BaseAddress = Host.Gateway.BaseUri };
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _operatorToken);
+            http.DefaultRequestHeaders.Add("X-Awid-Csrf", "1");
+            return http;
         }
 
         /// <summary>A direct call to the Gateway's internal API with the given service token (no session, no proxy).</summary>
@@ -201,7 +219,7 @@ public sealed class GatewayDeployCompositionTests
         }
     }
 
-    /// <summary>A request above the beta limits (256 MB, 0.5 CPU, 512 MB disk), so that what the Deploy API stores shows which numbers the Gateway really answered with.</summary>
+    /// <summary>A request above the paid plans' CPU ceilings (1 vCPU), so that what the Deploy API stores shows which numbers the Gateway really answered with.</summary>
     internal static object CreateBody(string name, Guid owner) => new
     {
         name,
@@ -219,10 +237,10 @@ public sealed class GatewayDeployCompositionTests
     // ---- Link 1 (Gateway → Deploy API) with a valid service token ---------------------------------------------------------------------------
 
     [PostgresFact]
-    public async Task A_beta_user_lists_creates_gets_and_deletes_a_deployment_through_the_real_gateway_and_deploy_api()
+    public async Task A_paying_user_lists_creates_gets_and_deletes_a_deployment_through_the_real_gateway_and_deploy_api()
     {
         await using var stack = await Stack.StartAsync();
-        var (user, userId) = await stack.CreateUserAsync("lifecycle@example.com", betaAccess: true);
+        var (user, userId) = await stack.CreateUserAsync("lifecycle@example.com", deployAccess: true);
         using var _ = user;
 
         using (var empty = await user.Http.GetAsync("/api/deploy/deployments"))
@@ -251,11 +269,12 @@ public sealed class GatewayDeployCompositionTests
         var start = Assert.Single(stack.DeployApi.Runtime.StartCalls);
         Assert.Equal(userId.ToString("D"), start.OwnerId);
 
-        // Entitlements: the limits come from the Gateway's real beta entitlement (256 MB, 0.5 CPU, 512 MB), not from the request or a canned answer.
-        Assert.Equal(256, row.MemoryMb);
+        // Entitlements: the limits come from the Gateway's real answer for the user's paid plan (Business: 512 MB, 0.5 CPU, 2048 MB disk), not from the request (1 CPU) or a
+        // canned answer; the disk is what the request asked for, below the plan's ceiling.
+        Assert.Equal(512, row.MemoryMb);
         Assert.Equal(0.5, row.CpuCores);
-        Assert.Equal(512, row.DiskMb);
-        Assert.Equal(256, start.MemoryMb);
+        Assert.Equal(1024, row.DiskMb);
+        Assert.Equal(512, start.MemoryMb);
 
         using (var list = await user.Http.GetAsync("/api/deploy/deployments"))
         {
@@ -290,8 +309,8 @@ public sealed class GatewayDeployCompositionTests
     public async Task One_users_deployment_is_invisible_to_another_even_when_the_other_forges_the_identity_headers()
     {
         await using var stack = await Stack.StartAsync();
-        var (owner, ownerId) = await stack.CreateUserAsync("owner@example.com", betaAccess: true);
-        var (other, otherId) = await stack.CreateUserAsync("other@example.com", betaAccess: true);
+        var (owner, ownerId) = await stack.CreateUserAsync("owner@example.com", deployAccess: true);
+        var (other, otherId) = await stack.CreateUserAsync("other@example.com", deployAccess: true);
         using var _o = owner;
         using var _x = other;
 
@@ -334,7 +353,7 @@ public sealed class GatewayDeployCompositionTests
     {
         var deployAccepts = RandomSecret("some-other-gateway-token");
         await using var stack = await Stack.StartAsync(deployExpectsGatewayToken: deployAccepts);
-        var (user, userId) = await stack.CreateUserAsync("wrongtoken@example.com", betaAccess: true);
+        var (user, userId) = await stack.CreateUserAsync("wrongtoken@example.com", deployAccess: true);
         using var _ = user;
 
         using (var list = await user.Http.GetAsync("/api/deploy/deployments"))
@@ -366,11 +385,11 @@ public sealed class GatewayDeployCompositionTests
     // ---- Link 2 (Deploy API → Gateway Core) --------------------------------------------------------------------------------------------------
 
     [PostgresFact]
-    public async Task The_real_entitlements_answer_has_the_shape_the_deploy_api_reads_and_a_user_without_beta_access_is_refused()
+    public async Task The_real_entitlements_answer_has_the_shape_the_deploy_api_reads_and_a_user_without_a_paid_plan_is_refused()
     {
         await using var stack = await Stack.StartAsync();
-        var (betaUser, betaId) = await stack.CreateUserAsync("beta@example.com", betaAccess: true);
-        var (plainUser, plainId) = await stack.CreateUserAsync("plain@example.com", betaAccess: false);
+        var (betaUser, betaId) = await stack.CreateUserAsync("paid@example.com", deployAccess: true);
+        var (plainUser, plainId) = await stack.CreateUserAsync("plain@example.com", deployAccess: false);
         using var _b = betaUser;
         using var _p = plainUser;
 
@@ -381,12 +400,13 @@ public sealed class GatewayDeployCompositionTests
             var body = await JsonAsync(raw);
             Assert.Equal(betaId.ToString(), body.GetProperty("userId").GetString());
             var deploy = body.GetProperty("deploy");
-            Assert.Equal(2, deploy.GetProperty("maxDeployments").GetInt32());          // the older single count, for an older Deploy API
-            Assert.Equal(2, deploy.GetProperty("maxActiveDeployments").GetInt32());    // beta: both deployments may run (its allowance before stop/start existed)
-            Assert.Equal(2, deploy.GetProperty("maxSavedProjects").GetInt32());
-            Assert.Equal(256, deploy.GetProperty("maxMemoryMb").GetInt32());
+            Assert.Equal("subscription", body.GetProperty("access").GetString());
+            Assert.Equal(10, deploy.GetProperty("maxDeployments").GetInt32());         // the older single count, for an older Deploy API: the saved count
+            Assert.Equal(3, deploy.GetProperty("maxActiveDeployments").GetInt32());    // Business: 3 running, 10 kept
+            Assert.Equal(10, deploy.GetProperty("maxSavedProjects").GetInt32());
+            Assert.Equal(512, deploy.GetProperty("maxMemoryMb").GetInt32());
             Assert.Equal(0.5, deploy.GetProperty("maxCpuCores").GetDouble());
-            Assert.Equal(512, deploy.GetProperty("maxDiskMb").GetInt32());
+            Assert.Equal(2048, deploy.GetProperty("maxDiskMb").GetInt32());
         }
 
         using (var raw = await stack.InternalGetAsync($"/api/internal/users/{plainId}/entitlements", stack.DeployToCoreSecret))
@@ -400,67 +420,93 @@ public sealed class GatewayDeployCompositionTests
         {
             var core = scope.ServiceProvider.GetRequiredService<CoreApiClient>();
             var entitlements = await core.GetEntitlementsAsync(betaId, CancellationToken.None);
-            Assert.Equal(new DeployEntitlements { MaxDeployments = 2, MaxMemoryMb = 256, MaxCpuCores = 0.5, MaxDiskMb = 512, MaxActiveDeployments = 2, MaxSavedProjects = 2, MaxCustomDomains = 0 }, entitlements);
+            Assert.Equal(new DeployEntitlements { MaxDeployments = 10, MaxMemoryMb = 512, MaxCpuCores = 0.5, MaxDiskMb = 2048, MaxActiveDeployments = 3, MaxSavedProjects = 10, MaxCustomDomains = 10 }, entitlements);
             Assert.Null(await core.GetEntitlementsAsync(plainId, CancellationToken.None));
             // An unknown user is not an entitlement decision (the Gateway answers 404, as it does when its internal API is off): a lookup error, never "no access".
             Assert.Equal(HttpStatusCode.NotFound, (await Assert.ThrowsAsync<CoreApiException>(() => core.GetEntitlementsAsync(Guid.NewGuid(), CancellationToken.None))).StatusCode);
         }
 
         // End to end: the refusal the user sees comes from the Gateway's real answer.
-        using (var refused = await plainUser.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("no-beta-app", plainId)))
+        using (var refused = await plainUser.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("no-plan-app", plainId)))
         {
             Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-            Assert.Equal("Beta access required", (await JsonAsync(refused)).GetProperty("title").GetString());
+            var problem = await JsonAsync(refused);
+            Assert.Equal("Paid plan required", problem.GetProperty("title").GetString());
+            Assert.Contains("needs an active Starter, Pro or Business plan", problem.GetProperty("detail").GetString());
         }
 
         Assert.Empty(stack.DeployApi.Repo.All);
         Assert.Empty(stack.DeployApi.Runtime.StartCalls);
     }
 
-    // ---- the free preview, end to end -----------------------------------------------------------------------------------------------------
+    // ---- who may deploy, end to end: only an active paid plan --------------------------------------------------------------------------------
 
     [PostgresFact]
-    public async Task With_the_free_preview_on_a_verified_account_with_no_grant_creates_a_deployment_at_the_preview_limits()
+    public async Task A_Free_account_is_refused_even_with_the_old_free_preview_on_and_nothing_is_started()
     {
         await using var stack = await Stack.StartAsync(freePreview: true);
-        var (user, userId) = await stack.CreateUserAsync("preview-user@example.com", betaAccess: false);   // verified, and the operator granted nothing
+        var (user, userId) = await stack.CreateUserAsync("free-user@example.com", deployAccess: false);   // verified, Free plan
         using var _ = user;
 
-        using (var created = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("preview-app", userId)))
+        using (var refused = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("free-app", userId)))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Equal("Paid plan required", (await JsonAsync(refused)).GetProperty("title").GetString());
+        }
+
+        Assert.Empty(stack.DeployApi.Repo.All);
+        Assert.Empty(stack.DeployApi.Runtime.StartCalls);
+    }
+
+    [PostgresFact]
+    public async Task A_former_beta_account_without_a_paid_plan_is_refused_and_nothing_is_started()
+    {
+        await using var stack = await Stack.StartAsync();
+        var (user, userId) = await stack.CreateUserAsync("beta-only@example.com", deployAccess: false);
+        using var _ = user;
+        await stack.GrantBetaAsync(userId);
+
+        using (var refused = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("beta-app", userId)))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            Assert.Equal("Paid plan required", (await JsonAsync(refused)).GetProperty("title").GetString());
+        }
+
+        Assert.Empty(stack.DeployApi.Repo.All);
+        Assert.Empty(stack.DeployApi.Runtime.StartCalls);
+    }
+
+    [PostgresFact]
+    public async Task A_past_due_account_is_refused_with_payment_required_and_a_renewed_one_deploys_again()
+    {
+        await using var stack = await Stack.StartAsync();
+        var (user, userId) = await stack.CreateUserAsync("renewal@example.com", deployAccess: true);
+        using var _ = user;
+        await stack.SetSubscriptionStatusAsync(userId, Awid.ControlPlane.Data.SubscriptionStatuses.PastDue);
+
+        using (var refused = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("unpaid-app", userId)))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+            var problem = await JsonAsync(refused);
+            Assert.Equal("Payment required", problem.GetProperty("title").GetString());
+            Assert.Contains("access comes back by itself once the payment is confirmed", problem.GetProperty("detail").GetString());
+        }
+        Assert.Empty(stack.DeployApi.Repo.All);
+
+        // The payment provider confirms the retried payment: the subscription is active again, and so is Deploy, with nothing else to do.
+        await stack.SetSubscriptionStatusAsync(userId, Awid.ControlPlane.Data.SubscriptionStatuses.Active);
+        using (var created = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("paid-again", userId)))
         {
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         }
-
-        // The Deploy API enforced what the Gateway's real answer said: the Free plan's 256 MB, 0.1 CPU and 512 MB disk, not what the request asked for.
-        var row = Assert.Single(stack.DeployApi.Repo.All);
-        Assert.Equal(userId, row.UserId);
-        Assert.Equal((256, 0.1, 512), (row.MemoryMb, row.CpuCores, row.DiskMb));
-        Assert.Single(stack.DeployApi.Runtime.StartCalls);
-    }
-
-    [PostgresFact]
-    public async Task With_the_free_preview_on_a_revoked_beta_account_is_still_refused_and_nothing_is_started()
-    {
-        await using var stack = await Stack.StartAsync(freePreview: true);
-        var (user, userId) = await stack.CreateUserAsync("revoked-preview@example.com", betaAccess: true);
-        using var _ = user;
-        await stack.RevokeBetaAsync(userId);
-
-        using (var refused = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("revoked-app", userId)))
-        {
-            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
-            Assert.Equal("Beta access required", (await JsonAsync(refused)).GetProperty("title").GetString());
-        }
-
-        Assert.Empty(stack.DeployApi.Repo.All);
-        Assert.Empty(stack.DeployApi.Runtime.StartCalls);
+        Assert.Single(stack.DeployApi.Repo.All);
     }
 
     [PostgresFact]
     public async Task A_deploy_to_core_token_the_gateway_does_not_accept_is_refused_by_the_gateway_and_the_deploy_api_fails_closed()
     {
         await using var stack = await Stack.StartAsync(deployPresentsCoreSecret: RandomSecret("not-the-core-token"));
-        var (user, userId) = await stack.CreateUserAsync("wrongcore@example.com", betaAccess: true);
+        var (user, userId) = await stack.CreateUserAsync("wrongcore@example.com", deployAccess: true);
         using var _ = user;
 
         // The Gateway's side of the contract: the wrong token is a 401 and the entitlement is not disclosed.
@@ -495,7 +541,7 @@ public sealed class GatewayDeployCompositionTests
     public async Task The_two_service_tokens_are_independent_neither_opens_the_other_services_api()
     {
         await using var stack = await Stack.StartAsync();
-        var (user, userId) = await stack.CreateUserAsync("independent@example.com", betaAccess: true);
+        var (user, userId) = await stack.CreateUserAsync("independent@example.com", deployAccess: true);
         using var _ = user;
         Assert.NotEqual(stack.GatewayToDeploySecret, stack.DeployToCoreSecret);
 

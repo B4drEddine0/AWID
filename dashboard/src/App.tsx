@@ -5,11 +5,15 @@ import { Layout } from "./components/Layout";
 import { Loading } from "./components/ui";
 import { LoginPage, RegisterPage } from "./pages/AuthPages";
 import { ForgotPasswordPage, ResetPasswordPage, VerifyEmailPage } from "./pages/PasswordResetPages";
-import { dashboardPath, legacyDashboardPaths } from "./routes";
+import { dashboardPath, legacyDashboardPaths, legalPaths } from "./routes";
 
 // The landing page and the dashboard are separate chunks: visitors to one do not download the other.
 const DocsPage = lazy(() => import("./docs/DocsPage").then((m) => ({ default: m.DocsPage })));
 const LandingPage = lazy(() => import("./site/LandingPage").then((m) => ({ default: m.LandingPage })));
+const TermsPage = lazy(() => import("./site/LegalPages").then((m) => ({ default: m.TermsPage })));
+const PrivacyPage = lazy(() => import("./site/LegalPages").then((m) => ({ default: m.PrivacyPage })));
+const RefundPolicyPage = lazy(() => import("./site/LegalPages").then((m) => ({ default: m.RefundPolicyPage })));
+const ContactPage = lazy(() => import("./site/LegalPages").then((m) => ({ default: m.ContactPage })));
 const OverviewPage = lazy(() => import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
 const TunnelsPage = lazy(() => import("./pages/TunnelsPage").then((m) => ({ default: m.TunnelsPage })));
 const ProjectsPage = lazy(() => import("./pages/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
@@ -87,6 +91,11 @@ export function App() {
           <Route path="logs" element={<AdminLogsPage />} />
           <Route path="settings" element={<AdminSettingsPage />} />
         </Route>
+        <Route path={legalPaths.terms} element={<TermsPage />} />
+        <Route path={legalPaths.privacy} element={<PrivacyPage />} />
+        <Route path={legalPaths.refunds} element={<RefundPolicyPage />} />
+        <Route path={legalPaths.contact} element={<ContactPage />} />
+        <Route path={legalPaths.security} element={<Navigate to={`${legalPaths.contact}#security`} replace />} />
         <Route path="/pricing" element={<Navigate to="/#pricing" replace />} />
         {legacyDashboardPaths.map((path) => (
           <Route key={path} path={`/${path}`} element={<LegacyRedirect to={`${dashboardPath}/${path}`} />} />

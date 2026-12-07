@@ -135,7 +135,7 @@ public sealed partial class RegistryPusher(
         "REGISTRY_CAPACITY" or "REGISTRY_UNAVAILABLE" => $"The registry is busy or unavailable right now. Try again {Wait(e.RetryAfter, "shortly", "in ")}.",
         "REGISTRY_ERROR" => "The platform could not issue a registry credential. Try again later; if it keeps happening, contact support.",
         "EMAIL_NOT_VERIFIED" => "Your email address is not verified. Check your inbox for the verification email, or run 'awid resend-verification'.",
-        "DEPLOY_ACCESS_REQUIRED" => "AWID Deploy access is not enabled for your account.",
+        "DEPLOY_ACCESS_REQUIRED" => "AWID Deploy needs an active Starter, Pro or Business plan, and this account has none (or its last payment did not go through). Choose a plan in the dashboard under Plans and billing.",
         _ => e.Message,
     };
 

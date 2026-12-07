@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type CheckoutConfig } from "../api";
 import { Card, ErrorBanner, Loading, PageHeader, SuccessBanner, WarningBanner } from "../components/ui";
+import { taxNotice } from "../site/legal";
 
 /** The part of Paddle.js v2 this page uses. */
 export interface PaddleEvent { name?: string; data?: unknown; error?: { detail?: string } | unknown }
@@ -43,7 +44,7 @@ let initialized = false;   // Paddle.Initialize may run once per page
 export function resetPaddleForTests() { initialized = false; }
 
 /**
- * Opens Paddle's SANDBOX checkout for a transaction the AWID server created (the plan, the price and the owner were set by the server; nothing here can change them). Card details are
+ * Opens Paddle's checkout (the sandbox's, or the live one when the server says production) for a transaction the AWID server created (the plan, the price and the owner were set by the server; nothing here can change them). Card details are
  * typed in Paddle's own frame, never in AWID's page. Completing the checkout is NOT proof of payment: the plan is activated only when the server receives Paddle's verified webhook, so
  * this page leads to the billing page, which waits for that confirmation.
  */
@@ -91,7 +92,13 @@ export function CheckoutPage() {
       try { sessionStorage.removeItem(reloadKey); } catch { /* not needed */ }
       if (!alive) return;
       if (!initialized) {
-        paddle.Environment.set("sandbox");
+        if (cfg.environment === "sandbox") {
+          paddle.Environment.set("sandbox");
+        } else if (cfg.environment !== "production" || !cfg.clientToken.startsWith("live_")) {
+          // Live is Paddle.js's default, so nothing is set for it; but a live checkout is opened only with a live client-side token (a sandbox one would fail confusingly).
+          setState({ kind: "error", message: "Online payment is not available right now. Nothing was charged." });
+          return;
+        }
         paddle.Initialize({
           token: cfg.clientToken,
           eventCallback: (event) => {
@@ -149,6 +156,9 @@ export function CheckoutPage() {
             Test mode (Paddle sandbox): no real payment is taken. Use the test card 4242 4242 4242 4242 with any future date and any CVC; 4000 0000 0000 0002 is declined.
           </p>
         )}
+        <p className="small muted">
+          {taxNotice} Before you pay, read the <Link to="/terms">Terms and Conditions</Link> and the <Link to="/refund-policy">Refund and cancellation policy</Link>.
+        </p>
         <div className="row">
           {valid && (state.kind === "closed" || state.kind === "failed") && config && (
             <button type="button" className="button button-primary" onClick={() => open()}>Reopen the checkout</button>

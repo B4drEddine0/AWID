@@ -27,32 +27,43 @@ public sealed record DeployLimits(int MaxActiveDeployments, int MaxSavedProjects
 /// <summary>Where a user's Deploy access comes from. The lower-case names are the <c>access</c> value the API reports.</summary>
 public enum DeployAccessSource
 {
-    /// <summary>No entitlement.</summary>
+    /// <summary>No entitlement: no active subscription to a paid plan (the Free plan, a canceled, expired or unpaid checkout, or nothing at all).</summary>
     None,
 
-    /// <summary>An active beta entitlement (the operator's allowlist).</summary>
+    /// <summary>
+    /// No longer granted. The beta allowlist used to grant Deploy without a plan; since AWID Deploy requires a paid plan it grants nothing (the rows are kept, unused).
+    /// Kept so that the name stays reserved and older answers stay readable.
+    /// </summary>
     Beta,
 
-    /// <summary>An active subscription (an administrator's grant, or - once a payment provider is integrated - a verified payment).</summary>
+    /// <summary>An active subscription to a PAID plan (Starter, Pro or Business): a verified payment, or an administrator's grant of such a plan.</summary>
     Subscription,
 
-    /// <summary>The Free plan for verified accounts (configuration <c>Gateway:DeployFreePreview:Enabled</c> or the administrators' switch).</summary>
+    /// <summary>No longer granted: the Free plan used to include Deploy (the free preview). AWID Deploy requires a paid plan; the name stays reserved.</summary>
     Preview,
 
     /// <summary>The account is suspended by an administrator: whatever it would otherwise have, it may not deploy, update, restart or start.</summary>
     Suspended,
+
+    /// <summary>
+    /// The paid subscription's renewal payment failed (<c>past_due</c>) and nothing else grants a paid plan: treated as inactive. Nothing can be created, started, restarted,
+    /// updated or reconfigured, and the Deploy API stops the running deployments after its grace period (never deletes them). Access comes back by itself once the payment
+    /// provider confirms a payment (the subscription is active again).
+    /// </summary>
+    PaymentDue,
 }
 
 /// <summary>A user's Deploy entitlement: where it comes from, the plan, and what it allows (<see cref="Limits"/> is null exactly when there is no access).</summary>
 public sealed record DeployEntitlementResult(DeployAccessSource Source, DeployLimits? Limits, string? Plan = null)
 {
-    /// <summary>"beta", "subscription", "preview", "suspended" or "none".</summary>
+    /// <summary>"subscription", "payment_due", "suspended" or "none" ("beta" and "preview" are no longer produced).</summary>
     public string Access => Source switch
     {
         DeployAccessSource.Beta => "beta",
         DeployAccessSource.Subscription => "subscription",
         DeployAccessSource.Preview => "preview",
         DeployAccessSource.Suspended => "suspended",
+        DeployAccessSource.PaymentDue => "payment_due",
         _ => "none",
     };
 }
@@ -61,57 +72,35 @@ public sealed record DeployEntitlementResult(DeployAccessSource Source, DeployLi
 /// The single decision about a user's AWID Deploy limits, used by BOTH <c>GET /api/me/deploy</c> (what the dashboard shows) and
 /// <c>GET /api/internal/users/{id}/entitlements</c> (what the Deploy API enforces), so the two can never disagree.
 ///
-/// Order, first match wins: a suspended account gets nothing; an active beta entitlement; an active subscription (status active or past_due, inside its period - a PENDING one, whose
-/// payment was not verified, never counts); the Free plan; nothing. The Free plan applies only when it is open (configuration or the administrators' switch), the email address is
-/// verified, the account is not disabled and the user has NO beta entitlement row for Deploy at all (a revoked one is an explicit refusal and blocks the Free plan too).
+/// <b>AWID Deploy requires an active subscription to a paid plan: Starter, Pro or Business.</b> Order, first match wins:
+/// <list type="number">
+/// <item>a suspended account gets nothing (<c>suspended</c>);</item>
+/// <item>an ACTIVE subscription (status <c>active</c>, inside its period, not canceled) to a paid plan: a verified payment, or an administrator's grant of a paid plan
+/// (grandfathered grants included). Several at once: each limit at its largest;</item>
+/// <item>otherwise, a paid subscription whose renewal failed (<c>past_due</c>, inside its period): <c>payment_due</c>, which grants NOTHING;</item>
+/// <item>otherwise nothing: the Free plan, an administrator's grant of the Free plan, a pending (unpaid) checkout, a canceled or expired subscription, and the old beta
+/// allowlist and free preview (which no longer grant Deploy) all end here.</item>
+/// </list>
 /// </summary>
-public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<GatewayOptions> options, TimeProvider clock)
+public sealed class DeployEntitlementResolver(AwidDbContext db, TimeProvider clock)
 {
-    /// <summary>
-    /// The limits of the operator's beta allowlist (no charge). Unchanged by the plans, so existing beta users keep exactly what they had: 2 deployments that may all run
-    /// (before stop/start existed the single limit counted every deployment, so 2 saved and 2 running is precisely the old allowance), 256 MB, 0.5 CPU, 512 MB disk each.
-    /// </summary>
-    public static readonly DeployLimits BetaLimits = new(MaxActiveDeployments: 2, MaxSavedProjects: 2, MaxMemoryMb: 256, MaxCpuCores: 0.5, MaxDiskMb: 512, MaxCustomDomains: 0);
-
-    /// <summary>The limits of the Free plan (what the free preview grants).</summary>
-    public static DeployLimits FreePreviewLimits => PlanCatalog.Find(PlanCatalog.Free)!.Limits;
-
     private const string Product = "deploy";
 
     /// <summary>The limits of a subscription plan, or null for a plan this build does not know (such a subscription grants nothing).</summary>
     public static DeployLimits? LimitsForPlan(string? plan) => PlanCatalog.Find(plan)?.Limits;
 
-    /// <summary>The pure decision, with every fact it depends on passed in. <paramref name="subscription"/> is the limits of the user's active subscription, or null.</summary>
-    public static DeployEntitlementResult Decide(
-        bool activeBeta,
-        bool anyBetaRow,
-        DeployLimits? subscription,
-        bool freePreviewEnabled,
-        bool emailVerified,
-        bool disabled,
-        bool suspended = false,
-        string? subscriptionPlan = null)
+    /// <summary>Whether a plan id is one of the paid plans that include AWID Deploy.</summary>
+    public static bool IncludesDeploy(string? plan) => PlanCatalog.Find(plan) is { Paid: true };
+
+    /// <summary>
+    /// The pure decision, with every fact it depends on passed in. <paramref name="active"/> is the limits of the user's ACTIVE paid subscriptions (null when none),
+    /// <paramref name="activePlan"/> the highest of them; <paramref name="paymentDue"/> is true when a paid subscription is past due.
+    /// </summary>
+    public static DeployEntitlementResult Decide(DeployLimits? active, string? activePlan, bool paymentDue, bool suspended)
     {
-        if (suspended)
-        {
-            return new DeployEntitlementResult(DeployAccessSource.Suspended, null);
-        }
-
-        if (activeBeta)
-        {
-            return new DeployEntitlementResult(DeployAccessSource.Beta, BetaLimits, "beta");
-        }
-
-        if (subscription is not null)
-        {
-            return new DeployEntitlementResult(DeployAccessSource.Subscription, subscription, subscriptionPlan?.ToLowerInvariant());
-        }
-
-        if (freePreviewEnabled && emailVerified && !disabled && !anyBetaRow)
-        {
-            return new DeployEntitlementResult(DeployAccessSource.Preview, FreePreviewLimits, PlanCatalog.Free);
-        }
-
+        if (suspended) return new DeployEntitlementResult(DeployAccessSource.Suspended, null);
+        if (active is not null) return new DeployEntitlementResult(DeployAccessSource.Subscription, active, activePlan?.ToLowerInvariant());
+        if (paymentDue) return new DeployEntitlementResult(DeployAccessSource.PaymentDue, null);
         return new DeployEntitlementResult(DeployAccessSource.None, null);
     }
 
@@ -120,41 +109,21 @@ public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<Gateway
     {
         var user = await db.Users.AsNoTracking()
             .Where(u => u.Id == userId)
-            .Select(u => new { u.EmailVerifiedAt, u.DisabledAt, u.SuspendedAt })
+            .Select(u => new { u.SuspendedAt })
             .FirstOrDefaultAsync(cancellationToken);
         if (user is null)
         {
             return null;
         }
 
-        var betaRevocations = await db.BetaEntitlements.AsNoTracking()
-            .Where(b => b.UserId == userId && b.Product == Product)
-            .Select(b => b.RevokedAt)
-            .ToListAsync(cancellationToken);
-        var anyBetaRow = betaRevocations.Count > 0;
-        var activeBeta = betaRevocations.Any(revokedAt => revokedAt is null);
-
-        string? plan = null;
-        DeployLimits? planLimits = null;
-        if (!activeBeta)
-        {
-            var granting = await GrantingSubscriptionsAsync(db, userId, clock.GetUtcNow(), cancellationToken);
-            plan = Best(granting)?.Plan;
-            planLimits = Combine(granting.Select(s => PlanCatalog.LimitsFor(s.Plan, s.LegacyEntitlement, s.Source)));
-        }
-
-        var freeOpen = options.Value.DeployFreePreview.Enabled
-            || await new Admin.PlatformSettings(db, clock).GetBoolAsync(Admin.PlatformSettings.FreePlanOpen, cancellationToken);
-
+        var now = clock.GetUtcNow();
+        var paid = (await GrantingSubscriptionsAsync(db, userId, now, cancellationToken)).Where(s => IncludesDeploy(s.Plan)).ToList();
+        var active = paid.Where(s => s.Status == SubscriptionStatuses.Active).ToList();
         return Decide(
-            activeBeta,
-            anyBetaRow,
-            planLimits,
-            freeOpen,
-            emailVerified: user.EmailVerifiedAt is not null,
-            disabled: user.DisabledAt is not null,
-            suspended: user.SuspendedAt is not null,
-            subscriptionPlan: plan);
+            Combine(active.Select(s => PlanCatalog.LimitsFor(s.Plan, s.LegacyEntitlement, s.Source))),
+            Best(active)?.Plan,
+            paymentDue: paid.Any(s => s.Status == SubscriptionStatuses.PastDue),
+            suspended: user.SuspendedAt is not null);
     }
 
     /// <summary>
@@ -168,8 +137,8 @@ public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<Gateway
     public static async Task<(string Plan, string Source, bool LegacyEntitlement)?> ActiveSubscriptionAsync(AwidDbContext db, Guid userId, DateTimeOffset now, CancellationToken ct) =>
         Best(await GrantingSubscriptionsAsync(db, userId, now, ct)) is { } best ? (best.Plan, best.Source, best.LegacyEntitlement) : null;
 
-    /// <summary>A subscription that grants access now, with what deciding the plan and its limits needs.</summary>
-    public sealed record GrantingSubscription(string Plan, DateTimeOffset EndsAt, string Source, bool LegacyEntitlement);
+    /// <summary>A subscription that grants a plan now (active or past due, inside its period), with what deciding the plan and its limits needs.</summary>
+    public sealed record GrantingSubscription(string Plan, DateTimeOffset EndsAt, string Source, bool LegacyEntitlement, string Status = SubscriptionStatuses.Active);
 
     /// <summary>The highest plan among those that grant (then the one that ends last), or null.</summary>
     private static GrantingSubscription? Best(IReadOnlyList<GrantingSubscription> granting) =>
@@ -203,7 +172,7 @@ public sealed class DeployEntitlementResolver(AwidDbContext db, IOptions<Gateway
                 && s.EndsAt > now
                 && s.CanceledAt == null
                 && SubscriptionStatuses.Granting.Contains(s.Status))
-            .Select(s => new GrantingSubscription(s.Plan, s.EndsAt, s.Source, s.LegacyEntitlement))
+            .Select(s => new GrantingSubscription(s.Plan, s.EndsAt, s.Source, s.LegacyEntitlement, s.Status))
             .ToListAsync(ct);
         return granting;
     }

@@ -283,7 +283,8 @@ public static class DeployEndpoints
     }
 
     /// <summary>
-    /// Asks the Core what this user may deploy. Two different refusals, never confused: the Core ANSWERED that there is no access (403 "Beta access required": the user's account), or the
+    /// Asks the Core what this user may deploy. Two different refusals, never confused: the Core ANSWERED that there is no access (403 "Paid plan required", or "Payment required"
+    /// for a failed renewal, or "Account suspended": the user's account), or the
     /// access could not be checked (503 "Access could not be checked": a wrong service secret, the internal API off, the Core down - the platform's problem, logged with its cause).
     /// A lookup that fails never grants access.
     /// </summary>
@@ -312,10 +313,22 @@ public static class DeployEndpoints
                 }, statusCode: 403));
             }
 
+            if (access == "payment_due")
+            {
+                return (null, Results.Json(new ProblemDetails
+                {
+                    Title = "Payment required",
+                    Detail = $"The last payment for your plan did not go through, so AWID Deploy is paused for your account: nothing can be created, started, restarted or changed. {consequence} " +
+                             "Update your payment method with the payment provider (Plans and billing in the dashboard); access comes back by itself once the payment is confirmed. " +
+                             "Running deployments are stopped after a grace period, never deleted.",
+                    Status = 403,
+                }, statusCode: 403));
+            }
+
             return (null, Results.Json(new ProblemDetails
             {
-                Title = "Beta access required",
-                Detail = "Your account has no AWID Deploy plan yet. Deploy is currently in private beta: request access at awid.tech/deploy, or see the plans at awid.tech/#pricing.",
+                Title = "Paid plan required",
+                Detail = $"AWID Deploy needs an active Starter, Pro or Business plan, and your account has none. {consequence} Choose a plan in the dashboard (Plans and billing); see the plans at awid.dev/#pricing.",
                 Status = 403,
             }, statusCode: 403));
         }

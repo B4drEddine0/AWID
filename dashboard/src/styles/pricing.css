@@ -58,3 +58,8 @@
 .nx-pricing-head p { margin: 0; color: var(--nx-sand-2); font-size: 1.05rem; }
 .nx-pricing .nx-kicker { justify-content: flex-start; }
 .nx-pricing .nx-kicker::after { display: none; }
+
+/* The acceptance of the Terms and the Refund policy above the plans: a plain labelled checkbox, never pre-checked. */
+.policy-accept { margin: var(--space-4) 0; }
+.policy-accept label { align-items: flex-start; gap: var(--space-3); }
+.policy-accept input[type="checkbox"] { margin-top: 0.2rem; }

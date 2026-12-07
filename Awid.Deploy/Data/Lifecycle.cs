@@ -7,6 +7,12 @@ public static class Lifecycle
     public const string ByAdmin = "admin";
 
     /// <summary>
+    /// Stopped by the platform because the owner's account no longer has an active paid plan (<see cref="EligibilityEnforcer"/>). Unlike an administrator's stop, the OWNER may
+    /// start it again, as soon as a paid plan is active (a start needs the entitlement anyway).
+    /// </summary>
+    public const string ByBilling = "billing";
+
+    /// <summary>
     /// Whether a deployment counts against the plan's ACTIVE limit: it is not deleted, and it runs or is meant to (running, starting, updating, failing or crash-looping),
     /// or its stop has not been confirmed yet ("stopping": the container still exists), or a start of it is in progress. A STOPPED deployment does not count: its container
     /// is removed and it uses nothing. Every deployment that is not deleted counts against the SAVED limit (see <see cref="IsSaved"/>).

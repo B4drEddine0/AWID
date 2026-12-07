@@ -74,7 +74,7 @@ public sealed class RegistryOperatorTests
             await using var scope = Host.Gateway.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AwidDbContext>();
             var user = await db.Users.SingleAsync(u => u.Email == email);
-            db.BetaEntitlements.Add(new BetaEntitlement { Id = Guid.NewGuid(), UserId = user.Id, Product = "deploy", GrantedAt = DateTimeOffset.UtcNow });
+            db.Subscriptions.Add(DeployAccess.PaidPlan(user.Id));   // Deploy requires an active paid plan
             var token = await scope.ServiceProvider.GetRequiredService<AccessTokenService>().CreateAsync(user.Id, "operator test", DateTimeOffset.UtcNow.AddDays(1), null, CancellationToken.None);
             await db.SaveChangesAsync();
             return new TestUser(user.Id, client, token!.Secret);
