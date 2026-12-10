@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Docker 29.9.2 IPAM behaviour relevant to the Gateway's static address 172.30.0.10, tested on a THROWAWAY network that mirrors
+# Docker $DOCKER_VERSION IPAM behaviour relevant to the Gateway's static address 172.30.0.10, tested on a THROWAWAY network that mirrors
 # deploy/docker-compose.yml (edge 172.30.0.0/24) inside the disposable VM. Nothing here touches a production network.
 #   1. is a static address reserved while its container is stopped / removed?  (the "squatter" scenario)
 #   2. does ipam.ip_range keep the dynamic pool away from .10, and is a static address outside the range accepted?

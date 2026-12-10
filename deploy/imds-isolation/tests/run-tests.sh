@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Driver for the IMDS-isolation tests. Run it on a developer machine or CI runner with Docker (NOT on a real AWID VM).
 #
-#   deploy/imds-isolation/tests/run-tests.sh [flow] [boot] [ipam] [caddy]      (default: all four)
+#   deploy/imds-isolation/tests/run-tests.sh [flow] [boot] [ipam] [caddy] [ufw]      (default: all five)
 #
-# It builds a DISPOSABLE "VM": Ubuntu 24.04 + systemd + Docker CE 29.9.2 + iptables 1.8.10 (nf_tables) - the versions of the
+# It builds a DISPOSABLE "VM": Ubuntu 24.04 + systemd + Docker CE $DOCKER_VERSION (default 29.10.1) + iptables 1.8.10 (nf_tables) + ufw - the versions of the
 # live Tunnel VM - and runs it as a --privileged container with its own Docker daemon, its own netfilter rules and its own
 # systemd. The tests then flush chains, create bridges, restart that Docker and "reboot" its network state; none of it can
 # reach the host's Docker, because the inner dockerd has its own sockets, volumes and network namespace.
@@ -17,17 +17,18 @@ export MSYS_NO_PATHCONV=1                       # Git Bash on Windows: do not re
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${HERE}/../../.." && pwd)"
 NAME=awid-imds-vm
-IMAGE=awid-imds-vm:docker-29.9.2
+DOCKER_VERSION="${DOCKER_VERSION:-29.10.1}"   # the live Tunnel VM's Docker (2026-12-10)
+IMAGE="awid-imds-vm:docker-${DOCKER_VERSION}"
 # Git Bash on Windows hands native docker.exe MSYS paths it cannot open: convert only the host paths this script passes (not /sys/...).
 native() { if command -v cygpath > /dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
-PHASES=("$@"); [ "${#PHASES[@]}" -gt 0 ] || PHASES=(flow boot ipam caddy)
+PHASES=("$@"); [ "${#PHASES[@]}" -gt 0 ] || PHASES=(flow boot ipam caddy ufw)
 
 case "$(hostname | cut -d. -f1)" in awid-deploy-vm | mytunnel-staging-vm | awid-tunnel*) echo "REFUSING: real AWID VM"; exit 2 ;; esac
 command -v docker > /dev/null || { echo "docker not found"; exit 2; }
 
 if ! docker image inspect "$IMAGE" > /dev/null 2>&1; then
   echo "== building ${IMAGE} (a few minutes the first time)"
-  docker build -q -t "$IMAGE" -f "$(native "${HERE}/Dockerfile.vm")" "$(native "${HERE}")" > /dev/null || { echo "image build failed"; exit 2; }
+  docker build -q --build-arg "DOCKER_VERSION=${DOCKER_VERSION}" -t "$IMAGE" -f "$(native "${HERE}/Dockerfile.vm")" "$(native "${HERE}")" > /dev/null || { echo "image build failed"; exit 2; }
 fi
 if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
   docker rm -f "$NAME" > /dev/null 2>&1
