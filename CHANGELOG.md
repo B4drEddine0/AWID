@@ -9,6 +9,23 @@ identified by the Git commit they were built from; the tunnel protocol has its o
 released CLI is **0.2.1**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
 part of any CLI release.
 
+## 0.2.2
+
+Not yet published. This entry is prepared with the release; the date is added when the `v0.2.2` tag is published, and until
+then the latest released CLI stays 0.2.1.
+
+### Fixed
+
+* **Ctrl+C during `awid deploy push` ends cleanly.** Interrupting the build or the image upload printed "Stopping tunnel..."
+  and then an unhandled `TaskCanceledException` with its stack trace. It now prints `Push cancelled. No deployment was created
+  or changed.` and exits with status 1. The cleanup is unchanged: the temporary registry credential is revoked and its isolated
+  Docker configuration directory is removed. Ctrl+C after the request to create the deployment has been sent says that the
+  request may have succeeded and will not be sent again, and to check `awid deploy status` before pushing again.
+* **"Stopping tunnel..."** is printed on the first Ctrl+C of `awid http` only.
+
+Other commands are unchanged: Ctrl+C during `awid deploy list`, `status`, `create` or `delete` still ends the way it did in
+0.2.1.
+
 ## 0.2.1
 
 Released 2026-12-10.
