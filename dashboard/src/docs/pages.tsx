@@ -543,6 +543,7 @@ export const docPages: DocPage[] = [
         title: "Your first deployment",
         body: (
           <>
+            <Note tone="warning">On the hosted platform at awid.dev, the platform container registry is <strong>not switched on yet</strong>, so <code>awid deploy push</code> cannot push your image there. <code>awid deploy registry status</code> shows whether the platform issues push credentials. Until it does, deployments on the hosted platform are set up with the AWID team.</Note>
             <p>In your project folder, let AWID recognise the project and write what a first push needs, then push:</p>
             <Cmd>{`awid login\nawid deploy init\nawid deploy push`}</Cmd>
             <p><code>awid deploy init</code> reads your project files (it runs nothing from the project), says what it found, and creates <code>awid.toml</code>, a <code>Dockerfile</code> and a <code>.dockerignore</code>. It only ever creates files: nothing that exists is overwritten, and a Dockerfile you already have is used as it is.</p>

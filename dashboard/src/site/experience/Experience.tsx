@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { CLI_VERSION } from "../../cliVersion";
 import { prefersReducedMotion } from "../motion";
 import { clock, exampleHost, exampleUrl, help, online, requestLine, startup, type Line } from "./script";
 import type { Stage, TunnelScene } from "./TunnelScene";
@@ -170,7 +171,7 @@ export function Experience({ actions, kicker, title, lede }: { actions?: ReactNo
     }
     if (cmd === "help" || cmd === "awid" || cmd === "awid help" || cmd === "awid --help") return print(help);
     if (cmd === "clear" || cmd === "cls") return setLines([]);
-    if (cmd === "awid version" || cmd === "awid --version") return print([{ text: "awid 0.1.1 (protocol 1)", tone: "cli" }]);
+    if (cmd === "awid version" || cmd === "awid --version") return print([{ text: `awid ${CLI_VERSION} (protocol 1)`, tone: "cli" }]);
     if (cmd === "awid login") return print([{ text: "awid login shows a code and opens your browser to approve it. That needs a real account, so it is not part of this demo.", tone: "demo" }]);
     if (cmd === "awid status") return print([{ text: `Demo tunnel: ${stageRef.current === "online" ? `online, ${exampleUrl} -> localhost:${port}` : stageRef.current}`, tone: "demo" }]);
     if (cmd.startsWith("curl")) return print([{ text: "Use the visitor's phone to open the public URL as someone else would.", tone: "demo" }]);

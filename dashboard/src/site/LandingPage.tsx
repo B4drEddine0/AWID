@@ -101,7 +101,7 @@ export function LandingPage() {
                 <p>A deployment is one container from an image you built, with its own address at <code>https://&lt;name&gt;.awid.tech</code>. AWID checks its health path and restarts it when it stops answering.</p>
                 <ul className="pf-points">
                   <li><code>awid deploy init</code> recognises the project and writes <code>awid.toml</code> and a Dockerfile.</li>
-                  <li><code>awid deploy push</code> builds, pushes and deploys; later pushes update the same deployment, and a version that fails its health check is rolled back.</li>
+                  <li><code>awid deploy push</code> builds, pushes and deploys; later pushes update the same deployment, and a version that fails its health check is rolled back. On the hosted platform, pushing needs the platform registry, which is not switched on yet.</li>
                   <li>Logs, encrypted environment variables, restart, stop and start, from the CLI or the dashboard.</li>
                   <li>Your own domain, such as app.example.com, with automatic HTTPS: 1, 3 or 10 per plan. Built in, and switched on for the hosted platform separately (not yet).</li>
                 </ul>
