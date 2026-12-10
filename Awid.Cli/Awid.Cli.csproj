@@ -14,7 +14,11 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>awid</ToolCommandName>
     <PackageId>Awid.Cli</PackageId>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
+    <!-- No ICU dependency: minimal Linux systems (containers, slim CI images) have no libicu, and without this the runtime
+         aborts at startup of any culture-aware call ("Couldn't find a valid ICU package"). The CLI formats and parses with
+         CultureInfo.InvariantCulture everywhere already, so behaviour does not change. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
     <Description>AWID CLI: expose a local HTTP application through a public URL via an AWID gateway.</Description>
     <!-- The project, its maintainer and its license (LICENSE, NOTICE). -->
     <Authors>Badr Eddine Massaalkhayr</Authors>

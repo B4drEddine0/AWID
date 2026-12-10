@@ -3,14 +3,28 @@
 Releases of the AWID CLI. Each version is published from a `v<version>` tag as `awid-<version>-win-x64.zip` and
 `awid-<version>-<linux|osx>-<x64|arm64>.tar.gz`, each with its `.sha256` checksum (see "Releasing a new CLI version" in `README.md`).
 
-**Released and unreleased.** A version is released only when its `v<version>` tag exists and its archives are published; the
-latest released version is **0.1.4**. A section marked "Not released yet" is prepared but has no tag. **Unreleased** lists
-changes to the platform (gateway, Deploy API, runtime, dashboard) that are not part of any CLI release; the platform is versioned
-separately from the CLI.
+**Versions.** This file covers the CLI only (tags `v<version>`). The AWID Deploy server package has its own version line
+(`deploy-vm/package/VERSION`, tags `deploy-v<version>`, notes in `docs/deploy-packaging.md`); the gateway and dashboard are
+identified by the Git commit they were built from; the tunnel protocol has its own integer version (currently 1). The latest
+released CLI is **0.2.1**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
+part of any CLI release.
+
+## 0.2.1
+
+Released 2026-12-10.
+
+### Fixed
+
+* **The CLI no longer needs ICU (`libicu`).** On Linux systems without it (minimal containers, slim CI images) every command
+  that touched culture-aware code, `awid login` among them, aborted with "Couldn't find a valid ICU package". The CLI now runs in
+  .NET's invariant globalization mode. Nothing else changes: it already formatted and parsed numbers and dates with the invariant
+  culture.
 
 ## 0.2.0
 
-**Not released yet:** there is no `v0.2.0` tag, and the latest published release is 0.1.4.
+Released 2026-12-10 to `https://awid.dev` (built from commit `0f4d852`). It was published by hand while the release workflow
+still pointed at the previous Azure subscription, so it has no Git tag and no GitHub Release; its archives, checksums and
+manifest are under `https://awid.dev/releases/v/0.2.0/`.
 
 The first CLI release with **AWID Deploy**. Tunnels, `awid login` and the tunnel protocol (version 1) are unchanged.
 
