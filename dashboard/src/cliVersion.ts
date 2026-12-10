@@ -4,4 +4,4 @@
  * ships with the Gateway image, so deploy a Gateway that carries a new value only AFTER that CLI release is published on awid.dev:
  * a pinned example for a version that is not there yet would 404.
  */
-export const CLI_VERSION = "0.2.0";
+export const CLI_VERSION = "0.2.1";

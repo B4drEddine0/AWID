@@ -39,7 +39,12 @@ jobs:
     name: Upload to the releases container
     # Skip failed, cancelled or non-tag upstream runs without starting a job; the checks below repeat this from
     # GitHub's API rather than trusting the event alone.
+    # It also does nothing unless the repository's Actions variables name the release storage and the OIDC identity
+    # (RELEASES_STORAGE_ACCOUNT, AZURE_CLIENT_ID, AZURE_TENANT_ID). Without them there is nowhere safe to publish (a
+    # repository copied from another one must never write to that one's storage), so the run is skipped instead of failing,
+    # and the release is published by hand with Awid.Release (docs/distribution.md, "Publishing without the workflow").
     if: >-
+      vars.RELEASES_STORAGE_ACCOUNT != '' && vars.AZURE_CLIENT_ID != '' && vars.AZURE_TENANT_ID != '' &&
       github.ref == 'refs/heads/main' && (
         github.event_name == 'workflow_dispatch' || (
           github.event_name == 'workflow_run' &&

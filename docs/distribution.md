@@ -12,8 +12,9 @@ irm https://awid.dev/install.ps1 | iex
 curl -sSfL https://awid.dev/install.sh | sh
 ```
 
-The source code and the GitHub Releases stay private. GitHub Releases remain the internal source of truth;
-a public copy of each release lives in Azure Blob Storage and is served under `https://awid.dev`.
+A tag `vX.Y.Z` builds the release on GitHub (`.github/workflows/release.yml`), which creates a GitHub Release with the
+archives and their checksums. The copy users install from lives in Azure Blob Storage (a public-read `releases` container,
+anonymous reads of single files only, no listing, shared keys disabled) and is served under `https://awid.dev`.
 
 ## How a release reaches users
 
@@ -51,6 +52,27 @@ To publish an existing release again (backfill, or a retry after a failure): Act
 awid.dev** → Run workflow, branch `main` → the tag. The same checks apply (a successful `release.yml` run must exist
 for the tag's commit). It is safe to repeat. It publishes the installers from `main`. Started from any other branch
 it does nothing: the job is skipped, and its token's subject would not be trusted by Azure anyway.
+
+### Publishing without the workflow
+
+`publish-release.yml` runs only when the repository's Actions variables `RELEASES_STORAGE_ACCOUNT`, `AZURE_CLIENT_ID` and
+`AZURE_TENANT_ID` are set (OIDC to an identity whose role covers the releases container only). Until they are, publish by hand
+with the same tool and the same checks, from the files of the GitHub Release (never from a local build of a different commit):
+
+```bash
+# a machine with the .NET 10 SDK and the Azure CLI, signed in with an account that has Storage Blob Data Contributor on the
+# storage account (nothing else); the repository checked out at the release tag
+gh release download vX.Y.Z -R <owner>/<repo> -D dist      # or download the ten files from the release page
+(cd dist && sha256sum --check --strict *.sha256)
+export AWID_STORAGE_TOKEN=$(az account get-access-token --resource https://storage.azure.com --query accessToken -o tsv)
+dotnet run --project Awid.Release -c Release -- publish --tag vX.Y.Z --dist dist \
+  --installer install.ps1 --installer-sh install.sh \
+  --container-url https://<storage-account>.blob.core.windows.net/releases --public-url https://awid.dev/releases
+unset AWID_STORAGE_TOKEN
+```
+
+The token is never printed. `Awid.Release` performs every check listed above (versions, checksums, archive contents, ASCII
+installers, create-only uploads, read-back, `latest.json` last).
 
 ## Layout of the `releases` container
 
