@@ -18,6 +18,9 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
 {
     private readonly Func<Uri, bool> _openBrowser = openBrowser ?? DeviceLogin.OpenInDefaultBrowser;
 
+    /// <summary>What the first Ctrl+C prints at once, before the command winds down: "Stopping tunnel..." for a tunnel only. Every other command reports its own outcome.</summary>
+    public static string? InterruptNotice(IReadOnlyList<string> args) => args.Count > 0 && args[0] == "http" ? "Stopping tunnel..." : null;
+
     public const string HelpText = """
         AWID - expose a local HTTP application through a public URL.
 

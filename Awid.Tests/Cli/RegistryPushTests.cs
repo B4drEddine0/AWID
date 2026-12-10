@@ -394,12 +394,68 @@ public sealed class RegistryPushTests : IAsyncDisposable
             return new DockerResult(0, "", "");
         };
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PushAsync(cts.Token));
+        var exit = await PushAsync(cts.Token);                                                    // a clean exit: no exception reaches Program (it printed a stack trace)
 
+        Assert.Equal(ExitCodes.Error, exit);
+        Assert.Contains("Push cancelled. No deployment was created or changed.", _err.ToString());
+        Assert.DoesNotContain("Exception", Everything);
+        Assert.DoesNotContain("   at ", Everything);
         var deleted = Assert.Single(_gateway.To("DELETE", "/api/registry/credentials/"));       // revoked although the run was cancelled
         Assert.EndsWith(_gateway.IssuedIds.Single().ToString(), deleted.Path);
+        Assert.Empty(_gateway.To("POST", "/api/deploy/deployments"));                            // no deployment created
+        Assert.Empty(_gateway.Requests.Where(r => r.Method is "PUT" or "PATCH" or "DELETE" && r.Path.StartsWith("/api/deploy/", StringComparison.Ordinal)));   // none changed
+        Assert.Empty(_docker.Verb("inspect").Where(c => c.Arguments.Contains("--format")));      // stopped at the upload
+        AssertTheCredentialLeakedNowhere();                                                       // includes: the isolated docker config directory is gone
+    }
+
+    [Fact]
+    public async Task Ctrl_c_during_the_build_exits_cleanly_and_never_requests_a_credential()
+    {
+        await StartAsync();
+        using var cts = new CancellationTokenSource();
+        _docker.Handler = async (call, token) =>
+        {
+            if (call.Verb != "build") return new DockerResult(0, call.Verb == "context" ? _docker.ContextJson : "", "");
+            cts.Cancel();
+            await Task.Delay(Timeout.Infinite, token);
+            return new DockerResult(0, "", "");
+        };
+
+        var exit = await PushAsync(cts.Token);
+
+        Assert.Equal(ExitCodes.Error, exit);
+        Assert.Contains("Push cancelled.", _err.ToString());
+        Assert.DoesNotContain("Exception", Everything);
+        Assert.Empty(_gateway.To("POST", "/api/registry/credentials"));
+        Assert.Empty(_gateway.To("POST", "/api/deploy/deployments"));
+    }
+
+    [Fact]
+    public async Task Ctrl_c_while_the_create_request_is_in_flight_does_not_claim_nothing_happened()
+    {
+        await StartAsync();
+        using var cts = new CancellationTokenSource();
+        _gateway.Deploy = r => r.Method == "POST" ? new GatewayReply(201, "{}", Delay: TimeSpan.FromSeconds(30)) : null;
+
+        var push = PushAsync(cts.Token);
+        for (var i = 0; i < 200 && !_gateway.To("POST", "/api/deploy/deployments").Any(); i++) await Task.Delay(25);
+        cts.Cancel();
+        var exit = await push;
+
+        Assert.Equal(ExitCodes.Error, exit);
+        Assert.DoesNotContain("Push cancelled", _err.ToString());
+        Assert.Contains("was already sent and may have succeeded", _err.ToString());
+        Assert.Single(_gateway.To("POST", "/api/deploy/deployments"));                           // never sent twice
         AssertTheCredentialLeakedNowhere();
     }
+
+    [Theory]
+    [InlineData(new[] { "http", "3000" }, "Stopping tunnel...")]
+    [InlineData(new[] { "deploy", "push" }, null)]
+    [InlineData(new[] { "login" }, null)]
+    [InlineData(new string[0], null)]
+    public void The_first_ctrl_c_says_stopping_tunnel_only_for_a_tunnel(string[] args, string? expected) =>
+        Assert.Equal(expected, CliApp.InterruptNotice(args));
 
     [Fact]
     public async Task An_unexpected_exception_in_the_middle_of_the_push_is_cleaned_up_too()

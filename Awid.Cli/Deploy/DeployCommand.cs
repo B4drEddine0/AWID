@@ -830,7 +830,25 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
     // ---- push -------------------------------------------------------------------------
 
+    /// <summary>
+    /// 'awid deploy push', with Ctrl+C (or SIGTERM/SIGHUP) handled: until the deployment request is sent, a cancellation means nothing was deployed, so it ends with one
+    /// clear line and exit 1, never an unhandled exception. The temporary registry credential and its directory are already cleaned up by <see cref="RegistryPusher"/>
+    /// (in its finally) before the cancellation gets here. Once the request is sent, the create and update paths say what they know themselves.
+    /// </summary>
     private async Task<int> PushAsync(CommandLine command, CancellationToken ct)
+    {
+        try
+        {
+            return await PushOnceAsync(command, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            error.WriteLine("Push cancelled. No deployment was created or changed.");
+            return ExitCodes.Error;
+        }
+    }
+
+    private async Task<int> PushOnceAsync(CommandLine command, CancellationToken ct)
     {
         var cwd = Cwd;
 
@@ -1067,6 +1085,13 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             output.WriteLine($"The container is starting. Run 'awid deploy logs {deployment.DeploymentId}' to tail the logs.");
             output.WriteLine("Push again after a change: it updates this same deployment (same id and URL).");
             return ExitCodes.Success;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The request was already sent, so the platform may have created the deployment: not "Push cancelled", which would claim nothing happened.
+            error.WriteLine($"Interrupted. The request to create '{body.Name}' was already sent and may have succeeded; it will not be sent again. The image was pushed ({imageRef}).");
+            error.WriteLine("Check 'awid deploy status' before you push again: a push finds the deployment by name and updates it instead of creating a second.");
+            return ExitCodes.Error;
         }
         catch (DeployException ex)
         {
