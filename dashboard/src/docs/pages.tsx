@@ -543,6 +543,7 @@ export const docPages: DocPage[] = [
         title: "Your first deployment",
         body: (
           <>
+            <Note>You need no registry account and no <code>docker login</code>: for each push, the platform issues a credential that can push only to your own namespace, lasts about 30 minutes, and is revoked when the push ends, also when you press <kbd>Ctrl+C</kbd> (then nothing is deployed). One credential can be active at a time, and up to 6 are issued per hour; <code>awid deploy registry status</code> shows your namespace and how many you have used.</Note>
             <p>In your project folder, let AWID recognise the project and write what a first push needs, then push:</p>
             <Cmd>{`awid login\nawid deploy init\nawid deploy push`}</Cmd>
             <p><code>awid deploy init</code> reads your project files (it runs nothing from the project), says what it found, and creates <code>awid.toml</code>, a <code>Dockerfile</code> and a <code>.dockerignore</code>. It only ever creates files: nothing that exists is overwritten, and a Dockerfile you already have is used as it is.</p>
@@ -559,7 +560,7 @@ Deployment created!
   URL:    https://my-app.awid.tech
   Status: starting`}</Output>
             <p>Follow it with <code>awid deploy status</code> until it shows <code>running</code>. Every later push updates the same deployment (see <Link to="/docs/deploy-manage#updates">Updates</Link>).</p>
-            <p>The push uses a short-lived registry credential that the platform issues for it. <code>awid deploy registry status</code> shows your registry namespace and whether the platform issues credentials. Where it does not, <code>awid deploy push</code> uses your own <code>docker login</code> for the registry, and you need access to it.</p>
+            <p>The push uses a short-lived registry credential that the platform issues for it, kept in a temporary Docker configuration so your own Docker login is never touched. On a self-hosted AWID platform without this credential service (<code>awid deploy registry status</code> says so), <code>awid deploy push</code> uses your own <code>docker login</code> for the registry instead, and you need access to it.</p>
           </>
         ),
       },

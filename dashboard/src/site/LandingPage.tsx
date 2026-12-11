@@ -101,7 +101,7 @@ export function LandingPage() {
                 <p>A deployment is one container from an image you built, with its own address at <code>https://&lt;name&gt;.awid.tech</code>. AWID checks its health path and restarts it when it stops answering.</p>
                 <ul className="pf-points">
                   <li><code>awid deploy init</code> recognises the project and writes <code>awid.toml</code> and a Dockerfile.</li>
-                  <li><code>awid deploy push</code> builds, pushes and deploys; later pushes update the same deployment, and a version that fails its health check is rolled back.</li>
+                  <li><code>awid deploy push</code> builds, pushes and deploys; later pushes update the same deployment, and a version that fails its health check is rolled back. The image goes to your own space in the platform registry with a short-lived credential: no registry account or <code>docker login</code> needed.</li>
                   <li>Logs, encrypted environment variables, restart, stop and start, from the CLI or the dashboard.</li>
                   <li>Your own domain, such as app.example.com, with automatic HTTPS: 1, 3 or 10 per plan. Built in, and switched on for the hosted platform separately (not yet).</li>
                 </ul>
@@ -109,7 +109,7 @@ export function LandingPage() {
                   <Command command="awid deploy init" />
                   <Command command="awid deploy push" />
                 </div>
-                <p className="pf-note">AWID Deploy is part of the Starter, Pro and Business plans, from $5 a month; the Free plan covers tunnels and the dashboard. Paid plans open as capacity is added.</p>
+                <p className="pf-note">AWID Deploy is part of the Starter, Pro and Business plans, from $5 a month; the Free plan covers tunnels and the dashboard. Deploy is in early access: paid plans are activated by the AWID team on request, and online payment is coming soon.</p>
                 <p className="pf-links"><a href="#deploy">Try the Deploy demo ↓</a><Link to="/docs/deploy">Deploy docs</Link></p>
               </article>
             </div>
@@ -142,7 +142,7 @@ export function LandingPage() {
               <h2 id="pricing-title">Run your apps on AWID, from $5 a month</h2>
               <p>
                 Simple monthly plans, charged in US dollars, with an approximate amount in dirhams. Every limit below is enforced by the platform, and every deployment's resources are reserved for it: no surprise bills, and nothing is ever
-                stopped or deleted because you reached a limit. Paid plans open as capacity is added. Tunnels stay free.
+                stopped or deleted because you reached a limit. During early access, paid plans are activated by the AWID team on request; online payment is coming soon. Tunnels stay free.
               </p>
             </div>
             <PricingTable variant="site" signedIn={Boolean(user)} />
