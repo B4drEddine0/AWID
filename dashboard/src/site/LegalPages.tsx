@@ -163,6 +163,7 @@ export function PrivacyPage({ details = legalDetails }: Props) {
           <li>Security activity: {retention.auditDays} days. When an account is deleted, the events stay without the link to the account.</li>
           <li>Sessions last {retention.sessionLifetimeDays} days, and an expired session is removed {retention.sessionKeptAfterExpiryDays} days after it expires.</li>
           <li>Browser sign-in codes are removed {retention.loginCodeKeptAfterExpiryDays} day after they expire.</li>
+          <li>Database backups (encrypted): each server keeps its 14 most recent daily backups, and the off-site copies are deleted 45 days after they are made (the operator can still recover a deleted copy for 14 days). Data removed from the service can therefore remain in a backup for up to 59 days.</li>
         </ul>
         <p>Other data is kept while your account exists. The dashboard does not yet offer self-service account deletion or a data export: ask through the <Link to="/contact">contact page</Link>.</p>
       </Section>
@@ -171,7 +172,7 @@ export function PrivacyPage({ details = legalDetails }: Props) {
         <ul className="doc-list">
           <li><strong>Paddle</strong> takes payments for paid plans and acts as the Merchant of Record. Its checkout opens from the payment page only.</li>
           <li><strong>Cloudflare</strong> provides DNS for AWID's domains and, when it is switched on, the human check on the sign-in and registration pages. Traffic to AWID does not pass through Cloudflare's proxy.</li>
-          <li><strong>Microsoft Azure</strong> hosts the service, its container registry and its encrypted database backups and, when email delivery is on, sends its email.</li>
+          <li><strong>Microsoft Azure</strong> hosts the service and its container registry in its Denmark East region and the encrypted database backups in its Germany West Central region and, when email delivery is on, sends its email.</li>
         </ul>
       </Section>
 

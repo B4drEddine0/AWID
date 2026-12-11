@@ -111,6 +111,16 @@ describe("pages that state prices or payments", () => {
     expect(text).toMatch(/Downgrading.*end of the period you paid for/);
     expect(text).toMatch(/full refund or a chargeback is approved, the paid plan ends/);
   });
+
+  it("state backup retention and hosting regions as configured on the hosted platform (verified 2026-12-11)", () => {
+    const { container } = pages.find((p) => p.id === "privacy")!.render();
+    const text = container.textContent ?? "";
+    expect(text).toMatch(/14 most recent daily backups/);   // AWID_BACKUP_KEEP default, deploy-vm/awid-db-backup.sh
+    expect(text).toMatch(/deleted 45 days after they are made/);   // storage lifecycle rule expire-45-days
+    expect(text).toMatch(/recover a deleted copy for 14 days/);   // blob soft delete, 14 days
+    expect(text).toMatch(/up to 59 days/);
+    expect(text).toMatch(/Denmark East region.*Germany West Central region/);
+  });
 });
 
 describe("Paddle's Merchant of Record statement and the policy version", () => {
