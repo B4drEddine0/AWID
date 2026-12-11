@@ -35,7 +35,7 @@ export const docPages: DocPage[] = [
             <Ref head={["", "AWID Tunnel", "AWID Deploy"]} rows={[
               ["What it does", "Gives an app running on your machine a public HTTPS address.", "Runs your app on AWID as a container with its own HTTPS address."],
               ["Where the app runs", "On your machine, only while the tunnel is open.", "On AWID, also when your machine is off."],
-              ["Its address", <><code>https://&lt;name&gt;.awid.dev</code></>, <><code>https://&lt;name&gt;.awid.tech</code>, plus <Link to="/docs/custom-domains">custom domains</Link> once switched on for the platform</>],
+              ["Its address", <><code>https://&lt;name&gt;.awid.dev</code></>, <><code>https://&lt;name&gt;.awid.tech</code>, plus <Link to="/docs/custom-domains">custom domains</Link> on paid plans</>],
               ["Start with", <code>awid http 3000</code>, <code>awid deploy init</code>],
               ["Account", "Optional: without one you get a temporary address for up to 2 hours.", "Required, with an active Starter, Pro or Business plan (the Free plan has no Deploy)."],
               ["Read", <Link to="/docs/tunnels">Starting and stopping tunnels</Link>, <Link to="/docs/deploy">AWID Deploy overview</Link>],
@@ -506,7 +506,7 @@ export const docPages: DocPage[] = [
             <li><strong>Your machine builds the image.</strong> <code>awid deploy push</code> runs Docker on your machine for linux/amd64, then pushes the image to your own namespace in the platform's container registry with a short-lived credential issued for that push.</li>
             <li><strong>The platform runs it.</strong> The deployment references the image by its digest, never by a tag. AWID starts the container with the memory, CPU and disk you asked for, within your plan's limits.</li>
             <li><strong>Its health decides.</strong> The container must answer its health path (default <code>/health</code>) with a success status. A new version that does not within 45 seconds is rolled back to the previous one.</li>
-            <li><strong>Visitors reach it at its address.</strong> <code>https://&lt;name&gt;.awid.tech</code> routes to the running container, with HTTPS. Custom domains add more names for the same deployment once the platform has them switched on (see <Link to="/docs/custom-domains">Custom domains</Link>).</li>
+            <li><strong>Visitors reach it at its address.</strong> <code>https://&lt;name&gt;.awid.tech</code> routes to the running container, with HTTPS. Custom domains add more names for the same deployment (see <Link to="/docs/custom-domains">Custom domains</Link>).</li>
           </ol>
         ),
       },
@@ -799,7 +799,7 @@ Deployment created!
         id: "availability",
         title: "Availability",
         body: (
-          <Note tone="warning">Custom domains are built into AWID Deploy but are <strong>switched on for a platform separately, and are not switched on for the hosted platform yet</strong>. Until they are, the dashboard and <code>awid deploy domains list</code> say "Custom domains are not available on this platform yet." and every deployment is served at its own awid.tech address. This guide describes how they work once switched on.</Note>
+          <Note>Custom domains are <strong>available on the hosted platform</strong> (since 2026-12-11) for deployments on a paid plan, within the plan's allowance below. A self-hosted platform switches them on separately; where they are off, the dashboard and <code>awid deploy domains list</code> say "Custom domains are not available on this platform yet." and every deployment is served at its own awid.tech address.</Note>
         ),
       },
       {
@@ -906,7 +906,7 @@ Deployment created!
             ["Connected, HTTPS failing", "The reason is shown (usually a CAA record or a rate limit); the platform retries automatically."],
             ["Suspended: beyond your plan's allowance", "Suspend another domain and resume this one, or move to a larger plan."],
             ["Suspended: your plan has lapsed", "Renew the plan; the domains are served again automatically."],
-            ["Custom domains are not available on this platform yet.", "They are not switched on for this platform; see Availability above."],
+            ["Custom domains are not available on this platform yet.", "They are not switched on for this (self-hosted) platform; see Availability above."],
           ]} />
         ),
       },
@@ -1256,8 +1256,7 @@ Deployment created!
           <ul className="doc-list">
             <li>Raw TCP tunnels: AWID forwards HTTP only.</li>
             <li>WebSocket upgrades through a tunnel.</li>
-            <li>Custom domains for deployments are built but work only where they are switched on for the platform; until then every deployment has its awid.tech address.</li>
-            <li>Email verification and password reset exist, but work only where email delivery is switched on for the service.</li>
+                        <li>Email verification and password reset exist, but work only where email delivery is switched on for the service.</li>
           </ul>
         ),
       },

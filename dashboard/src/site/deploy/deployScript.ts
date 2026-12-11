@@ -201,15 +201,15 @@ export function envSet(name: string, isNew: boolean, apply: boolean): Line[] {
   ];
 }
 
-// ---- Custom domains (SIMULATED: built into AWID Deploy, but not switched on for the hosted platform yet) ----------------------------------
+// ---- Custom domains (SIMULATED in the browser: nothing is sent; the real CLI does the same against your own DNS) -----------------------
 
 export const demoDomain = "app.example.com";
 /** The demo account's plan: Pro, which includes 3 custom domains. */
 export const demoDomainAllowance = 3;
 
-/** Said before every domain command: what this is, and what the real CLI answers on the hosted platform today. */
+/** Said before every domain command: this is a simulation, and what the real command needs. */
 export const domainsSimulated: Line = {
-  text: `Simulation: custom domains are built into AWID Deploy but not switched on for the hosted platform yet. There, today, this command answers: "Custom domains are not available on this platform yet. '${demoName}' is served at ${demoUrl}."`,
+  text: `Simulation: nothing is sent and no DNS is checked. The real command works the same with a domain you own, once you create the DNS records it shows.`,
   tone: "demo",
 };
 
@@ -273,6 +273,6 @@ export const help: Line[] = [
   { text: "  awid deploy env list                   its environment variables", tone: "demo" },
   { text: "  awid deploy env set NAME=VALUE --plain --yes", tone: "demo" },
   { text: "  awid deploy domains add app.example.com, verify, list, remove --yes", tone: "demo" },
-  { text: "                                         custom domains (simulated: not switched on for the hosted platform yet)", tone: "demo" },
+  { text: "                                         custom domains (simulated)", tone: "demo" },
   { text: "  clear                                  clear the screen", tone: "demo" },
 ];

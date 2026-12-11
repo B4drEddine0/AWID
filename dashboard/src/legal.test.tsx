@@ -172,11 +172,13 @@ describe("the links", () => {
     const landing = render(<MemoryRouter><AuthProvider><LandingPage /></AuthProvider></MemoryRouter>);
     const footer = landing.container.querySelector("footer")!;
     for (const link of legalLinks) expect(within(footer as HTMLElement).getByRole("link", { name: link.label }).getAttribute("href")).toBe(link.to);
+    expect(within(footer as HTMLElement).getByRole("link", { name: "GitHub" }).getAttribute("href")).toBe("https://github.com/B4drEddine0/AWID");
     cleanup();
 
     const terms = pages[0].render();
     const publicFooter = terms.container.querySelector("footer")!;
     for (const link of legalLinks) expect(within(publicFooter as HTMLElement).getByRole("link", { name: link.label }).getAttribute("href")).toBe(link.to);
+    expect(within(publicFooter as HTMLElement).getByRole("link", { name: "GitHub" }).getAttribute("href")).toBe("https://github.com/B4drEddine0/AWID");
     cleanup();
 
     renderApp("/login");

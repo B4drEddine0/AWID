@@ -23,7 +23,7 @@ The whole platform is in this repository: the gateway and control plane (ASP.NET
 * `awid deploy init` recognises a project (Next.js, Node.js, Vite, Angular, ASP.NET Core, FastAPI, Flask, Django, Go, Spring Boot, Laravel, Rails and others) and writes `awid.toml`, a non-root `Dockerfile` and a `.dockerignore`; `awid deploy push` builds, pushes and deploys.
 * Updates replace the same deployment in place and roll back automatically if the new version does not start or does not answer its health path. Environment variables are secret or plain, encrypted at rest, and never read back. Logs, stop, start, restart and delete.
 * Requires an **active Starter, Pro or Business plan**: the Free plan covers tunnels and the dashboard only. Without an active paid plan (including a renewal whose payment failed) nothing can be created, started or changed, and running deployments are stopped, never deleted, after a 72-hour grace period (`Deploy:Eligibility`).
-* Plans with enforced limits, an administration dashboard for operators, and **custom domains** (an extra host name for a deployment; **off until an operator enables them**, see [docs/custom-domains.md](docs/custom-domains.md)).
+* Plans with enforced limits, an administration dashboard for operators, and **custom domains** (an extra host name for a deployment; on at `awid.dev` since 2026-12-11, off by default on a self-hosted platform, see [docs/custom-domains.md](docs/custom-domains.md)).
 
 **Accounts, billing and administration**
 
@@ -41,7 +41,7 @@ The whole platform is in this repository: the gateway and control plane (ASP.NET
 > * **On at `awid.dev`:** registration with email verification and Cloudflare Turnstile, browser login for the CLI, tunnels, the dashboard, and AWID Deploy for accounts with an active paid plan (running deployments are stopped, never deleted, 72 hours after a renewal payment fails). The public Terms, Privacy, Refund and cancellation and Contact pages are published but **not final** until the operator's details are supplied ([`docs/legal-pages.md`](docs/legal-pages.md)).
 > * **Not sold yet:** paid plans. No payment can be taken at `awid.dev`; Paddle was verified in its sandbox only, and live mode stays off until the operator's business details are approved ([`docs/paddle-live.md`](docs/paddle-live.md)). Until then a paid plan can only be granted by an administrator (audited, with an end date).
 > * **On at `awid.dev` since 2026-12-10:** self-service `awid deploy push` with the platform-managed container registry. Each push gets a short-lived credential confined to the user's own namespace, revoked when the push ends ([`docs/registry-operations.md`](docs/registry-operations.md)). Verified end to end on the hosted platform: build, push, first deployment, update in place, refusals of other namespaces and registries, and an interrupted push.
-> * **Implemented but off:** custom domains for deployments ([`docs/custom-domains.md`](docs/custom-domains.md)).
+> * **On at `awid.dev` since 2026-12-11:** custom domains for deployments on a paid plan (1, 3 or 10). Ownership checks, refusals and removal were verified on the hosted platform; a certificate from Let's Encrypt for a real customer domain is verified in CI against Let's Encrypt's test CA and awaits its first production use ([`docs/custom-domains.md`](docs/custom-domains.md)).
 > * **Planned, not started:** deploying images from other registries (Docker Hub, GHCR and others).
 >
 > See [`docs/release-checklist.md`](docs/release-checklist.md). The latest CLI release is **0.2.2**, installed from `https://awid.dev`; see the [changelog](CHANGELOG.md).
@@ -502,7 +502,7 @@ Contributions are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Everyo
 What the repository's records say is open, in no particular order and without dates:
 
 * Verify the production stack on a real host with DNS and TLS, and publish a CLI release that contains AWID Deploy (0.2.0).
-* Enable and verify, with real use, what is implemented but off by default: email delivery, the managed registry and custom domains (each has prerequisites in its document).
+* Enable and verify, with real use, what is implemented but off by default: email delivery, the managed registry and custom domains (each has prerequisites in its document). On `awid.dev` all three are on.
 * Move online payment from Paddle's sandbox to production, which needs a separate, deliberate step and is not done.
 * Deploy images from registries other than the platform's own (planned, not started).
 

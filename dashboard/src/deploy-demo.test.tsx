@@ -144,12 +144,12 @@ describe("the Deploy demo", () => {
     expect(within(dashboard()).getByText("Started from the dashboard")).toBeTruthy();
   });
 
-  it("simulates connecting a custom domain, saying first that it is not switched on for the hosted platform", async () => {
+  it("simulates connecting a custom domain, saying first that it is a simulation", async () => {
     renderDemo();
     await deployed();
     type("awid deploy domains list");
-    expect(out()).toContain("Simulation: custom domains are built into AWID Deploy but not switched on for the hosted platform yet.");
-    expect(out()).toContain("Custom domains are not available on this platform yet. 'my-app' is served at https://my-app.awid.tech.");   // what the real CLI says today
+    expect(out()).toContain("Simulation: nothing is sent and no DNS is checked. The real command works the same with a domain you own");
+    expect(out()).not.toContain("not available on this platform");   // available on the hosted platform since 2026-12-11
     expect(out()).toContain("Custom domains of 'my-app' (0 of 3 used on your plan):");
     type(`awid deploy domains list ${demoId}`);
     expect(out()).not.toContain("Error: Deployment 'list' not found.");
@@ -232,7 +232,8 @@ describe("the landing page", () => {
     expect(within(deploy).getByRole("link", { name: "Deploy docs" }).getAttribute("href")).toBe("/docs/deploy");
     expect(deploy.textContent).toMatch(/part of the Starter, Pro and Business plans/);
     expect(deploy.textContent).toMatch(/Your own domain, such as app\.example\.com, with automatic HTTPS/);
-    expect(deploy.textContent).toMatch(/switched on for the hosted platform separately \(not yet\)/);   // never advertised as live
+    expect(deploy.textContent).toMatch(/1, 3 or 10 per plan\. AWID checks your DNS records, then obtains the certificate\./);
+    expect(deploy.textContent).not.toMatch(/not yet|not switched on/);
     expect(within(tunnel).getAllByRole("button", { name: /Copy command/ }).length).toBe(2);
 
     expect(screen.getByRole("region", { name: /Demo dashboard/ })).toBeTruthy();

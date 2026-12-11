@@ -98,7 +98,7 @@ export function PricingTable({ variant = "site", currentPlan, onChoose, signedIn
                   <li>Up to <strong>{memoryText(plan.limits.maxMemoryMb)}</strong> memory and <strong>{cpuCoresText(plan.limits.maxCpuCores)}</strong> per deployment</li>
                   <li>Up to <strong>{memoryText(plan.limits.maxDiskMb)}</strong> disk per deployment</li>
                   <li>HTTPS address on awid.tech, stop and start any time</li>
-                  <li><strong>{plan.limits.maxCustomDomains}</strong> custom {plan.limits.maxCustomDomains === 1 ? "domain" : "domains"}, once the platform switches custom domains on</li>
+                  <li><strong>{plan.limits.maxCustomDomains}</strong> custom {plan.limits.maxCustomDomains === 1 ? "domain" : "domains"}, with automatic HTTPS</li>
                   <li>Tunnels included</li>
                   <li>{plan.support}</li>
                 </ul>
@@ -137,7 +137,7 @@ export function PricingTable({ variant = "site", currentPlan, onChoose, signedIn
           <dt>Logs</dt><dd>{bundledPlans[1].logs}</dd>
           <dt>Traffic</dt><dd>{bundledPlans[1].traffic} Tunnels on the Free plan are fair use too; abusive traffic is suspended.</dd>
           <dt>Builds</dt><dd>{bundledPlans[1].builds}</dd>
-          <dt>Custom domains</dt><dd>Your own domain names, such as app.example.com or example.com, with automatic HTTPS, besides each deployment&apos;s awid.tech address: 1 on Starter, 3 on Pro, 10 on Business. They are built into AWID Deploy and are switched on for the platform separately; until then every deployment is served at its awid.tech address. <Link to="/docs/custom-domains">How they work</Link></dd>
+          <dt>Custom domains</dt><dd>Your own domain names, such as app.example.com or example.com, with automatic HTTPS, besides each deployment&apos;s awid.tech address: 1 on Starter, 3 on Pro, 10 on Business. Each deployment keeps its awid.tech address as well. <Link to="/docs/custom-domains">How they work</Link></dd>
           <dt>At a limit</dt>
           <dd>
             Two counts are enforced. Running deployments: a new deployment or a start is refused, with the reason, once that many run; stop one to make room. Saved projects:

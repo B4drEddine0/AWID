@@ -23,7 +23,7 @@ Start with the [README](../README.md). The documents below are grouped by what t
 | [deploy-packaging.md](deploy-packaging.md) | The installable package of the Deploy API and runtime manager |
 | [deploy-operations.md](deploy-operations.md) | Install, upgrade, rollback, backup, recovery and monitoring |
 | [registry-operations.md](registry-operations.md) | The managed container registry (off by default) |
-| [custom-domains.md](custom-domains.md) | Custom domains (off by default) |
+| [custom-domains.md](custom-domains.md) | Custom domains (off by default; on at awid.dev) |
 | [pricing-and-billing.md](pricing-and-billing.md), [paddle-sandbox.md](paddle-sandbox.md) | Plans and billing; Paddle sandbox only |
 | [admin-dashboard.md](admin-dashboard.md) | The administration dashboard |
 
