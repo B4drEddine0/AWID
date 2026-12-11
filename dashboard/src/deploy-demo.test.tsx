@@ -351,7 +351,7 @@ describe("the landing page", () => {
     expect(document.getElementById("hd-panel-tunnel")?.hidden).toBe(true);   // hidden, not unmounted: the Tunnel demo keeps its state
     expect(screen.getByRole("region", { name: /Demo dashboard/ })).toBeTruthy();
     expect(screen.getByText("Simulated in your browser: nothing is built, pushed or deployed")).toBeTruthy();
-    expect(screen.getByText(/Push again to update it\./).querySelector("a")?.getAttribute("href")).toBe("/docs/deploy");
+    expect(within(screen.getByRole("region", { name: "Try AWID in your browser" })).getByRole("link", { name: "Deploy docs" }).getAttribute("href")).toBe("/docs/deploy");
     fireEvent.keyDown(deployTab, { key: "Home" });
     expect(tunnelTab.getAttribute("aria-selected")).toBe("true");
 

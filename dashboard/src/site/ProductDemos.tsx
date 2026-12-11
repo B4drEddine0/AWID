@@ -10,12 +10,11 @@ import { Experience } from "./experience/Experience";
 
 type DemoId = "tunnel" | "deploy";
 
-const demos: Record<DemoId, { label: string; hint: string; command: string; summary: string; notice: string; docs: { to: string; label: string } }> = {
+const demos: Record<DemoId, { label: string; hint: string; command: string; notice: string; docs: { to: string; label: string } }> = {
   tunnel: {
     label: "AWID Tunnel",
-    hint: "Share the app on your machine",
+    hint: "Share it from localhost",
     command: "awid http 3000",
-    summary: "The app on your machine, at a public HTTPS address. No ports opened.",
     notice: "Simulated in your browser: nothing is connected",
     docs: { to: "/docs/tunnels", label: "Tunnel docs" },
   },
@@ -23,7 +22,6 @@ const demos: Record<DemoId, { label: string; hint: string; command: string; summ
     label: "AWID Deploy",
     hint: "Run your app on AWID",
     command: "awid deploy push",
-    summary: "Your app on AWID as a container, with its own HTTPS address. Push again to update it.",
     notice: "Simulated in your browser: nothing is built, pushed or deployed",
     docs: { to: "/docs/deploy", label: "Deploy docs" },
   },
@@ -72,8 +70,8 @@ export function ProductDemos() {
           ))}
         </div>
         <div className="hd-meta" key={tab}>
-          <p className="hd-summary">{active.summary} <Link to={active.docs.to}>{active.docs.label}</Link></p>
           <p className="hd-notice"><span className="hd-notice-dot" aria-hidden="true" />{active.notice}</p>
+          <Link className="hd-docs" to={active.docs.to}>{active.docs.label}<Icon name="arrowRight" /></Link>
         </div>
       </div>
       <div id="hd-panel-tunnel" role="tabpanel" aria-labelledby="tunnel" className="hd-panel" hidden={tab !== "tunnel"}>

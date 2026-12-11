@@ -634,15 +634,14 @@ html:has(.nx) { scroll-padding-top: 84px; }
   transition: opacity 0.5s var(--nx-ease);
 }
 .hd-bar {
-  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: center; gap: 12px 28px;
-  padding: 12px 20px 12px 12px; border-bottom: 1px solid var(--nx-line); background: rgb(26 19 32 / 0.72);
+  display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: center; gap: 10px 24px;
+  padding: 8px 18px 8px 8px; border-bottom: 1px solid var(--nx-line); background: rgb(26 19 32 / 0.72);
 }
-/* The two products as two cards: icon, name, what it is for, and the command that starts it. */
-.hd-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+/* The two products as two slim cards: icon, name and what it is for, and the command that starts it. */
+.hd-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .nx .hd-tab {
-  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "icon text" "icon command";
-  align-items: center; column-gap: 14px; row-gap: 8px;
-  padding: 14px 16px; border: 1px solid var(--nx-line); border-radius: 12px;
+  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px;
+  padding: 8px 12px 8px 8px; border: 1px solid var(--nx-line); border-radius: 11px;
   background: rgb(12 9 17 / 0.55); color: var(--nx-sand-2); text-align: left; cursor: pointer;
   transition: border-color 0.3s var(--nx-ease), background-color 0.3s var(--nx-ease), box-shadow 0.3s var(--nx-ease), transform 0.3s var(--nx-ease);
 }
@@ -650,38 +649,39 @@ html:has(.nx) { scroll-padding-top: 84px; }
 .nx .hd-tab:active { transform: translateY(1px); }
 .nx .hd-tab[aria-selected="true"] {
   color: var(--nx-sand); background: linear-gradient(180deg, rgb(169 141 184 / 0.12), rgb(42 32 48 / 0.85));
-  border-color: rgb(169 141 184 / 0.6); box-shadow: 0 14px 34px -20px rgb(169 141 184 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.05);
+  border-color: rgb(169 141 184 / 0.6); box-shadow: 0 12px 28px -20px rgb(169 141 184 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.05);
 }
 .nx #deploy.hd-tab[aria-selected="true"] {
   background: linear-gradient(180deg, rgb(244 185 127 / 0.12), rgb(42 32 48 / 0.85));
-  border-color: rgb(244 185 127 / 0.6); box-shadow: 0 14px 34px -20px rgb(244 185 127 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.05);
+  border-color: rgb(244 185 127 / 0.6); box-shadow: 0 12px 28px -20px rgb(244 185 127 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.05);
 }
 .hd-tab-icon {
-  grid-area: icon; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 11px;
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px;
   color: var(--nx-violet); background: rgb(169 141 184 / 0.1); box-shadow: inset 0 0 0 1px rgb(169 141 184 / 0.28);
   transition: background-color 0.3s, box-shadow 0.3s;
 }
 #deploy .hd-tab-icon { color: var(--nx-amber); background: rgb(244 185 127 / 0.1); box-shadow: inset 0 0 0 1px rgb(244 185 127 / 0.28); }
-.hd-tab-icon .icon { width: 21px; height: 21px; }
+.hd-tab-icon .icon { width: 17px; height: 17px; }
 .hd-tab[aria-selected="true"] .hd-tab-icon { background: rgb(169 141 184 / 0.22); }
 #deploy[aria-selected="true"] .hd-tab-icon { background: rgb(244 185 127 / 0.2); }
-.hd-tab-text { grid-area: text; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.hd-tab-label { font: 600 1.04rem/1.15 var(--nx-display); letter-spacing: -0.015em; color: var(--nx-sand); }
-.hd-tab-hint { font-size: 0.84rem; line-height: 1.3; color: var(--nx-sand-2); }
+.hd-tab-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.hd-tab-label { font: 600 0.96rem/1.15 var(--nx-display); letter-spacing: -0.015em; color: var(--nx-sand); }
+.hd-tab-hint { font-size: 0.78rem; line-height: 1.25; color: var(--nx-sand-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nx .hd-tab-command {
-  grid-area: command; justify-self: start; padding: 3px 8px; border-radius: 6px; white-space: nowrap;
-  font: 500 0.74rem/1.3 var(--nx-mono); color: var(--nx-faint); background: rgb(12 9 17 / 0.7); border: 1px solid var(--nx-line);
+  padding: 2px 7px; border-radius: 6px; white-space: nowrap;
+  font: 500 0.7rem/1.3 var(--nx-mono); color: var(--nx-faint); background: rgb(12 9 17 / 0.7); border: 1px solid var(--nx-line);
   transition: color 0.3s, border-color 0.3s;
 }
 .nx .hd-tab[aria-selected="true"] .hd-tab-command { color: var(--nx-violet); border-color: rgb(169 141 184 / 0.35); }
 .nx #deploy[aria-selected="true"] .hd-tab-command { color: var(--nx-amber); border-color: rgb(244 185 127 / 0.35); }
-.hd-meta { display: flex; flex-direction: column; gap: 8px; min-width: 0; animation: hd-fade 0.4s var(--nx-ease) both; }
-.hd-summary { margin: 0; font-size: 0.92rem; line-height: 1.5; color: var(--nx-sand-2); text-wrap: pretty; }
-.hd-summary a { margin-left: 4px; font-weight: 600; text-decoration: none; white-space: nowrap; }
-.hd-summary a:hover { text-decoration: underline; }
+/* Beside the tabs: the required "simulated" notice and the docs link. */
+.hd-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 16px; min-width: 0; animation: hd-fade 0.4s var(--nx-ease) both; }
 .hd-notice { margin: 0; display: inline-flex; align-items: center; gap: 8px; font: 400 0.72rem/1.4 var(--nx-mono); color: var(--nx-faint); }
 .hd-notice-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--nx-violet); flex: none; }
 [data-tab="deploy"] .hd-notice-dot { background: var(--nx-amber); }
+.nx .hd-docs { display: inline-flex; align-items: center; gap: 4px; font-size: 0.86rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.nx .hd-docs:hover { text-decoration: underline; }
+.hd-docs .icon { width: 14px; height: 14px; }
 .hd-panel { animation: hd-in 0.5s var(--nx-ease) both; }
 @keyframes hd-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes hd-fade { from { opacity: 0; } }
@@ -808,7 +808,7 @@ html:has(.nx) { scroll-padding-top: 84px; }
   .hero-grid { grid-template-columns: minmax(0, 1fr); gap: 40px; }
   .hero-lede { max-width: 52ch; }
   .hd-bar { grid-template-columns: minmax(0, 1fr); padding: 10px; }
-  .hd-meta { padding-inline: 4px; }
+  .hd-meta { justify-content: space-between; padding-inline: 4px; }
   .xp.xp-panel { min-height: 0; grid-template-areas: "sky" "strip"; grid-template-rows: none; padding: 0 14px 14px; gap: 14px; }
   .xp-panel .xp-sky { margin-inline: -14px; height: clamp(300px, 78vw, 480px); }
   .nx-footer-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -832,10 +832,11 @@ html:has(.nx) { scroll-padding-top: 84px; }
   .pc-table .pc-label { grid-column: 1 / -1; padding-top: 12px; padding-bottom: 0; }
   .pc-table tbody .pc-label + .pc-cell, .pc-table tbody .pc-label ~ .pc-cell { border-top: 0; }
   .nx .pc-command { white-space: normal; }
-  .nx .hd-tab { grid-template-columns: minmax(0, 1fr); grid-template-areas: "icon" "text" "command"; row-gap: 10px; padding: 12px; }
-  .hd-tab-icon { width: 36px; height: 36px; }
-  .hd-tab-hint { font-size: 0.78rem; }
-  .nx .hd-tab-command { font-size: 0.68rem; }
+  /* Phones: name and hint beside the icon, the command on its own line. */
+  .nx .hd-tab { grid-template-columns: auto minmax(0, 1fr); row-gap: 8px; column-gap: 10px; padding: 10px; }
+  .hd-tab-icon { width: 30px; height: 30px; }
+  .hd-tab-hint { white-space: normal; }
+  .nx .hd-tab-command { grid-column: 1 / -1; justify-self: start; font-size: 0.66rem; }
   /* Phones: the four stations in two rows; the track is left out. */
   .hs-nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 18px; }
   .hs-track { display: none; }
@@ -844,7 +845,7 @@ html:has(.nx) { scroll-padding-top: 84px; }
   .nx .dp-replay { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hd-panel, .hd-summary { animation: none; }
+  .hd-panel { animation: none; }
   .hs-image, .hs-req { display: none; }
   .hs-container.is-active .hs-pulse, .hs-registry.is-active .hs-layer-top { animation: none; }
   .hs-node, .hs-stroke, .hs-files, .hs-line, .hs-badge, .hs-lock, .nx .hs-cmd, .nx .hd-tab, .hd-tab-icon, .nx .hd-tab-command { transition: none; }
