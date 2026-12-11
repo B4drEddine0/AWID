@@ -139,11 +139,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section id="demo" className="demo" aria-labelledby="demo-title">
-          <div className="nx-wrap demo-head">
-            <h2 id="demo-title" className="demo-title">Try both, right here</h2>
-            <p className="demo-lede">Two simulations that run in your browser, with the CLI&apos;s own commands and output. Type your own commands, or watch them play. Nothing connects, builds or deploys.</p>
-          </div>
+        <section id="demo" className="demo" aria-label="Try AWID in your browser">
           <div className="nx-wrap demo-stage">
             <ProductDemos />
           </div>

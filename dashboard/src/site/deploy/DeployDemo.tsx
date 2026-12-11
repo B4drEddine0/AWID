@@ -4,6 +4,7 @@ import { prefersReducedMotion } from "../motion";
 import { clock, type Line } from "../experience/script";
 import * as s from "./deployScript";
 import type { DeployStage, DeployStatus, DomainState } from "./deployScript";
+import { HostScene, type PushPhase } from "./HostScene";
 
 // AWID Deploy, simulated: a terminal in a project folder and the deployment's page in the dashboard, side by side,
 // acting on the same (example) deployment. Nothing leaves the page: nothing is built, pushed or deployed, and AWID
@@ -30,7 +31,6 @@ function suggestions(stage: DeployStage, domain: DomainState | null = null, sign
 }
 
 /** Where 'awid deploy push' is: building and pushing the image, then asking AWID to deploy it. */
-type PushPhase = "idle" | "building" | "pushing" | "deploying";
 
 /** The commands of the guided walkthrough: sign in, describe the project, push (create), check, push again (update). */
 const walkthrough = ["awid login", "awid deploy init", "awid deploy push", "awid deploy status", "awid deploy push"];
@@ -403,7 +403,7 @@ export function DeployDemo({ chip = true, autoplay = false }: { chip?: boolean; 
   return (
     <div ref={rootRef} className={`dp is-${stage}`}>
       {chip && <p className="xp-chip dp-chip"><span className="xp-chip-dot" aria-hidden="true" />Live demo · simulated in your browser, nothing is built, pushed or deployed</p>}
-      <Pipeline stage={stage} signedIn={signedIn} phase={phase} pushes={pushes} />
+      <HostScene stage={stage} signedIn={signedIn} phase={phase} pushes={pushes} digest={digest} />
       <div className="dp-grid">
         <div className="xp-window dp-terminal">
           <div className="xp-chrome"><span className="xp-dots" aria-hidden="true"><i /><i /><i /></span><span>Windows PowerShell · ~/projects/{s.demoName}</span></div>
@@ -480,36 +480,3 @@ export function DeployDemo({ chip = true, autoplay = false }: { chip?: boolean; 
  * What AWID is doing, step by step, for the demo deployment: drawn from the demo's own state, never from a timer of its own.
  * The second and later pushes go through the same steps again: an update of the same deployment, at the same address.
  */
-function Pipeline({ stage, signedIn, phase, pushes }: { stage: DeployStage; signedIn: boolean; phase: PushPhase; pushes: number }) {
-  const deployedOnce = pushes > 0;
-  const busy = stage === "starting" || stage === "updating";
-  const update = pushes > 1 || (phase !== "idle" && pushes > 0 && stage !== "starting");
-  type State = "done" | "active" | "todo";
-  const steps: { id: string; label: string; detail: string; state: State }[] = [
-    { id: "login", label: "Signed in", detail: "awid login", state: signedIn ? "done" : "todo" },
-    { id: "project", label: "Your project", detail: "Dockerfile and awid.toml", state: stage === "empty" ? "todo" : "done" },
-    { id: "image", label: "Image pushed", detail: "your space in the AWID registry", state: phase === "building" || phase === "pushing" ? "active" : deployedOnce ? "done" : "todo" },
-    { id: "deploy", label: "Deployed", detail: "one container, resources reserved", state: deployedOnce ? "done" : "todo" },
-    { id: "health", label: "Health check", detail: "GET /health answers", state: busy ? "active" : deployedOnce ? "done" : "todo" },
-    // During an update the current version keeps answering until the new one passes its health check.
-    { id: "live", label: "Live on HTTPS", detail: s.demoUrl.replace("https://", ""), state: stage === "running" || (stage === "updating" && pushes > 0) ? "done" : "todo" },
-  ];
-  const caption = stage === "stopped" ? "Stopped: kept, with its address and settings, and using no resources."
-    : phase !== "idle" || busy ? (update ? `Updating to version ${pushes || 2}: the same deployment, at the same address.` : "Creating the deployment from the pushed image.")
-    : stage === "running" ? (pushes > 1 ? `Running version ${pushes}. Push again to update it in place.` : "Running. Push again after a change to update it in place.")
-    : !signedIn ? "Start by signing in." : stage === "empty" ? "Describe the project with awid deploy init." : "Ready to push.";
-  return (
-    <div className="dp-flow" aria-label="What AWID is doing" role="group">
-      <ol className="dp-steps">
-        {steps.map((st) => (
-          <li key={st.id} className={`dp-step is-${st.state}`}>
-            <span className="dp-step-mark" aria-hidden="true" />
-            <span className="dp-step-label">{st.label}<span className="visually-hidden">: {st.state === "done" ? "done" : st.state === "active" ? "in progress" : "not yet"}</span></span>
-            <span className="dp-step-detail">{st.detail}</span>
-          </li>
-        ))}
-      </ol>
-      <p className="dp-flow-caption">{caption}</p>
-    </div>
-  );
-}

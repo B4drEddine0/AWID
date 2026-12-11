@@ -71,7 +71,10 @@ describe("the Deploy demo", () => {
     expect(out()).toContain("Logged in as you@example.com.");
     type("awid login");
     expect(out()).toContain("This demo is already signed in as you@example.com.");
-    expect(within(screen.getByRole("group", { name: "What AWID is doing" })).getByText("Signed in").parentElement?.className).toContain("is-done");
+    // Signed in: the registry station is no longer locked.
+    const registry = within(screen.getByRole("group", { name: "What AWID is doing" })).getByText(/^AWID registry/, { selector: ".hs-name" });
+    expect(registry.closest("li")?.className).not.toContain("is-locked");
+    expect(registry.textContent).toBe("AWID registry: empty");
   });
 
   it("initialises, pushes, creates the deployment and shows it running in the dashboard", async () => {
@@ -232,18 +235,28 @@ describe("the Deploy walkthrough", () => {
   const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const out = () => screen.getByRole("log", { name: "Deploy demo terminal output" }).textContent ?? "";
   const steps = () => within(screen.getByRole("group", { name: "What AWID is doing" }));
-  const state = (label: string) => steps().getByText(label).closest("li")?.className ?? "";
+  const station = (label: string) => steps().getByText(new RegExp(`^${label}`), { selector: ".hs-name" });
+  const state = (label: string) => station(label).closest("li")?.className ?? "";
 
   it("signs in, describes the project, pushes, checks and pushes an update, showing what AWID is doing", async () => {
     render(<MemoryRouter><DeployDemo autoplay /></MemoryRouter>);   // jsdom has no IntersectionObserver: it starts at once
-    expect(state("Signed in")).toContain("is-todo");
+    expect(state("Your machine")).toContain("is-todo");
+    expect(state("AWID registry")).toContain("is-locked");
+    for (const label of ["Your container", "Live on HTTPS"]) expect(state(label)).toContain("is-todo");
     for (let i = 0; i < 30 && !out().includes("Running version 2") && !(screen.getByRole("group", { name: "What AWID is doing" }).textContent ?? "").includes("Running version 2"); i++) await wait(1000);
     expect(out().indexOf("awid login")).toBeLessThan(out().indexOf("awid deploy init"));
     expect(out()).toContain("Deployment created!");
     expect(out()).toContain("Deployment updated!");
     expect(out().indexOf("Deployment created!")).toBeLessThan(out().indexOf("Status:        running"));
     expect(out().indexOf("Status:        running")).toBeLessThan(out().indexOf("Deployment updated!"));
-    for (const label of ["Signed in", "Your project", "Image pushed", "Deployed", "Health check", "Live on HTTPS"]) expect(state(label)).toContain("is-done");
+    // Image in the registry, version 2 running and answering; the machine that pushed it is free to be switched off.
+    for (const label of ["AWID registry", "Your container", "Live on HTTPS"]) expect(state(label)).toContain("is-done");
+    expect(state("Your machine")).toContain("is-rest");
+    expect(station("Your container").textContent).toBe("Your container: running");
+    expect(station("Live on HTTPS").textContent).toBe("Live on HTTPS: answering");
+    expect(steps().getByText("version 2 · running · 256 MB, 0.25 CPU")).toBeTruthy();
+    expect(steps().getByText("can be off now: the app runs on AWID")).toBeTruthy();
+    for (const command of ["awid deploy init", "awid deploy push", "awid deploy status", "my-app.awid.tech"]) expect(steps().getByText(command)).toBeTruthy();
     expect(screen.getByText("Running version 2. Push again to update it in place.")).toBeTruthy();
     await wait(2000);   // the walkthrough's last pause
     expect(screen.getByRole("button", { name: "Replay the walkthrough" })).toHaveProperty("disabled", false);
@@ -317,9 +330,9 @@ describe("the landing page", () => {
     expect(hero.getByRole("table", { name: "AWID Tunnel and AWID Deploy compared" })).toBeTruthy();
     expect(hero.queryByRole("tablist")).toBeNull();   // the demos are in their own section, not the hero
 
-    const demoSection = within(screen.getByRole("region", { name: "Try both, right here" }));
-    expect(document.getElementById("demo")?.getAttribute("aria-labelledby")).toBe("demo-title");
-    expect(demoSection.getByText(/Nothing connects, builds or deploys\./)).toBeTruthy();
+    const demoSection = within(screen.getByRole("region", { name: "Try AWID in your browser" }));
+    expect(document.getElementById("demo")).toBeTruthy();
+    expect(demoSection.getByText("Simulated in your browser: nothing is connected")).toBeTruthy();   // the notice stays with the demo
     const demos = within(demoSection.getByRole("tablist", { name: "Product demos" }));
     expect(demos.getByRole("tab", { name: /AWID Tunnel/ }).textContent).toContain("awid http 3000");
     expect(demos.getByRole("tab", { name: /AWID Deploy/ }).textContent).toContain("awid deploy push");
