@@ -173,7 +173,7 @@ public sealed class BillingTests
         Assert.Equal((userId, BillingPolicy.Version, "terms,refund-policy", "checkout", "starter", (Guid?)pending.Id),
             (row.UserId, row.PolicyVersion, row.Documents, row.Action, row.Plan, row.SubscriptionId));
         Assert.InRange(row.AcceptedAt, before, after);   // the server's clock, not 2001
-        Assert.Equal("2026-12-05", BillingPolicy.Version);   // bump this assertion together with the version, when the Terms or the Refund policy change
+        Assert.Equal("2026-12-11", BillingPolicy.Version);   // bump this assertion together with the version, when the Terms or the Refund policy change
 
         // Choosing the plan again ("Continue to payment") is a new purchase: it needs and records a new acceptance, and the first record stays.
         Assert.Equal("checkout", (await ChangePlanAsync(user, "starter")).GetProperty("kind").GetString());
