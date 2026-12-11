@@ -3,18 +3,19 @@ import { useAuth } from "../auth";
 import { Icon } from "../components/Icon";
 import { CopyButton } from "../components/ui";
 import { dashboardPath, docsUrl, installCommand } from "../routes";
-import { HeroDemo } from "./HeroDemo";
+import { FlowMap } from "./FlowMap";
 import { Horizon } from "./Horizon";
 import { legalDetails } from "./legal";
 import { legalLinks } from "./LegalLinks";
 import { PricingTable } from "./Pricing";
+import { ProductDemos } from "./ProductDemos";
 import { Steps } from "./Steps";
 import "../styles/landing.css";
 import "../styles/pricing.css";
 
 // The landing page presents one platform with two capabilities: AWID Tunnel (the app on your machine, public) and AWID Deploy
-// (the app running on AWID). The hero shows both, as live simulated demos behind two tabs; then the five commands, the plans,
-// and the public-preview terms. Everything else is in the footer and the docs. Its own art direction (landing.css), separate
+// (the app running on AWID). The hero says it and draws the difference (FlowMap); the next section lets visitors try both, as
+// live simulated demos behind two tabs; then the five commands, the plans, and the public-preview terms. Everything else is in the footer and the docs. Its own art direction (landing.css), separate
 // from the dashboard and docs. Every statement and command here describes current CLI, gateway and Deploy behaviour (a test
 // checks the commands against the CLI's own usage text); update it together with the product, never ahead of it.
 
@@ -123,18 +124,28 @@ export function LandingPage() {
       <Header />
       <main id="main">
         <section className="hero" aria-labelledby="hero-title">
-          <div className="nx-wrap hero-head">
-            <h1 id="hero-title" className="hero-title"><span>Share it from localhost.</span>{" "}<span className="hero-title-accent">Run it on AWID.</span></h1>
-            <div className="hero-side">
+          <div className="nx-wrap hero-grid">
+            <div className="hero-copy">
+              <h1 id="hero-title" className="hero-title"><span>Share it from localhost.</span>{" "}<span className="hero-title-accent">Run it on AWID.</span></h1>
               <p className="hero-lede">One CLI for both. <strong>Tunnel</strong> gives the app on your machine a public HTTPS address in one command. <strong>Deploy</strong> runs it on AWID as a container with its own address, even when your machine is off.</p>
               <div className="hero-actions">
                 <a href="#get-started" className="nx-button nx-button-primary nx-button-large">Get started<Icon name="arrowRight" /></a>
-                <Link to={docsUrl} className="nx-button nx-button-ghost nx-button-large"><Icon name="book" />Documentation</Link>
+                <a href="#demo" className="nx-button nx-button-ghost nx-button-large">Explore the demos</a>
+                <Link to={docsUrl} className="hero-docs"><Icon name="book" />Documentation</Link>
               </div>
+              <p className="hero-note">Tunnels are free during the public preview. The CLI runs on Windows, macOS and Linux.</p>
             </div>
+            <FlowMap />
           </div>
-          <div className="nx-wrap hero-demo">
-            <HeroDemo />
+        </section>
+
+        <section id="demo" className="demo" aria-labelledby="demo-title">
+          <div className="nx-wrap demo-head">
+            <h2 id="demo-title" className="demo-title">Try both, right here</h2>
+            <p className="demo-lede">Two simulations that run in your browser, with the CLI&apos;s own commands and output. Type your own commands, or watch them play. Nothing connects, builds or deploys.</p>
+          </div>
+          <div className="nx-wrap demo-stage">
+            <ProductDemos />
           </div>
         </section>
 

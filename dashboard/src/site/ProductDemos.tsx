@@ -3,21 +3,23 @@ import { Link } from "react-router-dom";
 import { DeployDemo } from "./deploy/DeployDemo";
 import { Experience } from "./experience/Experience";
 
-// The hero's demo: AWID Tunnel and AWID Deploy behind two tabs. Both demos stay mounted, so switching tabs keeps what the
+// The demo section: AWID Tunnel and AWID Deploy behind two tabs. Both demos stay mounted, so switching tabs keeps what the
 // visitor did in each. The tab buttons carry the ids #tunnel and #deploy: those links scroll to the demo and open that tab.
 // Both demos are simulations, and the bar above them says so.
 
 type DemoId = "tunnel" | "deploy";
 
-const demos: Record<DemoId, { label: string; summary: string; notice: string; docs: { to: string; label: string } }> = {
+const demos: Record<DemoId, { label: string; command: string; summary: string; notice: string; docs: { to: string; label: string } }> = {
   tunnel: {
     label: "AWID Tunnel",
+    command: "awid http 3000",
     summary: "The app on your machine, at a public HTTPS address. No ports opened.",
     notice: "Simulated in your browser: nothing is connected",
     docs: { to: "/docs/tunnels", label: "Tunnel docs" },
   },
   deploy: {
     label: "AWID Deploy",
+    command: "awid deploy push",
     summary: "Your app on AWID as a container, with its own HTTPS address. Push again to update it.",
     notice: "Simulated in your browser: nothing is built, pushed or deployed",
     docs: { to: "/docs/deploy", label: "Deploy docs" },
@@ -27,7 +29,7 @@ const order: DemoId[] = ["tunnel", "deploy"];
 
 const fromHash = (hash: string): DemoId | null => (hash === "#deploy" ? "deploy" : hash === "#tunnel" ? "tunnel" : null);
 
-export function HeroDemo() {
+export function ProductDemos() {
   const [tab, setTab] = useState<DemoId>(() => (typeof window === "undefined" ? null : fromHash(window.location.hash)) ?? "tunnel");
   const [deploySeen, setDeploySeen] = useState(tab === "deploy");
 
@@ -57,7 +59,8 @@ export function HeroDemo() {
           {order.map((id) => (
             <button key={id} id={id} type="button" role="tab" className="hd-tab" aria-selected={tab === id} aria-controls={`hd-panel-${id}`}
               tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)} onKeyDown={onKey}>
-              <span className="hd-tab-mark" aria-hidden="true" />{demos[id].label}
+              <span className="hd-tab-mark" aria-hidden="true" />
+              <span className="hd-tab-text"><span className="hd-tab-label">{demos[id].label}</span><code className="hd-tab-command">{demos[id].command}</code></span>
             </button>
           ))}
         </div>
