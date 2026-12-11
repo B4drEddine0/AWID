@@ -4,8 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "./auth";
 import { DeployDemo } from "./site/deploy/DeployDemo";
 import { demoId, demoUrl } from "./site/deploy/deployScript";
-import { FlowMap } from "./site/FlowMap";
 import { LandingPage } from "./site/LandingPage";
+import { ProductCompare } from "./site/ProductCompare";
 import { Steps } from "./site/Steps";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -259,52 +259,24 @@ describe("the Deploy walkthrough", () => {
   });
 });
 
-describe("the hero's diagram", () => {
-  beforeEach(() => { vi.useFakeTimers(); });
-  afterEach(() => { vi.useRealTimers(); });
-  const art = () => screen.getByRole("img");
-  const option = (name: string) => within(screen.getByRole("group", { name: "Where your app runs" })).getByRole("button", { name });
-
-  it("shows where a request goes with each product, with the real command, and links to that demo", () => {
-    render(<FlowMap />);
-    expect(option("Tunnel").getAttribute("aria-pressed")).toBe("true");
-    expect(art().getAttribute("aria-label")).toContain("localhost:3000 on your machine");
-    expect(screen.getByText("awid http 3000")).toBeTruthy();
-    expect(screen.getByText(/nothing on your machine listens for incoming connections/)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Try Tunnel in the demo/ }).getAttribute("href")).toBe("#tunnel");
-
-    fireEvent.click(option("Deploy"));
-    expect(option("Deploy").getAttribute("aria-pressed")).toBe("true");
-    expect(art().getAttribute("aria-label")).toContain("Your machine can be off");
-    expect(screen.getByText("awid deploy push")).toBeTruthy();
-    expect(screen.getByText(/Push again to update it in place; your machine can be off\./)).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Try Deploy in the demo/ }).getAttribute("href")).toBe("#deploy");
-  });
-
-  it("alternates on its own until the visitor picks one, and only then announces the caption", () => {
-    render(<FlowMap />);
-    const caption = () => screen.getByText(/^The app (stays|runs)/);
-    expect(caption().getAttribute("aria-live")).toBe("off");
-    act(() => { vi.advanceTimersByTime(7000); });
-    expect(option("Deploy").getAttribute("aria-pressed")).toBe("true");
-    act(() => { vi.advanceTimersByTime(7000); });
-    expect(option("Tunnel").getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(option("Deploy"));
-    expect(caption().getAttribute("aria-live")).toBe("polite");
-    act(() => { vi.advanceTimersByTime(30000); });
-    expect(option("Deploy").getAttribute("aria-pressed")).toBe("true");
-  });
-
-  it("holds still with reduced motion: no moving requests, no alternating", () => {
-    const reduce = (q: string) => ({ matches: q.includes("reduce"), media: q, onchange: null, addListener: () => {}, removeListener: () => {},
-      addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false }) as MediaQueryList;
-    Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: reduce });   // jsdom has none
-    try {
-      render(<FlowMap />);
-      expect(art().querySelector("animateMotion")).toBeNull();
-      act(() => { vi.advanceTimersByTime(20000); });
-      expect(option("Tunnel").getAttribute("aria-pressed")).toBe("true");
-    } finally { delete (window as { matchMedia?: unknown }).matchMedia; }
+describe("the hero's comparison", () => {
+  it("sets Tunnel and Deploy side by side, with their commands and the page's own facts, and links to each demo", () => {
+    render(<ProductCompare />);
+    const table = screen.getByRole("table", { name: "AWID Tunnel and AWID Deploy compared" });
+    const cols = within(table).getAllByRole("columnheader");
+    expect(cols.map((c) => c.textContent)).toEqual(["AWID Tunnel> awid http 3000", "AWID Deploy> awid deploy push"]);
+    const row = (label: string) => within(table).getByRole("rowheader", { name: label }).closest("tr")!;
+    const cells = (label: string) => within(row(label)).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells("Runs")).toEqual(["On your machine", "On AWID, as a container"]);
+    expect(cells("Machine off")).toEqual(["The address stops answering", "It keeps running"]);
+    expect(cells("Account")).toEqual(["Not needed to try it", "Needed, with a Starter, Pro or Business plan"]);
+    expect(cells("Price")[0]).toBe("Free during the public preview");
+    expect(cells("Price")[1]).toContain("From $5 a month");
+    expect(within(row("Price")).getByRole("link", { name: "see the plans" }).getAttribute("href")).toBe("#pricing");
+    expect(cells("Address")[0]).toContain("for up to 2 hours");
+    expect(within(table).getByRole("link", { name: "Try Tunnel in the demo below" }).getAttribute("href")).toBe("#tunnel");
+    expect(within(table).getByRole("link", { name: "Try Deploy in the demo below" }).getAttribute("href")).toBe("#deploy");
+    expect(table.querySelector("svg animateMotion, [class*='anim']")).toBeNull();   // still: the demos below are where things move
   });
 });
 
@@ -342,7 +314,7 @@ describe("the landing page", () => {
     expect(hero.getByRole("link", { name: /Get started/ }).getAttribute("href")).toBe("#get-started");
     expect(hero.getByRole("link", { name: "Explore the demos" }).getAttribute("href")).toBe("#demo");
     expect(hero.getByRole("link", { name: "Documentation" }).getAttribute("href")).toBe("/docs");
-    expect(hero.getByRole("group", { name: "Where your app runs" })).toBeTruthy();
+    expect(hero.getByRole("table", { name: "AWID Tunnel and AWID Deploy compared" })).toBeTruthy();
     expect(hero.queryByRole("tablist")).toBeNull();   // the demos are in their own section, not the hero
 
     const demoSection = within(screen.getByRole("region", { name: "Try both, right here" }));

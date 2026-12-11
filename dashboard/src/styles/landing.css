@@ -566,65 +566,38 @@ html:has(.nx) { scroll-padding-top: 84px; }
 .hero-note { margin: 0; max-width: 46ch; display: inline-flex; align-items: center; gap: 10px; font-size: 0.88rem; color: var(--nx-faint); }
 .hero-note::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--nx-amber); box-shadow: 0 0 0 4px rgb(244 185 127 / 0.15); flex: none; }
 
-/* FlowMap: where a visitor's request goes, with Tunnel and with Deploy. */
-.fm {
-  position: relative; display: flex; flex-direction: column; gap: 14px;
-  padding: clamp(16px, 2vw, 24px);
-  border: 1px solid var(--nx-line); border-radius: 20px;
-  background: linear-gradient(180deg, rgb(26 19 32 / 0.72), rgb(12 9 17 / 0.5));
-  box-shadow: 0 50px 100px -60px rgb(0 0 0 / 0.95);
+/* ProductCompare: Tunnel and Deploy side by side, a spec sheet. Still on purpose: the demos below are where things move. */
+.pc {
+  border: 1px solid var(--nx-line-strong); border-radius: 18px; overflow: hidden;
+  background: linear-gradient(180deg, rgb(26 19 32 / 0.8), rgb(12 9 17 / 0.6));
+  box-shadow: 0 50px 100px -60px rgb(0 0 0 / 0.95), 0 24px 60px -40px rgb(224 122 79 / 0.16);
 }
-.fm-switch { align-self: flex-start; display: inline-flex; gap: 4px; padding: 4px; border-radius: 11px; background: var(--nx-ink); box-shadow: inset 0 0 0 1px var(--nx-line); }
-.nx .fm-option {
-  display: inline-flex; align-items: center; gap: 9px; min-height: 38px; padding: 0 16px; border: 0; border-radius: 8px;
-  background: transparent; color: var(--nx-sand-2); font: 600 0.92rem/1 var(--nx-display); cursor: pointer;
-  transition: color 0.2s, background-color 0.3s var(--nx-ease), box-shadow 0.3s var(--nx-ease);
-}
-.nx .fm-option:hover { color: var(--nx-sand); }
-.nx .fm-option[aria-pressed="true"] { color: var(--nx-sand); background: var(--nx-raise); box-shadow: inset 0 0 0 1px var(--nx-line-strong); }
-.fm-option-mark { width: 8px; height: 8px; border-radius: 3px; background: var(--nx-violet); opacity: 0.55; }
-.fm-option:last-child .fm-option-mark { background: var(--nx-amber); }
-.fm-option[aria-pressed="true"] .fm-option-mark { opacity: 1; }
-.fm-art { display: block; width: 100%; height: auto; overflow: visible; }
-.fm-art text { text-anchor: middle; }
-.fm-route { fill: none; stroke-width: 1.6; stroke-linecap: round; transition: stroke 0.6s, opacity 0.6s, stroke-dasharray 0.6s; }
-.fm-route-local { stroke: var(--nx-violet); opacity: 0.85; }
-.is-deploy .fm-route-local { stroke: var(--nx-edge); stroke-dasharray: 3 7; opacity: 0.7; }
-.fm-route-public { stroke: var(--nx-amber); opacity: 0.75; }
-.fm-route-label { font: 400 11px var(--nx-mono); fill: var(--nx-faint); letter-spacing: 0.04em; }
-.fm-body { fill: var(--nx-raise); stroke: var(--nx-edge); stroke-width: 1.2; }
-.fm-screen { fill: #120d18; stroke: var(--nx-line-strong); transition: fill 0.6s; }
-.fm-screen-text { font: 500 10.5px var(--nx-mono); fill: var(--nx-amber); }
-.fm-laptop { transition: opacity 0.8s var(--nx-ease); }
-.is-deploy .fm-laptop { opacity: 0.42; }
-.is-deploy .fm-screen-text { fill: var(--nx-faint); }
-.fm-name { font: 600 14px var(--nx-display); fill: var(--nx-sand); }
-.fm-sub { font: 400 11px var(--nx-mono); fill: var(--nx-faint); }
-.fm-host { fill: var(--nx-amber); }
-.fm-glow { animation: fm-breathe 4s ease-in-out infinite; transform-origin: 320px 168px; }
-.fm-ring { fill: none; stroke: var(--nx-violet); stroke-opacity: 0.45; }
-.fm-crystal { fill: rgb(244 185 127 / 0.14); stroke: var(--nx-amber); stroke-width: 1.4; stroke-linejoin: round; }
-.fm-crystal-lines { stroke: var(--nx-amber); stroke-opacity: 0.45; stroke-width: 1; }
-.fm-globe { fill: none; stroke: var(--nx-violet); stroke-opacity: 0.32; }
-.fm-phone { fill: var(--nx-raise); stroke: var(--nx-edge); stroke-width: 1.2; }
-.fm-phone-screen { fill: #1a1320; }
-/* The app: above your machine with Tunnel, moved onto AWID with Deploy. */
-.fm-app { transform: translate(118px, 150px); transition: transform 1s var(--nx-ease); }
-.is-deploy .fm-app { transform: translate(320px, 86px); }
-.fm-app-box { fill: var(--nx-raise); stroke: var(--nx-amber); stroke-width: 1.3; }
-.fm-app-cube { fill: none; stroke: var(--nx-amber); stroke-width: 1.3; stroke-linejoin: round; }
-.fm-app-name { font: 500 10.5px var(--nx-mono); fill: var(--nx-sand); }
-.fm-packet { fill: var(--nx-sand); filter: drop-shadow(0 0 5px rgb(244 185 127 / 0.9)); }
-.fm-packet-2 { fill: var(--nx-amber); }
-.fm-foot { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--nx-line); }
-.fm-command { margin: 0; font: 500 0.92rem/1.4 var(--nx-mono); color: var(--nx-sand); }
-.fm-command > span { color: var(--nx-apricot); }
-.nx .fm-command code { font: inherit; color: inherit; background: none; padding: 0; border: 0; }
-.fm-caption { margin: 0; min-height: 4.65em; font-size: 0.95rem; line-height: 1.55; color: var(--nx-sand-2); text-wrap: pretty; }
-.nx .fm-try { justify-self: start; display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--nx-amber); text-decoration: none; }
-.nx .fm-try:hover { text-decoration: underline; }
-.fm-try .icon { width: 15px; height: 15px; transform: rotate(90deg); }
-@keyframes fm-breathe { 50% { opacity: 0.55; transform: scale(0.9); } }
+.pc-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.92rem; }
+.pc-corner { width: 24%; }
+.pc-table th, .pc-table td { padding: 13px 18px; text-align: left; vertical-align: top; white-space: normal; border-top: 1px solid var(--nx-line); }
+.pc-table thead th, .pc-table thead td { border-top: 0; padding-top: 20px; padding-bottom: 16px; vertical-align: bottom; }
+.pc-head { font-weight: 400; }
+.pc-name { display: flex; align-items: center; gap: 9px; font: 600 1.06rem/1.2 var(--nx-display); color: var(--nx-sand); letter-spacing: -0.01em; }
+.pc-name .icon { width: 18px; height: 18px; flex: none; }
+.pc-tunnel .pc-name .icon { color: var(--nx-violet); }
+.pc-deploy .pc-name .icon { color: var(--nx-amber); }
+.nx .pc-command { display: block; margin-top: 8px; padding: 0; background: none; border: 0; font: 500 0.8rem/1.3 var(--nx-mono); color: var(--nx-sand-2); white-space: nowrap; }
+.pc-command > span { color: var(--nx-apricot); }
+.pc-table .pc-label { font: 500 0.7rem/1.5 var(--nx-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--nx-faint); padding-top: 15px; }
+.pc-cell { color: var(--nx-sand-2); line-height: 1.5; }
+/* The Deploy column sits on a faintly warmer ground, so the two read as two columns at a glance. */
+.pc-table .pc-deploy { background: rgb(244 185 127 / 0.035); border-left: 1px solid var(--nx-line); }
+.nx .pc-cell code { padding: 0; background: none; border: 0; font: 500 0.84rem var(--nx-mono); color: var(--nx-sand); overflow-wrap: anywhere; }
+/* The row that separates them most. */
+.pc-key .pc-cell { color: var(--nx-sand); font-weight: 600; }
+.pc-key .pc-tunnel { color: var(--nx-violet); }
+.pc-key .pc-deploy { color: var(--nx-amber); }
+.pc-table tfoot td { padding-top: 14px; padding-bottom: 18px; }
+.nx .pc-try { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--nx-amber); text-decoration: none; }
+.nx .pc-tunnel .pc-try { color: var(--nx-violet); }
+.nx .pc-try:hover { text-decoration: underline; }
+.pc-try .icon { width: 15px; height: 15px; transform: rotate(90deg); }
+.nx .pc-cell a:not(.pc-try) { color: var(--nx-amber); }
 
 /* The demo section: both demos, one screen tall on desktop. */
 .demo {
@@ -778,14 +751,14 @@ html:has(.nx) { scroll-padding-top: 84px; }
   .hero-actions > .nx-button { flex: 1 1 0; justify-content: center; padding-inline: 12px; font-size: 0.96rem; }
   .nx .hero-docs { flex-basis: 100%; justify-content: center; }
   .hero-note { font-size: 0.84rem; }
-  .fm { padding: 14px; border-radius: 16px; }
-  .fm-switch { align-self: stretch; }
-  .nx .fm-option { flex: 1; justify-content: center; }
-  /* The drawing scales down to about half size on a phone: larger labels, and the caption carries the route labels. */
-  .fm-name { font-size: 22px; }
-  .fm-sub { font-size: 16px; }
-  .fm-app-name { font-size: 14px; }
-  .fm-route-label { display: none; }
+  /* Phones: each row becomes its label over the two answers, side by side. */
+  .pc-table, .pc-table tbody, .pc-table thead, .pc-table tfoot { display: block; }
+  .pc-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .pc-corner { display: none; }
+  .pc-table th, .pc-table td { padding: 10px 12px; }
+  .pc-table .pc-label { grid-column: 1 / -1; padding-top: 12px; padding-bottom: 0; }
+  .pc-table tbody .pc-label + .pc-cell, .pc-table tbody .pc-label ~ .pc-cell { border-top: 0; }
+  .nx .pc-command { white-space: normal; }
   .hd-tab-mark { display: none; }
   .hd-tab-command { font-size: 0.68rem; }
   .dp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -797,8 +770,6 @@ html:has(.nx) { scroll-padding-top: 84px; }
 @media (prefers-reduced-motion: reduce) {
   .hd-panel, .hd-summary, .dp-step.is-active .dp-step-mark { animation: none; }
   .dp-step::before, .dp-step-mark, .nx .hd-tab { transition: none; }
-  .fm-glow { animation: none; }
-  .fm-app, .fm-laptop, .fm-route, .fm-screen, .nx .fm-option { transition: none; }
 }
 
 /* Wide screens: the Deploy panel takes exactly the frame's height, like the Tunnel scene, so switching tabs

@@ -3,18 +3,18 @@ import { useAuth } from "../auth";
 import { Icon } from "../components/Icon";
 import { CopyButton } from "../components/ui";
 import { dashboardPath, docsUrl, installCommand } from "../routes";
-import { FlowMap } from "./FlowMap";
 import { Horizon } from "./Horizon";
 import { legalDetails } from "./legal";
 import { legalLinks } from "./LegalLinks";
 import { PricingTable } from "./Pricing";
+import { ProductCompare } from "./ProductCompare";
 import { ProductDemos } from "./ProductDemos";
 import { Steps } from "./Steps";
 import "../styles/landing.css";
 import "../styles/pricing.css";
 
 // The landing page presents one platform with two capabilities: AWID Tunnel (the app on your machine, public) and AWID Deploy
-// (the app running on AWID). The hero says it and draws the difference (FlowMap); the next section lets visitors try both, as
+// (the app running on AWID). The hero says it and sets the two side by side (ProductCompare); the next section lets visitors try both, as
 // live simulated demos behind two tabs; then the five commands, the plans, and the public-preview terms. Everything else is in the footer and the docs. Its own art direction (landing.css), separate
 // from the dashboard and docs. Every statement and command here describes current CLI, gateway and Deploy behaviour (a test
 // checks the commands against the CLI's own usage text); update it together with the product, never ahead of it.
@@ -135,7 +135,7 @@ export function LandingPage() {
               </div>
               <p className="hero-note">Tunnels are free during the public preview. The CLI runs on Windows, macOS and Linux.</p>
             </div>
-            <FlowMap />
+            <ProductCompare />
           </div>
         </section>
 
