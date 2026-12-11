@@ -3,6 +3,8 @@ import { Link, useLocation } from "react-router-dom";
 import { legalDetails, merchantOfRecordStatement, missingFor, operatorFieldLabels, paragraphs, policyVersion, retention, taxNotice, type LegalDetails, type LegalPageId } from "./legal";
 import { legalLinks } from "./LegalLinks";
 import { PublicLayout } from "./PublicLayout";
+import { legalPaths } from "../routes";
+import { usePageMeta } from "../seo";
 import "../styles/docs.css";
 import "../styles/legal.css";
 
@@ -14,7 +16,7 @@ type Props = { details?: LegalDetails };
 function Frame({ page, title, summary, details, children }: { page: LegalPageId; title: string; summary: string; details: LegalDetails; children: ReactNode }) {
   const missing = missingFor(page, details);
   const { hash } = useLocation();
-  useEffect(() => { document.title = `${title} · AWID`; }, [title]);
+  usePageMeta({ title: `${title} · AWID`, description: summary, path: legalPaths[page] });
   useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView?.(); }, [hash]);
   return (
     <PublicLayout>

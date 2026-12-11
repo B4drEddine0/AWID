@@ -38,9 +38,23 @@ export const describeStatus: Record<DeployStatus, string> = {
 };
 
 export const intro: Line[] = [
-  { text: "A simulated terminal in a Node.js project folder, already signed in with awid login.", tone: "demo" },
-  { text: "Start with awid deploy init, then awid deploy push. Type help for everything it understands.", tone: "demo" },
+  { text: "A simulated terminal in a Node.js project folder. Nothing is built, pushed or deployed.", tone: "demo" },
+  { text: "Sign in with awid login, then run awid deploy init and awid deploy push. Type help for everything it understands.", tone: "demo" },
 ];
+
+/** 'awid login' (Awid.Cli/Configuration/DeviceLogin.cs): the code and the e-mail are examples. In the real CLI you approve the code in your browser. */
+export const loginStart: Line[] = [
+  cli("To sign in, confirm this code in your browser:"),
+  blank,
+  cli("    QFXR-7KDM"),
+  blank,
+  cli("Waiting for approval (Ctrl+C to cancel)..."),
+];
+export const loginDone: Line[] = [{ text: "Logged in as you@example.com.", tone: "ok" }];
+export const alreadySignedIn: Line[] = [{ text: "This demo is already signed in as you@example.com.", tone: "demo" }];
+
+/** What every command that talks to AWID prints before 'awid login' (Awid.Cli/Deploy/DeployCommand.cs). */
+export const notLoggedIn: Line[] = [{ text: "Not logged in. Run 'awid login' first, or use --token <token>.", tone: "error" }];
 
 export const init: Line[] = [
   cli("Created Dockerfile, .dockerignore, awid.toml"),

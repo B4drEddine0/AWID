@@ -6,6 +6,7 @@ import { ErrorBanner, Field, useAsync } from "../components/ui";
 import { TurnstileWidget } from "../components/Turnstile";
 import { dashboardPath } from "../routes";
 import { LegalLinks } from "../site/LegalLinks";
+import { usePageMeta } from "../seo";
 
 /** Only same-site relative paths are allowed as a post-login destination (no open redirect). */
 export function safeNext(next: string | null): string {
@@ -13,6 +14,7 @@ export function safeNext(next: string | null): string {
 }
 
 function AuthFrame({ title, children }: { title: string; children: React.ReactNode }) {
+  usePageMeta({ title: `${title} · AWID`, index: false });   // sign-in pages are not search results
   return (
     <div className="auth-page">
       <header className="auth-bar">

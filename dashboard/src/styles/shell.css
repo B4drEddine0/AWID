@@ -120,11 +120,55 @@
 .theme-toggle button[aria-pressed="true"] { color: var(--sign-strong); background: var(--sign-text); }
 
 /* Sign-in frame */
-.auth-page { min-height: 100vh; display: grid; grid-template-rows: auto 1fr; }
-.auth-bar { background: var(--sign); color: var(--sign-text); padding: var(--space-3) var(--space-6); display: flex; align-items: center; }
-.auth-main { display: grid; place-items: center; padding: var(--space-8) var(--space-4); }
-.auth-card { width: 100%; max-width: 400px; padding: var(--space-6); }
-.auth-card h1 { margin-bottom: var(--space-1); }
+/* The landing page's light, carried over: a warm glow behind the card and a faint grid that fades out at the edges.
+   Presentation only; the forms are untouched. Every colour comes from the theme, so light and dark both work. */
+.auth-page {
+  position: relative; isolation: isolate; min-height: 100vh; min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto;
+  background:
+    radial-gradient(48% 42% at 50% 40%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 72%),
+    radial-gradient(40% 50% at 92% 0%, color-mix(in srgb, var(--accent-hover) 10%, transparent), transparent 70%),
+    var(--ground);
+}
+.auth-page::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--border) 70%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--border) 70%, transparent) 1px, transparent 1px);
+  background-size: 48px 48px; background-position: center;
+  mask-image: radial-gradient(60% 55% at 50% 42%, #000, transparent 78%);
+}
+.auth-bar {
+  background: color-mix(in srgb, var(--sign) 88%, transparent); color: var(--sign-text);
+  padding: var(--space-3) var(--space-6); display: flex; align-items: center;
+  border-bottom: 1px solid color-mix(in srgb, var(--sign-text) 10%, transparent); backdrop-filter: blur(8px);
+}
+.auth-main { display: grid; place-items: center; padding: clamp(var(--space-6), 7svh, 88px) var(--space-4); }
+.auth-card {
+  position: relative; width: 100%; max-width: 430px; padding: clamp(24px, 4vw, 36px);
+  border-radius: 16px; border-color: color-mix(in srgb, var(--border-strong) 45%, var(--border));
+  box-shadow: var(--overlay-shadow), 0 30px 80px -40px color-mix(in srgb, var(--accent) 45%, transparent);
+  animation: auth-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* A thin line of signal light along the card's top edge. */
+.auth-card::before {
+  content: ""; position: absolute; top: -1px; left: 24px; right: 24px; height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), var(--accent-hover), transparent);
+}
+.auth-card h1 { margin-bottom: var(--space-2); font-size: clamp(1.5rem, 1.2rem + 1vw, 1.875rem); letter-spacing: -0.02em; line-height: 1.15; }
+.auth-card .field-label { font-size: var(--text-sm); color: var(--text-secondary); letter-spacing: 0.01em; }
+.auth-card input:not([type="checkbox"]) { min-height: 46px; padding-inline: 14px; border-radius: 10px; transition: border-color 0.2s, box-shadow 0.2s; }
+.auth-card input:not([type="checkbox"]):focus-visible { box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus) 22%, transparent); }
+.auth-card .button { min-height: 48px; border-radius: 10px; font-size: var(--text-md); font-weight: 600; }
+.auth-card .button-primary { box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--accent) 80%, transparent); transition: background-color 0.2s, box-shadow 0.2s, transform 0.2s; }
+.auth-card .button-primary:hover:not(:disabled) { box-shadow: 0 14px 30px -12px color-mix(in srgb, var(--accent) 90%, transparent); transform: translateY(-1px); }
+.auth-card .button-primary:active:not(:disabled) { transform: none; }
+.auth-card > .muted:last-child { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); text-align: center; }
+@keyframes auth-in { from { opacity: 0; transform: translateY(10px); } }
+@media (prefers-reduced-motion: reduce) {
+  .auth-card { animation: none; }
+  .auth-card .button-primary, .auth-card input:not([type="checkbox"]) { transition: none; }
+  .auth-card .button-primary:hover:not(:disabled) { transform: none; }
+}
 
 /* Sign in: "Forgot password?" and its explanation. */
 .forgot { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); margin-top: calc(var(--space-2) * -1); }

@@ -17,8 +17,12 @@ const pages: Record<string, { title: string; body: string; json?: string; ms: [n
 
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
-/** The hero. `title` and `lede` let the landing page introduce the whole platform; the defaults describe the tunnel alone. */
-export function Experience({ actions, kicker, title, lede }: { actions?: ReactNode; kicker?: ReactNode; title?: ReactNode; lede?: ReactNode }) {
+/**
+ * The Tunnel demo. As a hero (the default) it carries its own headline; as a `panel` (the landing page's hero tabs) it is the demo
+ * alone: the page supplies the headline and the "simulated" notice, and the same terminal, browser, 3D scene and timing run inside.
+ */
+export function Experience({ actions, kicker, title, lede, variant = "hero" }: { actions?: ReactNode; kicker?: ReactNode; title?: ReactNode; lede?: ReactNode; variant?: "hero" | "panel" }) {
+  const panel = variant === "panel";
   const [stage, setStage] = useState<Stage>("idle");
   const [port, setPort] = useState(3000);
   const [lines, setLines] = useState<Line[]>([{ text: "Type a command and press Enter. An empty prompt runs awid http 3000; try help for more.", tone: "demo" }]);
@@ -257,7 +261,7 @@ export function Experience({ actions, kicker, title, lede }: { actions?: ReactNo
   const spec = page ? pages[page.path] : null;
   const shownPath = loading ?? page?.path ?? "/";
   return (
-    <section ref={rootRef} className={`xp is-${stage}${has3d ? " has-3d" : ""}`} aria-labelledby="hero-title" onPointerDown={takeOver}>
+    <section ref={rootRef} className={`xp${panel ? " xp-panel" : ""} is-${stage}${has3d ? " has-3d" : ""}`} {...(panel ? { "aria-label": "AWID Tunnel demo" } : { "aria-labelledby": "hero-title" })} onPointerDown={takeOver}>
       <div className="xp-sky" onClick={() => inputRef.current?.focus({ preventScroll: true })}>
         <canvas ref={canvasRef} className="xp-canvas" aria-hidden="true" />
         <div className="xp-labels" aria-hidden="true">
@@ -268,16 +272,16 @@ export function Experience({ actions, kicker, title, lede }: { actions?: ReactNo
       </div>
 
       <div ref={spaceRef} className="xp-space" aria-hidden="true" />
-      <div className="xp-head">
+      {!panel && <div className="xp-head">
         {kicker && <p className="xp-kicker">{kicker}</p>}
         <h1 id="hero-title" className="xp-title">
           {title ?? <><span>Your localhost,</span>{" "}<span className="xp-title-accent">on a public HTTPS address.</span></>}
         </h1>
         <p className="xp-lede">{lede ?? <>One command opens an outbound tunnel from your machine to awid.dev. Type it on the laptop below, then open the address from the visitor&apos;s phone.</>}</p>
         {actions && <div className="xp-actions">{actions}</div>}
-      </div>
+      </div>}
 
-      <p className="xp-chip"><span className="xp-chip-dot" aria-hidden="true" />Live demo · simulated in your browser, nothing is connected</p>
+      {!panel && <p className="xp-chip"><span className="xp-chip-dot" aria-hidden="true" />Live demo · simulated in your browser, nothing is connected</p>}
 
       {/* The terminal and the visitor's page as text: what screen readers follow, and what everyone
           sees when there is no 3D. With 3D, the laptop and phone screens show the same thing. */}

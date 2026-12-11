@@ -140,10 +140,9 @@ export function Steps({ initialTrack = "tunnel" }: { initialTrack?: TrackId }) {
   }
 
   return (
-    <section className="st" id="steps" aria-labelledby="steps-title">
+    <section className="st" id="get-started" aria-labelledby="steps-title">
       <div className="nx-wrap">
         <header className="st-head">
-          <p className="nx-kicker">One CLI for both</p>
           <h2 id="steps-title" className="st-title">{tracks[track].title}</h2>
           <div className="st-tabs" role="tablist" aria-label="Choose a capability">
             {(Object.keys(tracks) as TrackId[]).map((id) => (

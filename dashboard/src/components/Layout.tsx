@@ -6,6 +6,7 @@ import { Icon, type IconName } from "./Icon";
 import { LegalLinks } from "../site/LegalLinks";
 import { Notifications } from "./Notifications";
 import { ThemeToggle } from "./ui";
+import { applyPageMeta } from "../seo";
 
 const links: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: "/dashboard", label: "Overview", icon: "overview", end: true },
@@ -71,7 +72,7 @@ export function Layout() {
   // On every client-side navigation: set the tab title, close the phone menu, and move focus to the
   // new page's heading so keyboard and screen-reader users start at the content they asked for.
   useEffect(() => {
-    document.title = pageTitle(pathname);
+    applyPageMeta({ title: pageTitle(pathname), index: false });   // the dashboard is private
     setMenuOpen(false);
     if (firstRender.current) {
       firstRender.current = false;
