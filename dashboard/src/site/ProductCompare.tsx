@@ -63,7 +63,7 @@ export function ProductCompare() {
             <td className="pc-corner" />
             {products.map((p) => (
               <td key={p.id} className={`pc-cell pc-${p.id}`}>
-                <a className="pc-try" href={`#${p.id}`}>Try {p.name.replace("AWID ", "")}<span className="visually-hidden"> in the demo below</span><Icon name="arrowRight" /></a>
+                <a className="pc-try" href={`#${p.id}`} aria-label={`Try ${p.name.replace("AWID ", "")} in the demo below`}>Try {p.name.replace("AWID ", "")}<Icon name="arrowRight" /></a>
               </td>
             ))}
           </tr>
