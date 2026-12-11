@@ -14,7 +14,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>awid</ToolCommandName>
     <PackageId>Awid.Cli</PackageId>
-    <Version>0.2.2</Version>
+    <Version>0.2.3</Version>
     <!-- No ICU dependency: minimal Linux systems (containers, slim CI images) have no libicu, and without this the runtime
          aborts at startup of any culture-aware call ("Couldn't find a valid ICU package"). The CLI formats and parses with
          CultureInfo.InvariantCulture everywhere already, so behaviour does not change. -->
