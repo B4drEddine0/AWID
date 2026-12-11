@@ -268,8 +268,8 @@ ownership record disappeared), or to stop a domain being served at once.
 **Tests.** Unit and API tests cover ownership (TXT), routing (CNAME/A, AAAA, proxies, CAA), isolation between tenants, plan allowances,
 downgrade/lapse/renewal, removal, release, deletion, takedown, concurrency, rate limits and the operator release. A real Caddy test (internal
 CA) covers multi-host routes, refusal of a second deployment, no certificate for unrouted names, and the access-log filter. The isolated
-**ACME** test (`Awid.Tests/Runtime/CaddyAcmeIntegrationTests.cs`, environment `.github/scripts/start-acme-test-env.sh`, job "Custom domains
-with a real ACME CA (Pebble)" in the Docker smoke workflow) runs Pebble, Let's Encrypt's test CA, against the repository's Caddyfile. It shows:
+**ACME** test (`Awid.Tests/Runtime/CaddyAcmeIntegrationTests.cs`, environment `.github/scripts/start-acme-test-env.sh`, run by the Docker smoke
+workflow) runs Pebble, Let's Encrypt's test CA, against the repository's Caddyfile. It shows:
 
 * a routed name gets an ACME certificate over a real challenge;
 * a name that points at the server but is on no route never gets one;

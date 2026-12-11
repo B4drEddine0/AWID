@@ -32,7 +32,8 @@ public sealed class AcmeFactAttribute : FactAttribute
 /// Runtime Manager's own <see cref="CaddyClient"/>.
 /// <para>What the other Caddy tests (internal CA, <c>local_certs</c>) cannot show: a certificate is requested only for a name on a route, the challenge really
 /// passes through the Caddyfile's listeners, a failed challenge leaves no certificate and no fallback, and the certificate is renewed before it ends.</para>
-/// <para>In the Docker smoke workflow (<c>Category=DockerSmoke</c>), so the main CI and release jobs, which allow no skipped test, never need the environment.</para>
+/// <para>In the Docker smoke workflow (<c>Category=DockerSmoke</c>), which starts the environment before its tests, so the main CI and release jobs, which allow no
+/// skipped test, never need it.</para>
 /// </summary>
 [Trait("Category", "DockerSmoke")]
 public sealed class CaddyAcmeIntegrationTests
