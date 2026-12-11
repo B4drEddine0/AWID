@@ -6,13 +6,13 @@ Releases of the AWID CLI. Each version is published from a `v<version>` tag as `
 **Versions.** This file covers the CLI only (tags `v<version>`). The AWID Deploy server package has its own version line
 (`deploy-vm/package/VERSION`, tags `deploy-v<version>`, notes in `docs/deploy-packaging.md`); the gateway and dashboard are
 identified by the Git commit they were built from; the tunnel protocol has its own integer version (currently 1). The latest
-released CLI is **0.2.1**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
+released CLI is **0.2.2**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
 part of any CLI release.
 
 ## 0.2.2
 
-Not yet published. This entry is prepared with the release; the date is added when the `v0.2.2` tag is published, and until
-then the latest released CLI stays 0.2.1.
+Released 2026-12-11 (tag `v0.2.2`, commit `c4e79d9`), published to `https://awid.dev` by hand from the files of the GitHub
+Release built by the Release workflow.
 
 ### Fixed
 
