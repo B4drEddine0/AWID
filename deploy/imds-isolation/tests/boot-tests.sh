@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Persistence and boot-ordering tests of the proposed Tunnel VM firewall units, on real systemd + Docker 29.9.2.
+# Persistence and boot-ordering tests of the proposed Tunnel VM firewall units, on real systemd + Docker $DOCKER_VERSION.
 # Runs INSIDE the disposable VM started by run-tests.sh (see lib.sh guard).
 #
 # "Boot" is emulated: Docker is stopped, EVERY netfilter chain and every bridge is deleted (what a cold kernel looks like),

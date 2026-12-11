@@ -27,14 +27,17 @@ has no identity yet, so there is nothing to steal yet). Only the Gateway may be 
 
 * `Awid.Tests/Deploy/TunnelImdsIsolationConfigTests.cs`: static. The rule file's Gateway address must equal compose's pinned address and
   lie in its subnet; rule order; unit ordering; LF files. Runs in the normal suite.
-* `tests/run-tests.sh [flow] [boot] [ipam] [caddy]`: real kernel. Builds a disposable VM (Ubuntu 24.04 + systemd + Docker CE 29.9.2 +
-  iptables 1.8.10 nf_tables, the live Tunnel VM's versions) as a `--privileged` container with its own dockerd, then:
+* `tests/run-tests.sh [flow] [boot] [ipam] [caddy] [ufw]`: real kernel. Builds a disposable VM (Ubuntu 24.04 + systemd + Docker CE
+  `DOCKER_VERSION` (default 29.10.1) + iptables 1.8.10 nf_tables + ufw, the live Tunnel VM's versions) as a `--privileged` container with its own dockerd, then:
   * `flow`: Docker 29 chain order, allowlist, Wire Server DNS, published ports, established flows, forged source, ARP poisoning, recreate.
   * `boot`: unit ordering, cold-boot emulation with restart-policy containers probing IMDS every 100 ms, a negative control without the
     preload unit, `systemctl restart docker`, `kill -9 dockerd`, a missing rule file.
   * `ipam`: whether `172.30.0.10` is reserved, `ip_range`, what Compose does when `ip_range` or `cap_drop` is added.
   * `caddy`: the real production Caddy image, the real `Caddyfile.staging`/preflight, ACME against Pebble, HTTP/1.1, 2 and 3, all with
     `NET_RAW` dropped, plus an `strace` of every socket Caddy opens.
+  * `ufw`: ufw ACTIVE as on the Tunnel VM of the 2026-12-10 subscription (deny incoming, allow outgoing, deny routed; 22, 80, 443/tcp):
+    `DOCKER-USER` stays first in `FORWARD` and the policy holds after install, `ufw reload`, disable+enable, a rule change, a Docker
+    restart and an emulated boot (ufw, then the preload unit, Docker, the after-Docker unit); published ports still work.
 
 The tests never touch a real VM: they refuse unless they are inside the disposable container they create.
 
@@ -42,5 +45,5 @@ The tests never touch a real VM: they refuse unless they are inside the disposab
 
 * DNS-01 through Cloudflare (needs a real zone and token). Argued from the `strace` result, not demonstrated.
 * Boot on a real Azure VM (the cold boot is emulated by deleting every chain and bridge and stopping the units).
-* `ufw`: it is installed on the Tunnel VM but inactive. Enabling it later would put its own jumps into `FORWARD`; this has not been tested.
+* `ufw` on a real VM: emulated in the `ufw` phase (ufw is active on the current Tunnel VM), not yet observed through a real reboot.
 * The Azure side: a user-assigned identity, its role assignment and that IMDS really answers 200 for it.
