@@ -7,10 +7,10 @@ default; a custom domain is an extra name for the same deployment.
 Custom domains are **off on the platform until an operator enables them** (see [Operations](#operations)). Until then the dashboard
 and `awid deploy domains list` say "not available on this platform yet".
 
-**Status (2026-12-05):** implemented and tested in this repository; **not switched on for the hosted platform** as far as the repository shows
-(`deploy-vm/deploy-api.env.example` keeps both settings commented out, and the rollout prerequisites below, the NSG's ports 80/443 and a static public IPv4, are not
-recorded as done). The public guide is `/docs/custom-domains`; the landing page and the Deploy demo show them as a simulation, labelled as such. Custom domains are part of
-AWID Deploy, so they need an active Starter, Pro or Business plan (1, 3 or 10 domains).
+**Status (2026-12-11):** implemented and tested; **not switched on for the hosted platform**. The public guide is `/docs/custom-domains`;
+the landing page and the Deploy demo show them as a simulation, labelled as such. Custom domains are part of AWID Deploy, so they need an
+active Starter, Pro or Business plan (1, 3 or 10 domains). See [Production readiness](#production-readiness-2026-12-11) for what was
+verified and what switching them on takes.
 
 ## Plans
 
@@ -262,6 +262,41 @@ ownership record disappeared), or to stop a domain being served at once.
    history record it. A 202 answer (`routeUpdated: false`) means the Runtime Manager did not confirm yet: the name is released, and the
    monitor sends the deployment's list again until it is confirmed; the Runtime Manager's lease removes it in any case.
 4. The new owner adds the domain to their own deployment and proves it with their own TXT record.
+
+### Production readiness (2026-12-11)
+
+**Tests.** Unit and API tests cover ownership (TXT), routing (CNAME/A, AAAA, proxies, CAA), isolation between tenants, plan allowances,
+downgrade/lapse/renewal, removal, release, deletion, takedown, concurrency, rate limits and the operator release. A real Caddy test (internal
+CA) covers multi-host routes, refusal of a second deployment, no certificate for unrouted names, and the access-log filter. The isolated
+**ACME** test (`Awid.Tests/Runtime/CaddyAcmeIntegrationTests.cs`, environment `.github/scripts/start-acme-test-env.sh`, job "Custom domains
+with a real ACME CA (Pebble)" in the Docker smoke workflow) runs Pebble, Let's Encrypt's test CA, against the repository's Caddyfile. It shows:
+
+* a routed name gets an ACME certificate over a real challenge;
+* a name that points at the server but is on no route never gets one;
+* a failed challenge leaves no certificate and no fallback, and the name is issued on Caddy's own retry once DNS is fixed;
+* a 150-second certificate is renewed before it ends, with every handshake in between served and trusted.
+
+**Live facts** (read-only, recorded in the operator's deployment log):
+
+* Deploy VM public IPv4 9.205.156.48 (static); `awid.tech` and `*.awid.tech` point to it.
+* No AAAA record exists for `awid.tech`, and no CAA record.
+* The NSG allows TCP 80 and 443 from the Internet, and ufw allows 80 and 443.
+* Migration `20261201114235_AddCustomDomains` is applied.
+* The running Gateway (`f5cde91`) and Deploy VM code (`928a2b3`) both contain the feature, and CLI 0.2.2 has `awid deploy domains`.
+
+**What switching on takes** (each step needs the owner's approval; nothing below has been done):
+
+1. Add `Deploy__CustomDomains__Enabled=true` and `Deploy__CustomDomains__ExpectedIPv4__0=9.205.156.48` to `/etc/awid/deploy-api.env`
+   on the Deploy VM, then restart `awid-deploy-api`. No other service restarts.
+2. Recommended first: a `CanNotDelete` lock on the Deploy VM's public IP resource. Apex customers point A records at that address; if it
+   were deleted and reallocated to someone else, their names would serve that party. A lock costs nothing.
+3. Test with a domain the owner controls on a paid test account (step 5 of the rollout below), then an apex domain.
+
+**AWID's own DNS:** no change is needed. Customers create records in **their** zones only. **Azure:** no new resource and no size change.
+
+**Cost:** none that recurs. Let's Encrypt certificates are free. The Deploy VM, its static IP and its bandwidth are already paid for. A
+certificate adds a few kilobytes to Caddy's volume. Note that `caddy_data` is not part of the off-site backup; if it is lost, Caddy
+obtains every certificate again, within Let's Encrypt's per-domain limits.
 
 ### Rollout (in order; each step is reversible)
 
