@@ -23,6 +23,8 @@ export interface LegalDetails {
   operatorName: string | null;
   /** That party's registered or postal address, exactly as it should be published. */
   registeredAddress: string | null;
+  /** Where the operator is based (city and country), shown while the full address is not published. Not a substitute for registeredAddress. */
+  operatorLocation: string | null;
   /** The address customers write to for account, billing and refund questions. */
   supportEmail: string | null;
   /** The law and courts that govern the Terms, written as the operator wants it published. */
@@ -33,8 +35,13 @@ export interface LegalDetails {
   liabilityTerms: string | null;
   /** The data-protection statement: who is responsible for the data, the legal bases, the rights people have and how to use them, transfers, complaints. */
   dataProtectionStatement: string | null;
-  /** When these pages took effect, as the operator wants it shown (for example 2026-12-15). */
+  /** When these pages took effect: the ACTUAL publication date of the finalised pages (never backdated). Null while they are drafts. */
   effectiveDate: string | null;
+  /**
+   * Whether the operator's legal wording (governing law, liability, refunds, data protection) has been confirmed (reviewed by a legal adviser) and the pages can be published as
+   * final. While false, every page says it is NOT FINAL and each drafted section is labelled as a draft awaiting legal confirmation, even when no detail is missing.
+   */
+  legalWordingConfirmed: boolean;
 }
 
 export const legalDetails: LegalDetails = {
@@ -45,14 +52,42 @@ export const legalDetails: LegalDetails = {
   securityPolicyUrl: "https://github.com/B4drEddine0/AWID/blob/main/SECURITY.md",
   codeLicence: "Apache License 2.0",
 
-  operatorName: null,
-  registeredAddress: null,
-  supportEmail: null,
-  governingLaw: null,
-  refundTerms: null,
-  liabilityTerms: null,
-  dataProtectionStatement: null,
-  effectiveDate: null,
+  // Supplied by the operator on 2026-12-11. The four texts below are DRAFTS proposed for the operator, subject to legal confirmation (legalWordingConfirmed: false).
+  operatorName: "BadrEddine",
+  registeredAddress: null,   // pending: only the city and country have been given (operatorLocation)
+  operatorLocation: "Rabat, Morocco",
+  supportEmail: "badrdine03@gmail.com",
+  governingLaw: [
+    "These Terms are governed by the law of the Kingdom of Morocco. Any dispute about them, or about the service, is decided by the competent courts in Morocco.",
+    "Nothing in this section takes away the protection that the mandatory rules of the law of the country where you live as a consumer give you, or your right to bring a claim before the courts that those rules allow.",
+  ].join("\n\n"),
+  liabilityTerms: [
+    "AWID is provided on an \"as available\" basis. We make reasonable efforts to keep it reliable and secure, but we do not promise that it will always be available, uninterrupted or free of errors.",
+    "The service can be interrupted for planned or urgent maintenance, for security reasons, or because of problems with the third-party infrastructure it runs on, such as the hosting provider, the network, DNS or the payment provider. We try to keep interruptions short and to give notice of planned maintenance where we reasonably can.",
+    "You are responsible for the applications you expose or deploy with AWID, for what they do and for keeping your own copies of your code and data.",
+    "To the extent the law allows, we are not liable for indirect or consequential losses, such as loss of profits, revenue, business or data, arising from your use of the service or from its unavailability.",
+    "Nothing in these Terms limits or excludes any liability that cannot legally be limited or excluded, including liability for fraud, gross negligence or wilful misconduct, or for death or personal injury caused by negligence, and nothing in them affects the rights that consumer-protection law gives you and that cannot be waived by contract.",
+  ].join("\n\n"),
+  refundTerms: [
+    "Cancelling stops future renewals. You keep the plan until the end of the period you have already paid for, and you are not charged again.",
+    "We do not automatically refund the unused part of a subscription period when you cancel or downgrade. You can still ask us, and we look at each request fairly.",
+    "Duplicate charges and billing errors (for example being charged twice, charged the wrong amount, or charged after a cancellation that had taken effect) are refunded in full once confirmed.",
+    "If a paid feature is unavailable for a substantial part of a billing period because of a failure on our side, you can ask for a refund or a credit in proportion to the time affected.",
+    "This policy does not limit any right to withdraw, to a refund or to another remedy that the law gives you as a consumer and that cannot be waived by contract, including the rights that Moroccan Law No. 31-08 on consumer protection measures gives consumers for contracts concluded at a distance, within the period and on the conditions it sets.",
+    "To ask for a refund, write to the support address on this page from the email address of your account, with the date and amount of the charge and, if you have it, the receipt from Paddle. Payments are processed by Paddle as Merchant of Record, so an approved refund is paid by Paddle to the payment method you used.",
+  ].join("\n\n"),
+  dataProtectionStatement: [
+    "The person responsible for the processing of your personal data (the data controller) is the operator named above. The primary rules that apply are Moroccan Law No. 09-08 on the protection of individuals with regard to the processing of personal data, and the supervisory authority is the Commission Nationale de contrôle de la protection des Données à caractère Personnel (CNDP).",
+    "What we collect: your account details (email address, display name, a hash of your password), your sessions and access tokens, the projects, subdomains and deployments you create, usage counters, security events with the IP address they came from, and your billing records. The full list is in the section \"What AWID stores\" below.",
+    "Why, and on what basis: to provide the service you signed up for and to bill for it (the performance of our contract with you); to keep the service secure and to prevent abuse (our legitimate interest in running a safe service); and to keep the records the law requires, for example for invoices (a legal obligation). Where we would rely on your consent, we ask for it, and you can withdraw it at any time.",
+    "How long: as set out in the section \"How long it is kept\" below.",
+    "Who else processes it: Microsoft Azure hosts the service, its database and its backups; Cloudflare provides DNS and, where it is switched on, the human check on sign-in; Paddle processes payments as Merchant of Record. Each is described in the section \"Other parties\" below.",
+    "Transfers outside Morocco: the service is hosted in the European Union (Microsoft Azure, Denmark and Germany), and Paddle and Cloudflare may process data in other countries. Such transfers are made only on the conditions Law 09-08 sets for transfers abroad.",
+    "Your rights: you can ask for access to your personal data, for its correction or deletion, and object to its processing on legitimate grounds, by writing to the support address. You can also complain to the CNDP (www.cndp.ma).",
+    "Where the EU General Data Protection Regulation applies to the processing of your data, you also have the rights it gives you. This policy does not claim that a GDPR compliance assessment has been completed.",
+  ].join("\n\n"),
+  effectiveDate: null,       // set to the real publication date when the finalised pages are published (never backdated)
+  legalWordingConfirmed: false,
 };
 
 /**
@@ -61,7 +96,7 @@ export const legalDetails: LegalDetails = {
  * BUMP BOTH whenever the Terms or the Refund policy change in substance (wording, or the operator details and legal text published in them): customers then accept again.
  * legal-sources.node.test.ts keeps the two values identical.
  */
-export const policyVersion = "2026-12-11";
+export const policyVersion = "2026-12-11.2";   // the date, plus .N for another revision on the same day
 
 /**
  * Paddle's Merchant of Record statement, word for word as Paddle's seller handbook tells sellers to add to their website Terms and Conditions ("Add this text on their website T&Cs",
@@ -82,6 +117,15 @@ export const retention = {
   sessionKeptAfterExpiryDays: 30, // RetentionService: user_sessions
   loginCodeKeptAfterExpiryDays: 1,// RetentionService: device_authorizations
 } as const;
+
+/**
+ * What is still pending confirmation even though a draft is published (shown on every page while legalWordingConfirmed is false, and listed by npm run check:legal).
+ * Items, not guesses: each names a decision only the operator (with legal advice) can make.
+ */
+export const pendingConfirmations = [
+  "confirmation of the draft legal wording (governing law, liability, refunds, data protection) by a legal adviser",
+  "the safeguard that applies to each transfer of personal data outside Morocco, and whether the processing has been declared to or authorised by the CNDP",
+] as const;
 
 export type OperatorField =
   | "operatorName" | "registeredAddress" | "supportEmail" | "governingLaw" | "refundTerms" | "liabilityTerms" | "dataProtectionStatement" | "effectiveDate";
@@ -119,6 +163,11 @@ export function missingLegalDetails(details: LegalDetails = legalDetails): Opera
   const all = new Set<OperatorField>();
   for (const page of Object.keys(requiredByPage) as LegalPageId[]) for (const field of missingFor(page, details)) all.add(field);
   return [...all];
+}
+
+/** Whether a page can be shown as final: every detail it needs supplied AND the legal wording confirmed. */
+export function isFinal(page: LegalPageId, details: LegalDetails = legalDetails): boolean {
+  return missingFor(page, details).length === 0 && details.legalWordingConfirmed;
 }
 
 /** Splits supplied text into paragraphs (blank lines separate them). */

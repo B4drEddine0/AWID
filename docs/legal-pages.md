@@ -36,14 +36,29 @@ Everything lives in one file, `dashboard/src/site/legal.ts`:
 
 * **Verified facts** (repository, project owner, issue and security-report links, licence): taken from `NOTICE`, `README.md` and `SECURITY.md`; `legal-sources.node.test.ts` checks them against those files.
 * **Behaviour statements** (retention periods, cancellation and plan-change rules, no analytics, card details only in Paddle's checkout): each one mirrors the code, and a test compares the numbers with the C# defaults or the billing code.
-* **Operator details** (legal name, address, support email, governing law, refund terms, liability wording, data-protection statement, effective date): only the operator can state these, so they are `null` in the repository. A page shows a section only when its text is supplied, never paraphrases it, and until then shows a visible **"This page is not final"** notice that lists exactly what is missing.
+* **Operator details** (legal name, address, location, support email, governing law, refund terms, liability wording, data-protection statement, effective date): only the operator can state these. A detail not supplied is `null`; a page shows a section only when its text is supplied, never paraphrases it, and lists what is missing in its notice.
+* **Confirmation** (`legalWordingConfirmed`): until the operator's legal wording has been confirmed, every page shows a **"NOT FINAL"** notice (what is missing, plus `pendingConfirmations`), and every section of operator wording is labelled *"Draft, subject to legal confirmation"*. A page is final only when nothing it needs is missing **and** the wording is confirmed (`isFinal`).
 
 The project owner named in the repository (the copyright holder) is shown as such. It is deliberately **not** presented as the contracting party for paid plans: that is the "legal name of the party that provides the hosted service", which you must supply.
 
+## Current state (2026-12-11)
+
+Supplied by the operator: seller name **BadrEddine**, location **Rabat, Morocco** (shown as "BadrEddine (Rabat, Morocco)"), support email **badrdine03@gmail.com**.
+Drafted from the operator's instructions, all **subject to legal confirmation** (`legalWordingConfirmed: false`):
+
+* **Governing law:** Moroccan law, competent courts in Morocco, without removing the protection of mandatory consumer rules where the customer lives.
+* **Liability:** as-available service with reasonable efforts; interruptions from maintenance and third-party infrastructure; indirect and consequential losses excluded only where the law allows; nothing excludes liability that cannot legally be excluded; mandatory consumer rights preserved.
+* **Refunds:** cancellation stops renewals; no automatic prorated refund (requests still considered); duplicate charges and billing errors refunded in full; proportionate refund or credit for a substantial failure on AWID's side; mandatory withdrawal, refund and consumer rights preserved, including Moroccan Law No. 31-08; how to ask. No blanket no-refunds clause.
+* **Data protection:** Moroccan Law No. 09-08 and the CNDP as primary references; what is collected, purposes and legal bases, retention, providers (Azure, Cloudflare, Paddle), access/correction/deletion/objection rights and complaints to the CNDP, transfers outside Morocco; GDPR mentioned only where it applies, with no compliance claim.
+
+Still pending (the pages stay NOT FINAL): the full registered or postal address; the effective date (the actual publication date of the final pages, never backdated); confirmation of the wording by a legal adviser; the safeguard for each transfer outside Morocco and whether the processing has been declared to or authorised by the CNDP. No company registration, telephone number or legal registration has been supplied, and none is shown.
+
+Policy version: `2026-12-11.2` (a second revision on the same day). It is in the repository only: production keeps the version it runs until the Gateway and dashboard are redeployed together.
+
 ## Supplying the details
 
-1. Edit the eight `null` fields in `legalDetails` in `dashboard/src/site/legal.ts` (plain text; separate paragraphs with a blank line; the legal wording is yours, have it reviewed by a lawyer).
-2. `cd dashboard && npm run check:legal` lists what is still missing and exits non-zero until nothing is. Run it before the production rollout (and before submitting the site to Paddle).
+1. Edit the `null` fields in `legalDetails` in `dashboard/src/site/legal.ts` (plain text; separate paragraphs with a blank line; the legal wording is yours, have it reviewed by a lawyer). When it has been confirmed, set `legalWordingConfirmed: true` and `effectiveDate` to the real publication date, and bump the policy version.
+2. `cd dashboard && npm run check:legal` lists what is still missing or pending and exits non-zero until the pages can be final. Run it before the production rollout (and before submitting the site to Paddle).
 3. `npm test` (the pages, the notice and the checks) and `npm run build`, then redeploy the dashboard with the gateway in the normal way. Nothing is deployed by these changes.
 
 Which page needs which detail: Terms: legal name, address, governing law, liability wording, effective date. Privacy: legal name, address, support email, data-protection statement, effective date. Refunds: refund terms, support email, effective date. Contact: legal name, address, support email.

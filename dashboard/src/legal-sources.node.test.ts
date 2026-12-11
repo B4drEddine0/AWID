@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { legalPaths } from "./routes";
-import { legalDetails, missingLegalDetails, policyVersion, retention } from "./site/legal";
+import { legalDetails, missingLegalDetails, pendingConfirmations, policyVersion, retention } from "./site/legal";
 import { legalLinks } from "./site/LegalLinks";
 
 // These tests read files of the repository with Node, so this file is excluded from the application's type-check (tsconfig.json) and is run by vitest only.
@@ -73,8 +73,9 @@ describe("the operator's details", () => {
   it("is what `npm run check:legal` reports", () => {
     const run = spawnSync(process.execPath, ["scripts/check-legal.mjs"], { cwd: dashboard(""), encoding: "utf-8" });
     const missing = missingLegalDetails();
-    expect(run.status).toBe(missing.length === 0 ? 0 : 1);
+    expect(run.status).toBe(missing.length === 0 && legalDetails.legalWordingConfirmed ? 0 : 1);
     for (const field of missing) expect(run.stdout).toContain(field);
+    if (!legalDetails.legalWordingConfirmed) for (const item of pendingConfirmations) expect(run.stdout).toContain(item);
   });
 });
 

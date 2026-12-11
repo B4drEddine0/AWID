@@ -155,7 +155,7 @@ export function LandingPage() {
               <h2 id="pricing-title">Run your apps on AWID, from $5 a month</h2>
               <p>
                 Simple monthly plans, charged in US dollars, with an approximate amount in dirhams. Every limit below is enforced by the platform, and every deployment's resources are reserved for it: no surprise bills, and nothing is ever
-                stopped or deleted because you reached a limit. During early access, paid plans are activated by the AWID team on request; online payment is coming soon. Tunnels stay free.
+                stopped or deleted because you reached a limit. Paid plans renew monthly and can be cancelled at any time; payments are processed by Paddle. Tunnels stay free.
               </p>
             </div>
             <PricingTable variant="site" signedIn={Boolean(user)} />
