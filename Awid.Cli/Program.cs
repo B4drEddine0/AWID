@@ -8,7 +8,7 @@ Console.CancelKeyPress += (_, e) =>
     if (!shutdown.IsCancellationRequested)
     {
         e.Cancel = true;
-        Console.WriteLine("Stopping tunnel...");
+        if (CliApp.InterruptNotice(args) is { } notice) Console.WriteLine(notice);
         shutdown.Cancel();
     }
 };
