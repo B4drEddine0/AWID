@@ -205,7 +205,7 @@ export function DeployDemo() {
     }
   }
 
-  /** Custom domains, SIMULATED as they work once switched on (they are not on the hosted platform yet: every answer says so first). */
+  /** Custom domains, SIMULATED as they work on the hosted platform (every answer says first that it is a simulation). */
   function domains(args: string[]) {
     const [action, ...rest] = args;
     if (!["list", "add", "verify", "remove"].includes(action ?? "")) return print([{ text: "This demo understands awid deploy domains list, add, verify and remove.", tone: "demo" }]);
@@ -243,7 +243,7 @@ export function DeployDemo() {
         if (g !== gen.current) return;
         setDomain((d) => (d && d.host === host ? { ...d, httpsReady: true } : d));
         log(`HTTPS ready for ${host}`);
-        setAnnounce(`Simulated: https://${host} now serves the demo deployment. Custom domains are not switched on for the hosted platform yet.`);
+        setAnnounce(`Simulated: https://${host} now serves the demo deployment.`);
       })();
     }
   }

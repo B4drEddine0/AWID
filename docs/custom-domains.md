@@ -4,11 +4,11 @@ Every AWID Deploy deployment is served at its own `https://<name>.awid.tech` add
 at a host name you own (`app.example.com`, `www.example.com` or `example.com`). The AWID address never stops working and stays the
 default; a custom domain is an extra name for the same deployment.
 
-Custom domains are **off on the platform until an operator enables them** (see [Operations](#operations)). Until then the dashboard
-and `awid deploy domains list` say "not available on this platform yet".
+Custom domains are **off on a platform until an operator enables them** (see [Operations](#operations)). Until then the dashboard
+and `awid deploy domains list` say "not available on this platform yet". On the hosted platform (`awid.dev`) they are on since 2026-12-11.
 
-**Status (2026-12-11):** implemented and tested; **not switched on for the hosted platform**. The public guide is `/docs/custom-domains`;
-the landing page and the Deploy demo show them as a simulation, labelled as such. Custom domains are part of AWID Deploy, so they need an
+**Status (2026-12-11):** **switched on for the hosted platform** (Deploy API configuration only; see "Switched on" below). The public
+guide is `/docs/custom-domains`; the Deploy demo on the landing page simulates them, labelled as such. Custom domains are part of AWID Deploy, so they need an
 active Starter, Pro or Business plan (1, 3 or 10 domains). See [Production readiness](#production-readiness-2026-12-11) for what was
 verified and what switching them on takes.
 
@@ -284,7 +284,19 @@ workflow) runs Pebble, Let's Encrypt's test CA, against the repository's Caddyfi
 * Migration `20261201114235_AddCustomDomains` is applied.
 * The running Gateway (`f5cde91`) and Deploy VM code (`928a2b3`) both contain the feature, and CLI 0.2.2 has `awid deploy domains`.
 
-**What switching on takes** (each step needs the owner's approval; nothing below has been done):
+**Switched on, 2026-12-11 (owner-approved):**
+
+* A `CanNotDelete` lock `no-delete-public-ip` on the Deploy VM's public IP resource (`awid-deploy-vm-ip`).
+* `/etc/awid/deploy-api.env`: the two settings below appended (backup `deploy-api.env.bak-before-custom-domains-20261211T115747Z` beside
+  it), then only `awid-deploy-api` restarted: health 200, no failure in its log, the Runtime Manager and every container unchanged.
+* Verified on the hosted platform with the released CLI: a deployment on a paid plan reports its allowance; names under awid.tech and
+  awid.dev, IP addresses and invalid names are refused; a name whose TXT record does not exist stays "waiting for the TXT record" and
+  is served **no** certificate (the TLS handshake fails; port 80 only redirects); removal frees the allowance; `remove` without a terminal
+  refuses to act without `--yes`. The existing deployment kept answering throughout.
+* **Not yet verified on the hosted platform:** issuance of a Let's Encrypt certificate for a real domain, its renewal and ownership loss.
+  These need a domain the owner controls that is not under awid.dev or awid.tech; the same paths are covered in CI against Pebble.
+
+The steps that were taken:
 
 1. Add `Deploy__CustomDomains__Enabled=true` and `Deploy__CustomDomains__ExpectedIPv4__0=9.205.156.48` to `/etc/awid/deploy-api.env`
    on the Deploy VM, then restart `awid-deploy-api`. No other service restarts.

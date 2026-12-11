@@ -128,7 +128,7 @@ describe("documentation pages", () => {
     expect(within(intro).getAllByRole("link", { name: "AWID Deploy overview" }).length).toBeGreaterThan(0);
   });
 
-  it("show the Deploy plans exactly as the catalog has them, and custom domains as not switched on", () => {
+  it("show the Deploy plans exactly as the catalog has them, and custom domains as available on the hosted platform", () => {
     const plans = docPages.find((p) => p.slug === "deploy-plans")!;
     const text = plans.sections.map((s) => textOf(s.body)).join(" ");
     expect(text).toContain("$5 / month");
@@ -136,7 +136,8 @@ describe("documentation pages", () => {
     expect(text).toContain("$29 / month");
     const guide = docPages.find((p) => p.slug === "custom-domains")!;
     const domains = textOf(guide.sections.find((s) => s.id === "availability")!.body);
-    expect(domains).toContain("not switched on for the hosted platform yet");
+    expect(domains).toContain("available on the hosted platform");
+    expect(domains).not.toContain("not switched on for the hosted platform");
     expect(guide.sections.map((s) => s.id)).toEqual(["availability", "address", "plans", "connect", "records", "verification", "https", "manage", "troubleshooting", "limits"]);
     const records = guide.sections.map((s) => textOf(s.body)).join(" ");
     for (const fact of ["_awid-challenge.app.example.com", "awid-domain-verification=", "<name>.awid.tech", "letsencrypt.org", "IPv4 only"]) expect(records).toContain(fact);

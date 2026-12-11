@@ -39,12 +39,12 @@ describe("the pricing table", () => {
     expect(within(cards[2]).getByText("5")).toBeTruthy();   // ... and 5 saved projects
     expect(within(cards[0]).getByText("No AWID Deploy")).toBeTruthy();   // Free: tunnels and the dashboard only
     expect(within(cards[0]).queryByText(/CPU|running deployment/)).toBeNull();
-    expect(within(cards[1]).getByText(/custom domain, once the platform switches custom domains on/)).toBeTruthy();   // never advertised as live
+    expect(within(cards[1]).getByText(/custom domain, with automatic HTTPS/)).toBeTruthy();   // Starter: 1, available since 2026-12-11
     // Offered once the server says so (the bundled fallback offers no paid plan).
     expect((await within(cards[1]).findByRole("link", { name: "Choose Starter" }, slow)).getAttribute("href")).toBe("/register?plan=starter");
     expect(await within(cards[3]).findByText("Coming soon", {}, slow)).toBeTruthy();   // not offered (capacity) by the administrators' switch
     expect(screen.getByText(/Online payment is coming soon/)).toBeTruthy();
-    expect(screen.getByText(/1 on Starter, 3 on Pro, 10 on Business/).textContent).toMatch(/switched on for the platform separately/);
+    expect(screen.getByText(/1 on Starter, 3 on Pro, 10 on Business/).textContent).toMatch(/Each deployment keeps its awid\.tech address as well/);
     expect(screen.getByText(/Running deployments keep running for 72 hours,\s+then are stopped, never deleted/)).toBeTruthy();
     expect(screen.getByText(taxNotice)).toBeTruthy();   // the pricing and tax disclosure sits with the prices
   });

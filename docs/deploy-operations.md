@@ -247,7 +247,7 @@ No metrics endpoint (Prometheus/OTel), no log shipping, no external uptime probe
 * Routes are re-pushed from container labels on every reconcile; a Caddy restart loses nothing durable.
 * Certificate: one wildcard via DNS-01 (Cloudflare token, from `.env`, **not** in the repository). Caddy renews automatically at ~⅔ lifetime; failures appear in the Caddy container log. **[LIVE]** verify the token has only `Zone:DNS:Edit` for the one zone, and test issuance against the staging CA first. Back up `caddy_data` (contains the ACME account key).
 * Known limitation: while a route push fails, only the affected tenant is unreachable; there is no fail-closed catch-all other than Caddy's default empty response.
-* **Custom domains (added 2026-12-01, OFF until configured).** A verified custom host name is an extra host matcher on the deployment's own route, written by the
+* **Custom domains (added 2026-12-01; off until configured; ON for the hosted platform since 2026-12-11).** A verified custom host name is an extra host matcher on the deployment's own route, written by the
   Runtime Manager when the Deploy API sends the deployment's list of connected names (`PUT /deployments/{id}/hostnames`). Caddy's automatic HTTPS then obtains a
   per-name certificate (HTTP-01/TLS-ALPN-01, Let's Encrypt, `ACME_EMAIL`); there is **no** `on_demand` TLS, so a name that is not on a route has no certificate and
   fails at the TLS handshake. Certificate state is read by the Runtime Manager with a real TLS handshake to `127.0.0.1:443` against the system trust store. The

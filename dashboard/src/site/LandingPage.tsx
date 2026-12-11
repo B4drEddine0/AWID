@@ -6,6 +6,7 @@ import { dashboardPath, docsUrl, installCommand } from "../routes";
 import { DeployDemo } from "./deploy/DeployDemo";
 import { Experience } from "./experience/Experience";
 import { Horizon } from "./Horizon";
+import { legalDetails } from "./legal";
 import { legalLinks } from "./LegalLinks";
 import { PricingTable } from "./Pricing";
 import { Steps } from "./Steps";
@@ -103,7 +104,7 @@ export function LandingPage() {
                   <li><code>awid deploy init</code> recognises the project and writes <code>awid.toml</code> and a Dockerfile.</li>
                   <li><code>awid deploy push</code> builds, pushes and deploys; later pushes update the same deployment, and a version that fails its health check is rolled back. The image goes to your own space in the platform registry with a short-lived credential: no registry account or <code>docker login</code> needed.</li>
                   <li>Logs, encrypted environment variables, restart, stop and start, from the CLI or the dashboard.</li>
-                  <li>Your own domain, such as app.example.com, with automatic HTTPS: 1, 3 or 10 per plan. Built in, and switched on for the hosted platform separately (not yet).</li>
+                  <li>Your own domain, such as app.example.com, with automatic HTTPS: 1, 3 or 10 per plan. AWID checks your DNS records, then obtains the certificate.</li>
                 </ul>
                 <div className="pf-cmds">
                   <Command command="awid deploy init" />
@@ -126,7 +127,7 @@ export function LandingPage() {
             <header className="dps-head">
               <p className="nx-kicker">AWID Deploy · live demo</p>
               <h2 id="deploy-title" className="dps-title">From a project folder <span>to a running deployment.</span></h2>
-              <p className="dps-lede">A terminal in a Node.js project, and the deployment&apos;s page in the dashboard, side by side. Run <code>awid deploy init</code> and <code>awid deploy push</code>, then check its status, read its logs, set a variable, connect a custom domain (simulated: not switched on for the hosted platform yet), or restart and stop it from either side.</p>
+              <p className="dps-lede">A terminal in a Node.js project, and the deployment&apos;s page in the dashboard, side by side. Run <code>awid deploy init</code> and <code>awid deploy push</code>, then check its status, read its logs, set a variable, connect a custom domain, or restart and stop it from either side.</p>
             </header>
             <DeployDemo />
             <p className="dps-foot"><span>The commands and messages are the CLI&apos;s own; the addresses, ids and registry are examples.</span><Link to="/docs/deploy">Read the Deploy guide</Link></p>
@@ -183,6 +184,7 @@ export function LandingPage() {
             <Link to="/docs/limits">Limits</Link>
             <a href="#pricing">Pricing</a>
             <Link to="/docs/security">Security</Link>
+            <a href={legalDetails.repositoryUrl} rel="noopener noreferrer">GitHub</a>
             <Link to={user ? dashboardPath : "/login"}>{user ? "Dashboard" : "Sign in"}</Link>
             {legalLinks.map((link) => <Link key={link.to} to={link.to}>{link.label}</Link>)}
           </nav>
