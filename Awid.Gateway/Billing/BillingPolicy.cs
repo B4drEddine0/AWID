@@ -10,7 +10,7 @@ namespace Awid.Gateway.Billing;
 /// </summary>
 public static class BillingPolicy
 {
-    public const string Version = "2026-12-11";
+    public const string Version = "2026-12-11.2";
 
     /// <summary>The documents the acceptance covers (stored with every record).</summary>
     public const string Documents = "terms,refund-policy";

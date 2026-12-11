@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { App } from "./App";
 import { AuthProvider } from "./auth";
 import { legalPaths } from "./routes";
-import { legalDetails, merchantOfRecordStatement, missingFor, missingLegalDetails, operatorFieldLabels, paragraphs, policyVersion, requiredByPage, taxNotice, type LegalDetails, type LegalPageId } from "./site/legal";
+import { isFinal, legalDetails, merchantOfRecordStatement, missingFor, missingLegalDetails, operatorFieldLabels, paragraphs, pendingConfirmations, policyVersion, requiredByPage, taxNotice, type LegalDetails, type LegalPageId } from "./site/legal";
 import { LandingPage } from "./site/LandingPage";
 import { legalLinks } from "./site/LegalLinks";
 import { ContactPage, PrivacyPage, RefundPolicyPage, TermsPage } from "./site/LegalPages";
@@ -30,6 +30,7 @@ const supplied: LegalDetails = {
   ...legalDetails,
   operatorName: "Test Operator (fixture)", registeredAddress: "1 Test Street, Testville", supportEmail: "support@example.test", governingLaw: "Test law applies.\n\nTest courts decide.",
   refundTerms: "Refund window: test fixture.", liabilityTerms: "Liability: test fixture.", dataProtectionStatement: "Controller: test fixture.", effectiveDate: "2030-01-01",
+  operatorLocation: "Testville, Testland", legalWordingConfirmed: true,
 };
 
 type PageCase = { id: LegalPageId; name: string; render: (details?: LegalDetails) => ReturnType<typeof render> };
@@ -56,20 +57,23 @@ describe("the operator's details", () => {
 });
 
 describe.each(pages)("the $name page", (page) => {
-  it("shows its headings and, until the operator supplies what it needs, a notice listing exactly what is missing", async () => {
+  it("shows its headings and, until it is final, a NOT FINAL notice listing exactly what is missing and what is pending", async () => {
     page.render();
     expect(await screen.findByRole("heading", { level: 1, name: page.name })).toBeTruthy();
     const missing = missingFor(page.id);
     const notice = screen.queryByTestId("legal-incomplete");
-    if (missing.length === 0) expect(notice).toBeNull();
+    if (isFinal(page.id)) expect(notice).toBeNull();
     else {
-      expect(notice).not.toBeNull();
-      expect(within(notice!).getAllByRole("listitem").map((li) => li.textContent)).toEqual(missing.map((m) => operatorFieldLabels[m]));
+      expect(notice?.textContent).toContain("NOT FINAL");
+      const list = screen.queryByTestId("legal-missing");
+      if (missing.length === 0) expect(list).toBeNull();
+      else expect(within(list!).getAllByRole("listitem").map((li) => li.textContent)).toEqual(missing.map((m) => operatorFieldLabels[m]));
+      if (!legalDetails.legalWordingConfirmed) expect(within(screen.getByTestId("legal-pending")).getAllByRole("listitem").map((li) => li.textContent)).toEqual([...pendingConfirmations]);
     }
   });
 
   it("invents nothing: with nothing supplied it contains no email address, address or operator identity", () => {
-    const nothing: LegalDetails = { ...legalDetails, operatorName: null, registeredAddress: null, supportEmail: null, governingLaw: null, refundTerms: null, liabilityTerms: null, dataProtectionStatement: null, effectiveDate: null };
+    const nothing: LegalDetails = { ...legalDetails, operatorName: null, registeredAddress: null, operatorLocation: null, supportEmail: null, governingLaw: null, refundTerms: null, liabilityTerms: null, dataProtectionStatement: null, effectiveDate: null, legalWordingConfirmed: false };
     const { container } = page.render(nothing);
     const text = container.textContent ?? "";
     expect(text).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
@@ -79,9 +83,18 @@ describe.each(pages)("the $name page", (page) => {
     expect(screen.getByTestId("legal-incomplete")).toBeTruthy();
   });
 
+  it("keeps saying NOT FINAL, and labels the operator's wording as a draft, while that wording is not confirmed", () => {
+    const { container } = page.render({ ...supplied, legalWordingConfirmed: false });
+    expect(screen.getByTestId("legal-incomplete").textContent).toContain("NOT FINAL");
+    expect(screen.queryByTestId("legal-missing")).toBeNull();
+    const drafted = requiredByPage[page.id].filter((f) => ["governingLaw", "liabilityTerms", "dataProtectionStatement", "refundTerms"].includes(f)).length;
+    expect(container.querySelectorAll("[data-testid='legal-draft']").length).toBe(drafted);
+  });
+
   it("shows supplied details exactly as given and then no longer says it is not final", () => {
     const { container } = page.render(supplied);
     expect(screen.queryByTestId("legal-incomplete")).toBeNull();
+    expect(container.querySelector("[data-testid='legal-draft']")).toBeNull();
     const text = container.textContent ?? "";
     for (const field of requiredByPage[page.id]) {
       if (field === "effectiveDate") expect(text).toContain("Effective 2030-01-01");
@@ -143,7 +156,7 @@ describe("Paddle's Merchant of Record statement and the policy version", () => {
   });
 
   it("shows the version a purchase is accepted under on the Terms and the Refund policy, and says that acceptance is recorded", () => {
-    expect(policyVersion).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(policyVersion).toMatch(/^\d{4}-\d{2}-\d{2}(\.\d+)?$/);   // the date of the version, with .2, .3 ... for a second revision on the same day
     for (const id of ["terms", "refunds"] as const) {
       pages.find((p) => p.id === id)!.render();
       expect(screen.getByTestId("policy-version").textContent).toBe(`Version ${policyVersion}`);
@@ -160,14 +173,32 @@ describe("Paddle's Merchant of Record statement and the policy version", () => {
     expect(pages[1].render().container.textContent).toMatch(/Acceptance of the Terms:.*the version you accepted, the plan and the time/);
   });
 
-  it("changes nothing about what the operator still has to supply: the same eight details stay missing and marked", () => {
-    expect(missingLegalDetails().sort()).toEqual(
-      ["dataProtectionStatement", "effectiveDate", "governingLaw", "liabilityTerms", "operatorName", "refundTerms", "registeredAddress", "supportEmail"]);
+  it("publishes the operator's details as drafts: the address and the effective date stay pending, and every page says NOT FINAL", () => {
+    expect(missingLegalDetails().sort()).toEqual(["effectiveDate", "registeredAddress"]);
+    expect(legalDetails.legalWordingConfirmed).toBe(false);   // only after legal confirmation
+    expect(legalDetails.effectiveDate).toBeNull();            // the real publication date, set when the final pages are published
     for (const page of pages) {
-      page.render();
-      expect(screen.getByTestId("legal-incomplete")).toBeTruthy();
+      const { container } = page.render();
+      expect(screen.getByTestId("legal-incomplete").textContent).toContain("NOT FINAL");
+      expect(container.textContent).not.toMatch(/Effective \d/);
       cleanup();
     }
+    const contact = pages[3].render().container;
+    expect(contact.textContent).toContain("BadrEddine (Rabat, Morocco)");
+    expect(contact.querySelector("a[href='mailto:badrdine03@gmail.com']")).not.toBeNull();
+    cleanup();
+    const terms = pages[0].render().container.textContent ?? "";
+    expect(terms).toMatch(/governed by the law of the Kingdom of Morocco/);
+    expect(terms).toMatch(/cannot legally be limited or excluded/);
+    cleanup();
+    const refunds = pages[2].render().container.textContent ?? "";
+    expect(refunds).toMatch(/Law No\. 31-08/);
+    expect(refunds).not.toMatch(/no refunds/i);
+    cleanup();
+    const privacy = pages[1].render().container.textContent ?? "";
+    expect(privacy).toMatch(/Law No\. 09-08/);
+    expect(privacy).toMatch(/CNDP/);
+    expect(privacy).not.toMatch(/GDPR[- ]compliant|compliant with the GDPR/i);
   });
 });
 

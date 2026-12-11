@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { adminApi, type AdminAction, type AdminDeploymentRow, type AdminSetting, type AdminUserRow } from "../api";
+import { adminApi, api, type AdminAction, type AdminDeploymentRow, type AdminSetting, type AdminUserRow } from "../api";
 import { Breakable, Card, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, SuccessBanner, useAsync } from "../components/ui";
 import { cpuCoresText, eventText } from "../deploy";
 import { formatDate, formatRelative } from "../format";
@@ -530,6 +530,7 @@ function SettingRow({ setting, onSaved }: { setting: AdminSetting; onSaved: (tex
 
 export function AdminSettingsPage() {
   const { data, error, loading, reload } = useAsync(() => adminApi.settings(), []);
+  const { data: catalog } = useAsync(() => api.plans(), []);   // the provider's real state, as the pricing page sees it
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   return (
     <>
@@ -570,7 +571,7 @@ export function AdminSettingsPage() {
               <dt>DEPLOY_FREE_PREVIEW_ENABLED (ignored: Deploy needs a paid plan)</dt><dd>{data.configuration.freePreviewEnabled ? "set, ignored" : "off"}</dd>
               <dt>Registry credential issuance (REGISTRY_ENABLED)</dt><dd>{data.configuration.registryEnabled ? "on" : "off"}</dd>
               <dt>Administrators (ADMIN_USER_IDS)</dt><dd>{data.configuration.administrators}</dd>
-              <dt>Payment provider</dt><dd>none integrated (checkout shows "coming soon")</dd>
+              <dt>Online payment (payment provider)</dt><dd>{catalog === null || catalog === undefined ? "–" : catalog.paymentsAvailable ? "available: paid plans that are offered can be bought online" : "not configured: paid plans show \"coming soon\""}</dd>
             </dl>
           </Card>
         </>

@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { legalDetails, merchantOfRecordStatement, missingFor, operatorFieldLabels, paragraphs, policyVersion, retention, taxNotice, type LegalDetails, type LegalPageId } from "./legal";
+import { isFinal, legalDetails, merchantOfRecordStatement, missingFor, operatorFieldLabels, paragraphs, pendingConfirmations, policyVersion, retention, taxNotice, type LegalDetails, type LegalPageId } from "./legal";
 import { legalLinks } from "./LegalLinks";
 import { PublicLayout } from "./PublicLayout";
 import { legalPaths } from "../routes";
@@ -9,7 +9,8 @@ import "../styles/docs.css";
 import "../styles/legal.css";
 
 // Every sentence on these pages is either (a) a fact the repository states and legal.test.tsx checks, or (b) text the operator supplied in legal.ts, shown as written. Where the operator
-// has not supplied what a section needs, the section is left out and the notice at the top says so. Nothing legal is written here on anyone's behalf.
+// has not supplied what a section needs, the section is left out and the notice at the top says so. While the operator's legal wording is not confirmed, every page says it is NOT FINAL
+// and each section of operator wording carries a "draft" label.
 
 type Props = { details?: LegalDetails };
 
@@ -28,11 +29,22 @@ function Frame({ page, title, summary, details, children }: { page: LegalPageId;
             {details.effectiveDate && <p className="small muted">Effective {details.effectiveDate}</p>}
             {(page === "terms" || page === "refunds") && <p className="small muted" data-testid="policy-version">Version {policyVersion}</p>}
           </header>
-          {missing.length > 0 && (
+          {!isFinal(page, details) && (
             <div className="doc-note doc-note-warning" role="note" data-testid="legal-incomplete">
               <div>
-                <p><strong>This page is not final.</strong> The operator has not published these details yet, so the sections that depend on them are not shown:</p>
-                <ul className="doc-list">{missing.map((field) => <li key={field}>{operatorFieldLabels[field]}</li>)}</ul>
+                <p><strong>NOT FINAL.</strong> This page is a draft and is not yet the final version.</p>
+                {missing.length > 0 && (
+                  <>
+                    <p>The operator has not published these details yet, so the sections that depend on them are not shown:</p>
+                    <ul className="doc-list" data-testid="legal-missing">{missing.map((field) => <li key={field}>{operatorFieldLabels[field]}</li>)}</ul>
+                  </>
+                )}
+                {!details.legalWordingConfirmed && (
+                  <>
+                    <p>Sections marked as drafts are proposed wording, subject to legal confirmation. Also pending:</p>
+                    <ul className="doc-list" data-testid="legal-pending">{pendingConfirmations.map((item) => <li key={item}>{item}</li>)}</ul>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -55,9 +67,24 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
-/** Operator-supplied text, shown as written, one paragraph per blank-line-separated block. */
-function Verbatim({ text }: { text: string }) {
-  return <>{paragraphs(text).map((p, i) => <p key={i} className="legal-verbatim">{p}</p>)}</>;
+/** Operator-supplied text, shown as written, one paragraph per blank-line-separated block; labelled as a draft until the legal wording is confirmed. */
+function Verbatim({ text, details }: { text: string; details: LegalDetails }) {
+  return (
+    <>
+      {!details.legalWordingConfirmed && <p className="legal-draft" data-testid="legal-draft">Draft, subject to legal confirmation</p>}
+      {paragraphs(text).map((p, i) => <p key={i} className="legal-verbatim">{p}</p>)}
+    </>
+  );
+}
+
+/** "Name, address", or "Name (city, country)" while only the location is published. */
+function Operator({ details }: { details: LegalDetails }) {
+  return (
+    <>
+      <strong>{details.operatorName}</strong>
+      {details.registeredAddress ? <>, {details.registeredAddress}</> : details.operatorLocation ? <> ({details.operatorLocation})</> : null}
+    </>
+  );
 }
 
 export function TermsPage({ details = legalDetails }: Props) {
@@ -70,7 +97,7 @@ export function TermsPage({ details = legalDetails }: Props) {
         </p>
         {details.operatorName && (
           <p>
-            The hosted service, and the paid plans, are provided by <strong>{details.operatorName}</strong>{details.registeredAddress ? <>, {details.registeredAddress}</> : null}.
+            The hosted service, and the paid plans, are provided by <Operator details={details} />.
           </p>
         )}
       </Section>
@@ -113,13 +140,13 @@ export function TermsPage({ details = legalDetails }: Props) {
 
       {details.liabilityTerms && (
         <Section id="liability" title="Liability and warranties">
-          <Verbatim text={details.liabilityTerms} />
+          <Verbatim text={details.liabilityTerms} details={details} />
         </Section>
       )}
 
       {details.governingLaw && (
         <Section id="law" title="Governing law">
-          <Verbatim text={details.governingLaw} />
+          <Verbatim text={details.governingLaw} details={details} />
         </Section>
       )}
 
@@ -136,9 +163,9 @@ export function PrivacyPage({ details = legalDetails }: Props) {
       {(details.operatorName || details.dataProtectionStatement) && (
         <Section id="responsible" title="Who is responsible, and your rights">
           {details.operatorName && (
-            <p>The hosted service is provided by <strong>{details.operatorName}</strong>{details.registeredAddress ? <>, {details.registeredAddress}</> : null}.</p>
+            <p>The hosted service is provided by <Operator details={details} />.</p>
           )}
-          {details.dataProtectionStatement && <Verbatim text={details.dataProtectionStatement} />}
+          {details.dataProtectionStatement && <Verbatim text={details.dataProtectionStatement} details={details} />}
         </Section>
       )}
 
@@ -227,7 +254,7 @@ export function RefundPolicyPage({ details = legalDetails }: Props) {
           Payments are taken by Paddle, which acts as the Merchant of Record. When a full refund or a chargeback is approved, the paid plan ends. A partial refund or a credit does not change
           your access.
         </p>
-        {details.refundTerms && <Verbatim text={details.refundTerms} />}
+        {details.refundTerms && <Verbatim text={details.refundTerms} details={details} />}
       </Section>
 
       <Section id="contact" title="Asking about a payment">
@@ -246,7 +273,7 @@ export function ContactPage({ details = legalDetails }: Props) {
         <Section id="support" title="Support and billing">
           {details.supportEmail && <p>Account, billing and refund questions: <a href={`mailto:${details.supportEmail}`}>{details.supportEmail}</a></p>}
           {details.operatorName && (
-            <p>The hosted service is provided by <strong>{details.operatorName}</strong>{details.registeredAddress ? <>, {details.registeredAddress}</> : null}.</p>
+            <p>The hosted service is provided by <Operator details={details} />.</p>
           )}
         </Section>
       )}
