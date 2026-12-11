@@ -10,6 +10,7 @@ import { PricingTable } from "./Pricing";
 import { ProductCompare } from "./ProductCompare";
 import { ProductDemos } from "./ProductDemos";
 import { Steps } from "./Steps";
+import { usePageMeta } from "../seo";
 import "../styles/landing.css";
 import "../styles/pricing.css";
 
@@ -117,6 +118,7 @@ function Footer() {
 
 export function LandingPage() {
   const { user } = useAuth();
+  usePageMeta({ title: "AWID · Share localhost on HTTPS, or run your app on AWID", path: "/" });
 
   return (
     <div className="nx">

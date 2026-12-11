@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { PublicLayout } from "../site/PublicLayout";
+import { usePageMeta } from "../seo";
 import { textOf } from "./blocks";
 import { docGroups, docPages, docPath, findDoc, type DocPage } from "./pages";
 import "../styles/docs.css";
@@ -127,9 +128,9 @@ export function DocsPage() {
   const previous = position > 0 ? docPages[position - 1] : undefined;
   const next = position >= 0 && position < docPages.length - 1 ? docPages[position + 1] : undefined;
 
-  useEffect(() => {
-    document.title = page ? `${page.title} · AWID docs` : "Page not found · AWID docs";
-  }, [page]);
+  usePageMeta(page
+    ? { title: `${page.title} · AWID docs`, description: page.summary, path: page.slug ? `/docs/${page.slug}` : "/docs" }
+    : { title: "Page not found · AWID docs", index: false });
 
   // A new page starts at its heading (focus for keyboard and screen-reader users); a #section link scrolls to it.
   useEffect(() => {

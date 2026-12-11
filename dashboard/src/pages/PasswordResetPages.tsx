@@ -3,8 +3,10 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { ErrorBanner, Field } from "../components/ui";
 import { useAuth } from "../auth";
+import { usePageMeta } from "../seo";
 
 function AuthFrame({ title, children }: { title: string; children: React.ReactNode }) {
+  usePageMeta({ title: `${title} · AWID`, index: false });
   return (
     <div className="auth-page">
       <header className="auth-bar">

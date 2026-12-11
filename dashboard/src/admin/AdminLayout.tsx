@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../auth";
 import { Icon, type IconName } from "../components/Icon";
 import { Card, Empty, ThemeToggle } from "../components/ui";
+import { applyPageMeta } from "../seo";
 
 const links: { to: string; label: string; icon: IconName; end?: boolean }[] = [
   { to: "/admin", label: "Overview", icon: "overview", end: true },
@@ -23,7 +24,7 @@ export function AdminLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    document.title = "Administration · AWID";
+    applyPageMeta({ title: "Administration · AWID", index: false });
     setMenuOpen(false);
   }, [pathname]);
 

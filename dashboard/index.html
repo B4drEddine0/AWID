@@ -9,23 +9,56 @@
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
-    <title>AWID · Your localhost on a public HTTPS address</title>
-    <meta name="description" content="AWID gives the app running on your machine a public HTTPS address on awid.dev. One command, an outbound tunnel, no ports to open. Free during the public preview." />
+    <title>AWID · Share localhost on HTTPS, or run your app on AWID</title>
+    <meta name="description" content="AWID gives the app on your machine a public HTTPS address with one command, and runs your app on AWID as a container with its own HTTPS address. Tunnels are free during the public preview." />
     <link rel="canonical" href="https://awid.dev/" />
     <meta name="robots" content="index, follow" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="AWID" />
     <meta property="og:url" content="https://awid.dev/" />
-    <meta property="og:title" content="AWID · Your localhost on a public HTTPS address" />
-    <meta property="og:description" content="One command opens an outbound tunnel from your machine to awid.dev and gives your app a public HTTPS address. Free during the public preview." />
+    <meta property="og:title" content="AWID · Share localhost on HTTPS, or run your app on AWID" />
+    <meta property="og:description" content="Share the app on your machine at a public HTTPS address with awid http, or run it on AWID as a container with awid deploy push. One CLI for Windows, macOS and Linux." />
     <meta property="og:image" content="https://awid.dev/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="AWID: your localhost, on a public HTTPS address. awid http 3000" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="AWID · Your localhost on a public HTTPS address" />
-    <meta name="twitter:description" content="One command opens an outbound tunnel from your machine to awid.dev. Free during the public preview." />
+    <meta name="twitter:title" content="AWID · Share localhost on HTTPS, or run your app on AWID" />
+    <meta name="twitter:description" content="Share the app on your machine at a public HTTPS address with awid http, or run it on AWID as a container with awid deploy push. One CLI for Windows, macOS and Linux." />
     <meta name="twitter:image" content="https://awid.dev/og-image.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://awid.dev/#organization",
+            "name": "AWID",
+            "url": "https://awid.dev/",
+            "logo": "https://awid.dev/icon-512.png",
+            "sameAs": ["https://github.com/B4drEddine0/AWID"]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://awid.dev/#website",
+            "name": "AWID",
+            "url": "https://awid.dev/",
+            "publisher": { "@id": "https://awid.dev/#organization" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "AWID CLI",
+            "url": "https://awid.dev/",
+            "description": "One CLI to share the app on your machine at a public HTTPS address (awid http) and to run your app on AWID as a container with its own HTTPS address (awid deploy push).",
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "Windows, macOS, Linux",
+            "license": "https://www.apache.org/licenses/LICENSE-2.0",
+            "downloadUrl": "https://awid.dev/docs/installation",
+            "publisher": { "@id": "https://awid.dev/#organization" }
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
