@@ -56,8 +56,6 @@
 .nx-pricing-head { display: flex; flex-direction: column; gap: 12px; margin-bottom: 36px; max-width: 70ch; }
 .nx-pricing-head h2 { margin: 0; font-size: clamp(1.8rem, 3.4vw, 2.6rem); line-height: 1.15; }
 .nx-pricing-head p { margin: 0; color: var(--nx-sand-2); font-size: 1.05rem; }
-.nx-pricing .nx-kicker { justify-content: flex-start; }
-.nx-pricing .nx-kicker::after { display: none; }
 
 /* The acceptance of the Terms and the Refund policy above the plans: a plain labelled checkbox, never pre-checked. */
 .policy-accept { margin: var(--space-4) 0; }

@@ -17,7 +17,8 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
 const isDeployed = (stage: DeployStage): stage is DeployStatus => stage !== "empty" && stage !== "initialized";
 
 /** What to try next, by state: the buttons under the prompt. */
-function suggestions(stage: DeployStage, domain: DomainState | null = null): string[] {
+function suggestions(stage: DeployStage, domain: DomainState | null = null, signedIn = true): string[] {
+  if (!signedIn) return stage === "empty" ? ["awid login", "awid deploy init"] : ["awid login"];
   const domainNext = !domain ? `awid deploy domains add ${s.demoDomain}` : domain.status === "pending_verification" ? `awid deploy domains verify ${s.demoDomain}` : "awid deploy domains list";
   switch (stage) {
     case "empty": return ["awid deploy init"];
@@ -28,12 +29,26 @@ function suggestions(stage: DeployStage, domain: DomainState | null = null): str
   }
 }
 
+/** Where 'awid deploy push' is: building and pushing the image, then asking AWID to deploy it. */
+type PushPhase = "idle" | "building" | "pushing" | "deploying";
+
+/** The commands of the guided walkthrough: sign in, describe the project, push (create), check, push again (update). */
+const walkthrough = ["awid login", "awid deploy init", "awid deploy push", "awid deploy status", "awid deploy push"];
+
 const statusWords: Record<DeployStage, string> = {
   empty: "not created", initialized: "not created", starting: "starting", running: "running", updating: "updating", stopping: "stopping", stopped: "stopped",
 };
 
-export function DeployDemo() {
+/**
+ * `chip`: the "simulated" notice above the demo (the landing page's hero shows its own). `autoplay`: once true, and once the demo
+ * is on screen, it runs the walkthrough by itself, one time, unless the visitor has already used it; typing or clicking takes over.
+ */
+export function DeployDemo({ chip = true, autoplay = false }: { chip?: boolean; autoplay?: boolean } = {}) {
   const [stage, setStage] = useState<DeployStage>("empty");
+  const [signedIn, setSignedIn] = useState(false);
+  const [phase, setPhase] = useState<PushPhase>("idle");
+  const [pushes, setPushes] = useState(0);
+  const [playing, setPlaying] = useState(false);
   const [lines, setLines] = useState<Line[]>(s.intro);
   const [input, setInput] = useState("");
   const [history, setHistory] = useState<string[]>([]);
@@ -49,6 +64,14 @@ export function DeployDemo() {
   const [announce, setAnnounce] = useState("");
 
   const stageRef = useRef<DeployStage>("empty");
+  const signedInRef = useRef(false);
+  const loggingIn = useRef(false);
+  const pushCount = useRef(0);
+  const touched = useRef(false);
+  const played = useRef(false);
+  const walk = useRef(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const typeRef = useRef<(cmd: string) => Promise<void>>(async () => {});
   const gen = useRef(0);
   const outRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -65,6 +88,7 @@ export function DeployDemo() {
     if (!prefersReducedMotion()) await sleep(2600);
     if (g !== gen.current) return;
     go("running");
+    setPhase("idle");
     log(`Health check passed: ${what}`);
     setAnnounce(`The demo deployment is running at ${s.demoUrl}. This is a simulation; nothing was deployed.`);
   }
@@ -72,6 +96,7 @@ export function DeployDemo() {
   async function push() {
     const stage0 = stageRef.current;
     if (stage0 === "empty") return print(s.noToml);
+    if (!signedInRef.current) return print(s.notLoggedIn);
     if (stage0 === "updating" || stage0 === "starting") return print(s.updateInProgress);
     if (stage0 === "stopped" || stage0 === "stopping") {
       return print([{ text: "A stopped deployment cannot be updated: start it first with awid deploy start, then push.", tone: "demo" }]);
@@ -80,12 +105,17 @@ export function DeployDemo() {
     const next = s.fakeDigest();
     const g = ++gen.current;
     const fast = prefersReducedMotion();
+    setPhase("building");
     for (const line of s.build(next, update)) {
       if (!fast) await sleep(line.text.startsWith("…") ? 700 : 160);
       if (g !== gen.current) return;
+      if (line.text.startsWith("Pushing ")) setPhase("pushing");
       print([line]);
     }
     setDigest(next);
+    pushCount.current++;
+    setPushes((n) => n + 1);
+    setPhase("deploying");
     if (update) {
       print(s.updated);
       go("updating");
@@ -143,13 +173,15 @@ export function DeployDemo() {
     if (!cmd) return;
     if (cmd === "help" || cmd === "awid deploy" || cmd === "awid deploy --help" || cmd === "awid --help") return print(s.help);
     if (cmd === "clear" || cmd === "cls") return setLines([]);
-    if (cmd === "awid login") return print([{ text: "This demo is already signed in. In your terminal, awid login shows a code and opens your browser to approve it.", tone: "demo" }]);
+    if (cmd === "awid login") { void login(); return; }
     if (/^awid http\b/.test(cmd)) return print([{ text: "That is AWID Tunnel: try it in the demo at the top of this page.", tone: "demo" }]);
 
     const m = /^awid deploy ([a-z]+)(?: (.*))?$/.exec(cmd);
     if (!m) return print([{ text: `'${cmd}' is not part of this demo. Try: awid deploy init, or help.`, tone: "error" }]);
     const [, sub, rest = ""] = m;
     const args = rest ? rest.split(" ") : [];
+    // Every command that talks to AWID needs a sign-in; init only writes files, and push checks for awid.toml first.
+    if (!signedInRef.current && ["status", "list", "logs", "restart", "stop", "start", "env", "domains"].includes(sub)) return print(s.notLoggedIn);
     const deployed = isDeployed(stageRef.current);
     // The deployment id is the first positional argument; for 'env' and 'domains' it follows the action (list, set ...).
     const positionals = args.filter((a) => !a.startsWith("-"));
@@ -269,13 +301,31 @@ export function DeployDemo() {
     void settle("the new version answers on /health");
   }
 
+  /** 'awid login', simulated: the code is shown, then approved a moment later (in the real CLI, by you, in your browser). */
+  async function login() {
+    if (signedInRef.current) return print(s.alreadySignedIn);
+    if (loggingIn.current) return print([{ text: "A sign-in is already waiting for approval.", tone: "demo" }]);
+    loggingIn.current = true;
+    print(s.loginStart);
+    if (!prefersReducedMotion()) await sleep(1600);
+    loggingIn.current = false;
+    signedInRef.current = true;
+    setSignedIn(true);
+    print(s.loginDone);
+    setAnnounce("Signed in to the demo as you@example.com.");
+  }
+
+  function takeOver() { touched.current = true; walk.current++; setPlaying(false); }
+
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    run(input.trim() ? input : suggestions(stageRef.current, domain)[0]);
+    takeOver();
+    run(input.trim() ? input : suggestions(stageRef.current, domain, signedInRef.current)[0]);
     setInput("");
   }
 
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key.length === 1 || e.key === "Backspace") takeOver();
     if (e.ctrlKey && (e.key === "l" || e.key === "L")) { e.preventDefault(); setLines([]); }
     else if (e.key === "ArrowUp" && history.length) {
       e.preventDefault();
@@ -299,14 +349,61 @@ export function DeployDemo() {
     setInput("");
     run(cmd);
   }
+  typeRef.current = typeAndRun;
+
+  /** Back to an empty folder, signed out: what the walkthrough starts from. */
+  function reset() {
+    gen.current++;
+    signedInRef.current = false;
+    loggingIn.current = false;
+    pushCount.current = 0;
+    go("empty");
+    setSignedIn(false); setPhase("idle"); setPushes(0); setVars([]); setDigest(null); setCreatedAt(null); setUpdatedAt(null);
+    setStoppedSince(null); setRestarts(0); setEvents([]); setDomain(null); setLines(s.intro); setInput(""); setHistory([]); setHIndex(null);
+  }
+
+  /** The guided walkthrough: each command typed and run in turn, waiting for the deployment to be running before going on. */
+  async function play() {
+    const w = ++walk.current;
+    setPlaying(true);
+    const fast = prefersReducedMotion();
+    const pause = (ms: number) => (fast ? Promise.resolve() : sleep(ms));
+    const live = () => w === walk.current;
+    // A push is over once it has been counted and the deployment answers again (an update starts from 'running').
+    const pushed = async (before: number) => { for (let i = 0; i < 80 && live() && !(pushCount.current > before && stageRef.current === "running"); i++) await sleep(fast ? 50 : 250); };
+    for (const cmd of walkthrough) {
+      if (!live()) return;
+      const before = pushCount.current;
+      await typeRef.current(cmd);
+      if (!live()) return;
+      if (cmd === "awid login") await sleep(fast ? 0 : 1900);
+      if (cmd === "awid deploy push") await pushed(before);
+      await pause(cmd === "awid deploy status" ? 1800 : 900);
+    }
+    if (live()) { setPlaying(false); setAnnounce("Walkthrough finished: the demo deployment was created, then updated in place by a second push."); }
+  }
+
+  function replay() { touched.current = true; walk.current++; reset(); void play(); }
+
+  // Run the walkthrough once, when the page asks for it and the demo is on screen, unless the visitor got there first.
+  useEffect(() => {
+    if (!autoplay || played.current || touched.current || prefersReducedMotion()) return;
+    const el = rootRef.current;
+    const begin = () => { if (played.current || touched.current) return; played.current = true; window.setTimeout(() => { if (!touched.current) void play(); }, 500); };
+    if (!el || typeof IntersectionObserver === "undefined") return begin();
+    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { io.disconnect(); begin(); } }, { threshold: 0.25 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [autoplay]);
 
   const deployed = isDeployed(stage);
   const busy = stage === "starting" || stage === "updating" || stage === "stopping";
   const envText = vars.length === 0 ? "none" : vars.map((v) => `${v.name} (${v.secret ? "secret" : "plain"})`).join(", ");
 
   return (
-    <div className={`dp is-${stage}`}>
-      <p className="xp-chip dp-chip"><span className="xp-chip-dot" aria-hidden="true" />Live demo · simulated in your browser, nothing is built, pushed or deployed</p>
+    <div ref={rootRef} className={`dp is-${stage}`}>
+      {chip && <p className="xp-chip dp-chip"><span className="xp-chip-dot" aria-hidden="true" />Live demo · simulated in your browser, nothing is built, pushed or deployed</p>}
+      <Pipeline stage={stage} signedIn={signedIn} phase={phase} pushes={pushes} />
       <div className="dp-grid">
         <div className="xp-window dp-terminal">
           <div className="xp-chrome"><span className="xp-dots" aria-hidden="true"><i /><i /><i /></span><span>Windows PowerShell · ~/projects/{s.demoName}</span></div>
@@ -318,12 +415,13 @@ export function DeployDemo() {
           <form className="xp-prompt dp-prompt" onSubmit={onSubmit}>
             <span className="xp-ps" aria-hidden="true">PS&gt;</span>
             <input ref={inputRef} className="xp-input" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey}
-              aria-label="Deploy demo terminal: type a command and press Enter" placeholder={suggestions(stage)[0]} autoComplete="off" autoCapitalize="off" spellCheck={false} enterKeyHint="go" />
+              aria-label="Deploy demo terminal: type a command and press Enter" placeholder={suggestions(stage, domain, signedIn)[0]} autoComplete="off" autoCapitalize="off" spellCheck={false} enterKeyHint="go" />
             <button type="submit" className="xp-enter" aria-label="Run the command">⏎</button>
           </form>
           <div className="xp-suggest" aria-label="Suggested commands" role="group">
-            {suggestions(stage, domain).map((c) => <button key={c} type="button" onClick={() => void typeAndRun(c)}>{c.replace(s.demoId, "<id>")}</button>)}
-            <button type="button" onClick={() => void typeAndRun("help")}>help</button>
+            {suggestions(stage, domain, signedIn).map((c) => <button key={c} type="button" onClick={() => { takeOver(); void typeAndRun(c); }}>{c.replace(s.demoId, "<id>")}</button>)}
+            <button type="button" onClick={() => { takeOver(); void typeAndRun("help"); }}>help</button>
+            <button type="button" className="dp-replay" onClick={replay} disabled={playing}>{playing ? "Playing the walkthrough…" : "Replay the walkthrough"}</button>
           </div>
         </div>
 
@@ -351,10 +449,10 @@ export function DeployDemo() {
                   </div>
                 </dl>
                 <div className="dp-actions" role="group" aria-label="Demo deployment actions">
-                  <button type="button" className="nx-button nx-button-small nx-button-ghost" disabled={stage !== "running"} onClick={() => restart(true)}>Restart</button>
+                  <button type="button" className="nx-button nx-button-small nx-button-ghost" disabled={stage !== "running"} onClick={() => { takeOver(); restart(true); }}>Restart</button>
                   {stage === "stopped"
-                    ? <button type="button" className="nx-button nx-button-small nx-button-primary" onClick={() => start(true)}>Start</button>
-                    : <button type="button" className="nx-button nx-button-small nx-button-ghost" disabled={stage !== "running"} onClick={() => stop(true)}>Stop</button>}
+                    ? <button type="button" className="nx-button nx-button-small nx-button-primary" onClick={() => { takeOver(); start(true); }}>Start</button>
+                    : <button type="button" className="nx-button nx-button-small nx-button-ghost" disabled={stage !== "running"} onClick={() => { takeOver(); stop(true); }}>Stop</button>}
                   {busy && <span className="dp-wait">Waiting for the health check…</span>}
                 </div>
                 <ol className="dp-events" aria-label="Recent events">
@@ -374,6 +472,44 @@ export function DeployDemo() {
         </section>
       </div>
       <p className="visually-hidden" role="status">{announce}</p>
+    </div>
+  );
+}
+
+/**
+ * What AWID is doing, step by step, for the demo deployment: drawn from the demo's own state, never from a timer of its own.
+ * The second and later pushes go through the same steps again: an update of the same deployment, at the same address.
+ */
+function Pipeline({ stage, signedIn, phase, pushes }: { stage: DeployStage; signedIn: boolean; phase: PushPhase; pushes: number }) {
+  const deployedOnce = pushes > 0;
+  const busy = stage === "starting" || stage === "updating";
+  const update = pushes > 1 || (phase !== "idle" && pushes > 0 && stage !== "starting");
+  type State = "done" | "active" | "todo";
+  const steps: { id: string; label: string; detail: string; state: State }[] = [
+    { id: "login", label: "Signed in", detail: "awid login", state: signedIn ? "done" : "todo" },
+    { id: "project", label: "Your project", detail: "Dockerfile and awid.toml", state: stage === "empty" ? "todo" : "done" },
+    { id: "image", label: "Image pushed", detail: "your space in the AWID registry", state: phase === "building" || phase === "pushing" ? "active" : deployedOnce ? "done" : "todo" },
+    { id: "deploy", label: "Deployed", detail: "one container, resources reserved", state: deployedOnce ? "done" : "todo" },
+    { id: "health", label: "Health check", detail: "GET /health answers", state: busy ? "active" : deployedOnce ? "done" : "todo" },
+    // During an update the current version keeps answering until the new one passes its health check.
+    { id: "live", label: "Live on HTTPS", detail: s.demoUrl.replace("https://", ""), state: stage === "running" || (stage === "updating" && pushes > 0) ? "done" : "todo" },
+  ];
+  const caption = stage === "stopped" ? "Stopped: kept, with its address and settings, and using no resources."
+    : phase !== "idle" || busy ? (update ? `Updating to version ${pushes || 2}: the same deployment, at the same address.` : "Creating the deployment from the pushed image.")
+    : stage === "running" ? (pushes > 1 ? `Running version ${pushes}. Push again to update it in place.` : "Running. Push again after a change to update it in place.")
+    : !signedIn ? "Start by signing in." : stage === "empty" ? "Describe the project with awid deploy init." : "Ready to push.";
+  return (
+    <div className="dp-flow" aria-label="What AWID is doing" role="group">
+      <ol className="dp-steps">
+        {steps.map((st) => (
+          <li key={st.id} className={`dp-step is-${st.state}`}>
+            <span className="dp-step-mark" aria-hidden="true" />
+            <span className="dp-step-label">{st.label}<span className="visually-hidden">: {st.state === "done" ? "done" : st.state === "active" ? "in progress" : "not yet"}</span></span>
+            <span className="dp-step-detail">{st.detail}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="dp-flow-caption">{caption}</p>
     </div>
   );
 }

@@ -26,7 +26,14 @@ describe("the Deploy demo", () => {
 
   function renderDemo() { render(<MemoryRouter><DeployDemo /></MemoryRouter>); }
 
+  /** 'awid login', simulated: the code is shown, then approved. */
+  async function signIn() {
+    type("awid login");
+    await wait(2000);
+  }
+
   async function deployed() {
+    await signIn();
     type("awid deploy init");
     type("awid deploy push");
     await wait(4000);   // the build lines
@@ -47,8 +54,28 @@ describe("the Deploy demo", () => {
     expect(out()).toContain("Run 'awid deploy init' to create one, or run from the project root.");
   });
 
+  it("signs in with the CLI's own words, and refuses what talks to AWID until then", async () => {
+    renderDemo();
+    type("awid deploy init");
+    expect(out()).toContain("Created Dockerfile, .dockerignore, awid.toml");   // init only writes files: no sign-in needed
+    type("awid deploy push");
+    expect(out()).toContain("Not logged in. Run 'awid login' first, or use --token <token>.");
+    expect(out()).not.toContain("Building");
+    type("awid deploy status");
+    expect(out().match(/Not logged in\./g)?.length).toBe(2);
+    type("awid login");
+    expect(out()).toContain("To sign in, confirm this code in your browser:");
+    expect(out()).toContain("Waiting for approval (Ctrl+C to cancel)...");
+    await wait(2000);
+    expect(out()).toContain("Logged in as you@example.com.");
+    type("awid login");
+    expect(out()).toContain("This demo is already signed in as you@example.com.");
+    expect(within(screen.getByRole("group", { name: "What AWID is doing" })).getByText("Signed in").parentElement?.className).toContain("is-done");
+  });
+
   it("initialises, pushes, creates the deployment and shows it running in the dashboard", async () => {
     renderDemo();
+    await signIn();
     type("awid deploy init");
     expect(out()).toContain("Created Dockerfile, .dockerignore, awid.toml");
     expect(status()).toBe("not created");
@@ -189,11 +216,45 @@ describe("the Deploy demo", () => {
 
   it("offers the next command as a button, and runs it", async () => {
     renderDemo();
+    await signIn();
     const suggested = within(screen.getByRole("group", { name: "Suggested commands" }));
     fireEvent.click(suggested.getByRole("button", { name: "awid deploy init" }));
     await wait(2000);
     expect(out()).toContain("Created Dockerfile, .dockerignore, awid.toml");
     expect(suggested.getByRole("button", { name: "awid deploy push" })).toBeTruthy();
+  });
+});
+
+describe("the Deploy walkthrough", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const out = () => screen.getByRole("log", { name: "Deploy demo terminal output" }).textContent ?? "";
+  const steps = () => within(screen.getByRole("group", { name: "What AWID is doing" }));
+  const state = (label: string) => steps().getByText(label).closest("li")?.className ?? "";
+
+  it("signs in, describes the project, pushes, checks and pushes an update, showing what AWID is doing", async () => {
+    render(<MemoryRouter><DeployDemo autoplay /></MemoryRouter>);   // jsdom has no IntersectionObserver: it starts at once
+    expect(state("Signed in")).toContain("is-todo");
+    for (let i = 0; i < 30 && !out().includes("Running version 2") && !(screen.getByRole("group", { name: "What AWID is doing" }).textContent ?? "").includes("Running version 2"); i++) await wait(1000);
+    expect(out().indexOf("awid login")).toBeLessThan(out().indexOf("awid deploy init"));
+    expect(out()).toContain("Deployment created!");
+    expect(out()).toContain("Deployment updated!");
+    expect(out().indexOf("Deployment created!")).toBeLessThan(out().indexOf("Status:        running"));
+    expect(out().indexOf("Status:        running")).toBeLessThan(out().indexOf("Deployment updated!"));
+    for (const label of ["Signed in", "Your project", "Image pushed", "Deployed", "Health check", "Live on HTTPS"]) expect(state(label)).toContain("is-done");
+    expect(screen.getByText("Running version 2. Push again to update it in place.")).toBeTruthy();
+    await wait(2000);   // the walkthrough's last pause
+    expect(screen.getByRole("button", { name: "Replay the walkthrough" })).toHaveProperty("disabled", false);
+  });
+
+  it("stops when the visitor takes over", async () => {
+    render(<MemoryRouter><DeployDemo autoplay /></MemoryRouter>);
+    await wait(800);
+    const terminal = screen.getByLabelText("Deploy demo terminal: type a command and press Enter");
+    fireEvent.keyDown(terminal, { key: "h" });
+    await wait(30000);
+    expect(out()).not.toContain("Deployment created!");
   });
 });
 
@@ -216,29 +277,56 @@ describe("the steps", () => {
 });
 
 describe("the landing page", () => {
-  it("presents Tunnel and Deploy as one platform, each with its commands, docs and demo", async () => {
+  it("shows Tunnel and Deploy in the hero, behind accessible tabs, with a short header and a full footer", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ title: "Unauthorized" }), { status: 401 }));
     render(<MemoryRouter><AuthProvider><LandingPage /></AuthProvider></MemoryRouter>);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Share it from localhost. Run it on AWID.");
+
     const nav = screen.getByRole("navigation", { name: "Site" });
-    expect(within(nav).getByRole("link", { name: "Tunnel" }).getAttribute("href")).toBe("#tunnel");
-    expect(within(nav).getByRole("link", { name: "Deploy" }).getAttribute("href")).toBe("#deploy");
+    expect(within(nav).getByRole("link", { name: "Docs" }).getAttribute("href")).toBe("/docs");
+    expect(await within(nav).findByRole("link", { name: "Sign in" })).toBeTruthy();
+    expect(within(nav).getByRole("link", { name: "Get started" }).getAttribute("href")).toBe("#get-started");
+    expect(within(nav).getAllByRole("link").length).toBe(3);
 
-    const tunnel = screen.getByRole("article", { name: "Your local app, at a public HTTPS address" });
-    const deploy = screen.getByRole("article", { name: "Your app running on AWID, even when your machine is off" });
-    expect(within(tunnel).getByText("awid http 3000")).toBeTruthy();
-    expect(within(tunnel).getByRole("link", { name: "Tunnel docs" }).getAttribute("href")).toBe("/docs/tunnels");
-    expect(within(deploy).getAllByText("awid deploy push").length).toBeGreaterThan(0);
-    expect(within(deploy).getByRole("link", { name: "Deploy docs" }).getAttribute("href")).toBe("/docs/deploy");
-    expect(deploy.textContent).toMatch(/part of the Starter, Pro and Business plans/);
-    expect(deploy.textContent).toMatch(/Your own domain, such as app\.example\.com, with automatic HTTPS/);
-    expect(deploy.textContent).toMatch(/1, 3 or 10 per plan\. AWID checks your DNS records, then obtains the certificate\./);
-    expect(deploy.textContent).not.toMatch(/not yet|not switched on/);
-    expect(within(tunnel).getAllByRole("button", { name: /Copy command/ }).length).toBe(2);
-
+    const demos = within(screen.getByRole("tablist", { name: "Product demos" }));
+    const tunnelTab = demos.getByRole("tab", { name: /AWID Tunnel/ });
+    const deployTab = demos.getByRole("tab", { name: /AWID Deploy/ });
+    expect(tunnelTab.id).toBe("tunnel");
+    expect(deployTab.id).toBe("deploy");
+    expect(tunnelTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.getElementById("hd-panel-tunnel")?.hidden).toBe(false);
+    expect(document.getElementById("hd-panel-deploy")?.hidden).toBe(true);
+    expect(screen.getByText("Simulated in your browser: nothing is connected")).toBeTruthy();
+    fireEvent.keyDown(tunnelTab, { key: "ArrowRight" });
+    expect(deployTab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(deployTab);
+    expect(document.getElementById("hd-panel-deploy")?.hidden).toBe(false);
+    expect(document.getElementById("hd-panel-tunnel")?.hidden).toBe(true);   // hidden, not unmounted: the Tunnel demo keeps its state
     expect(screen.getByRole("region", { name: /Demo dashboard/ })).toBeTruthy();
+    expect(screen.getByText("Simulated in your browser: nothing is built, pushed or deployed")).toBeTruthy();
+    expect(screen.getByText(/Push again to update it\./).querySelector("a")?.getAttribute("href")).toBe("/docs/deploy");
+    fireEvent.keyDown(deployTab, { key: "Home" });
+    expect(tunnelTab.getAttribute("aria-selected")).toBe("true");
+
+    expect(document.getElementById("get-started")?.textContent).toContain("Five commands");
+    expect(document.getElementById("pricing")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Tunnels free during the public preview" })).toBeTruthy();
+    expect(screen.queryByRole("article")).toBeNull();   // the old platform cards are gone; their facts live in the steps and the docs
+
     const footer = screen.getByRole("navigation", { name: "Footer" });
+    for (const group of ["Product", "Resources", "Account", "Project", "Legal"]) expect(within(footer).getByRole("heading", { level: 2, name: group })).toBeTruthy();
+    expect(within(footer).getByRole("link", { name: "AWID Deploy" }).getAttribute("href")).toBe("#deploy");
     expect(within(footer).getByRole("link", { name: "Deploy docs" }).getAttribute("href")).toBe("/docs/deploy");
+    expect(within(footer).getByRole("link", { name: "Report an issue" }).getAttribute("href")).toBe("https://github.com/B4drEddine0/AWID/issues");
     expect(screen.getByText(/do not open a tunnel, build, push or deploy anything/)).toBeTruthy();
+  });
+
+  it("opens the Deploy tab from #deploy", () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ title: "Unauthorized" }), { status: 401 }));
+    window.history.replaceState(null, "", "/#deploy");
+    try {
+      render(<MemoryRouter><AuthProvider><LandingPage /></AuthProvider></MemoryRouter>);
+      expect(within(screen.getByRole("tablist", { name: "Product demos" })).getByRole("tab", { name: /AWID Deploy/ }).getAttribute("aria-selected")).toBe("true");
+    } finally { window.history.replaceState(null, "", "/"); }
   });
 });

@@ -51,11 +51,12 @@ describe("public landing page", () => {
     renderAt("/");
     // The hero introduces both capabilities (a lazy chunk: slower on a busy machine).
     expect(await screen.findByRole("heading", { level: 1, name: "Share it from localhost. Run it on AWID." }, { timeout: 4000 })).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 2, name: /From a project folder to a running deployment/ })).toBeTruthy();   // the Deploy demo
+    expect(within(screen.getByRole("tablist", { name: "Product demos" })).getByRole("tab", { name: /AWID Deploy/ })).toBeTruthy();   // the Deploy demo, in the hero
     expect(where()).toBe("/");
     const header = screen.getByRole("navigation", { name: "Site" });
     expect(within(header).getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login");
-    expect(within(header).getByRole("link", { name: "Create account" }).getAttribute("href")).toBe("/register");
+    expect(within(header).getByRole("link", { name: "Get started" }).getAttribute("href")).toBe("#get-started");
+    expect(screen.getByRole("link", { name: "Create a free account" }).getAttribute("href")).toBe("/register");
     expect(screen.getByText(/Tunnels free during the public preview/)).toBeTruthy();
     expect(screen.getByText("AWID Tunnel is currently available at no charge, and AWID Deploy runs on the paid plans. Usage limits and availability may change as the service evolves.")).toBeTruthy();
   });
