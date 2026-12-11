@@ -61,7 +61,7 @@ export const legalDetails: LegalDetails = {
  * BUMP BOTH whenever the Terms or the Refund policy change in substance (wording, or the operator details and legal text published in them): customers then accept again.
  * legal-sources.node.test.ts keeps the two values identical.
  */
-export const policyVersion = "2026-12-05";
+export const policyVersion = "2026-12-11";
 
 /**
  * Paddle's Merchant of Record statement, word for word as Paddle's seller handbook tells sellers to add to their website Terms and Conditions ("Add this text on their website T&Cs",

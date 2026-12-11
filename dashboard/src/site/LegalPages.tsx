@@ -149,6 +149,8 @@ export function PrivacyPage({ details = legalDetails }: Props) {
           <li><strong>Usage:</strong> per day and per subdomain, the number of requests and errors and the bytes in and out. Request and response bodies, query strings and tokens are not stored or logged.</li>
           <li><strong>Security activity:</strong> events such as sign-ins and token changes, with the time, the IP address the request came from and a short label (for example a token name or subdomain).</li>
           <li><strong>Deployments:</strong> the settings you give AWID Deploy. Environment variable values are stored encrypted, and values marked secret are never shown again.</li>
+          <li><strong>Container images:</strong> the images you push with <code>awid deploy push</code> are stored in AWID's private container registry, in a space only your account can push to. Deleting a deployment does not yet delete its images: ask through the <Link to="/contact">contact page</Link> to have them removed.</li>
+          <li><strong>Application output:</strong> what a deployment writes to its standard output and error is kept on the server in a rotating buffer (at most three files of 10 MB for each container) so that you can read it with <code>awid deploy logs</code>, and is removed with the container.</li>
           <li><strong>Billing:</strong> your plan, the state of your subscription, your invoices and payments (amount, currency, status and dates) and the identifiers Paddle gives your customer record and subscription. Card numbers are never seen by AWID.</li>
           <li><strong>Acceptance of the Terms:</strong> each time you accept the Terms and the Refund and cancellation policy before a purchase, the version you accepted, the plan and the time.</li>
           <li><strong>Email:</strong> when email delivery is switched on, the messages AWID sends you (email verification and password reset) are sent through Azure Communication Services.</li>
@@ -168,8 +170,8 @@ export function PrivacyPage({ details = legalDetails }: Props) {
       <Section id="providers" title="Other parties">
         <ul className="doc-list">
           <li><strong>Paddle</strong> takes payments for paid plans and acts as the Merchant of Record. Its checkout opens from the payment page only.</li>
-          <li><strong>Cloudflare</strong> provides DNS and sits in front of the service, so traffic to AWID passes through it, and it provides the optional human check on the sign-in and registration pages when that is switched on.</li>
-          <li><strong>Microsoft Azure</strong> hosts the service and, when email delivery is on, sends its email.</li>
+          <li><strong>Cloudflare</strong> provides DNS for AWID's domains and, when it is switched on, the human check on the sign-in and registration pages. Traffic to AWID does not pass through Cloudflare's proxy.</li>
+          <li><strong>Microsoft Azure</strong> hosts the service, its container registry and its encrypted database backups and, when email delivery is on, sends its email.</li>
         </ul>
       </Section>
 
@@ -205,7 +207,11 @@ export function RefundPolicyPage({ details = legalDetails }: Props) {
         <ul className="doc-list">
           <li><strong>Upgrading</strong> takes effect immediately and is charged on a prorated basis. It is applied only if the payment succeeds; if it does not, nothing changes and nothing is charged.</li>
           <li><strong>Downgrading</strong> takes effect at the end of the period you paid for, and the next renewal is at the new price.</li>
-          <li>If a renewal payment fails, your access continues while the payment is retried, and you can always stop the renewal.</li>
+          <li>
+            If a renewal payment fails, Paddle retries it. Until it succeeds, AWID Tunnel keeps your plan until the end of the period you paid for, but AWID Deploy treats the plan as unpaid:
+            nothing can be created, started, updated or restarted, and running deployments are stopped (never deleted) 72 hours later. Everything comes back by itself once the payment
+            is confirmed. You can always stop the renewal.
+          </li>
         </ul>
       </Section>
 

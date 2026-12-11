@@ -9,7 +9,7 @@ import { bundledPlans, PricingTable } from "../site/Pricing";
 import "../styles/pricing.css";
 
 const statusWords: Record<string, string> = {
-  active: "Active", past_due: "Payment overdue (access continues while it is retried)", pending: "Waiting for payment", cancelled: "Cancelled", expired: "Expired",
+  active: "Active", past_due: "Payment overdue: being retried. Deploy is paused until it succeeds", pending: "Waiting for payment", cancelled: "Cancelled", expired: "Expired",
 };
 
 /** What the page waits for after a payment: the server's confirmation (from the provider's verified webhook), never the browser's redirect. */

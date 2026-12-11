@@ -63,7 +63,7 @@ public static class PaymentEventKinds
 {
     /// <summary>The payment for a period succeeded (the first one or a renewal): the subscription becomes (or stays) active until the period end, on the plan paid for.</summary>
     public const string PaymentSucceeded = "payment_succeeded";
-    /// <summary>A renewal failed: the subscription is past due (access continues until its current end while the provider retries).</summary>
+    /// <summary>A renewal failed: the subscription is past due (the plan keeps counting for AWID Tunnel until its current end while the provider retries; AWID Deploy grants nothing meanwhile: DeployEntitlementResolver).</summary>
     public const string PaymentFailed = "payment_failed";
     /// <summary>
     /// The provider subscription now bills another plan. Reported only once the change took effect at the provider, which for an upgrade means its immediate charge succeeded
