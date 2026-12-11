@@ -4,6 +4,25 @@ AWID's Paddle integration was built and tested in Paddle's **sandbox** ([paddle-
 
 > **Status of this document.** The live catalog, client-side token and notification destination are prepared in Paddle (see the private migration report kept outside Git, which holds the identifiers). Nothing has been deployed, no live credential is in this repository and no real payment has been taken. Domain approval, account verification, the live API key and the production rollout are manual steps, listed in order in [the checklist](#the-checklist-in-order).
 
+## Status (read-only audit, 2026-12-11)
+
+| Item | State |
+|---|---|
+| Account verification (`onboarding`) | **pending** since 2026-11-29. Paddle's automated review waits until at least one domain is approved, so this cannot progress before step 3 below |
+| Checkout domains (live) | **none** added. `awid.dev` is approved in the sandbox only |
+| Payouts | not set up (comes after verification) |
+| Live catalog | one product (tax category `saas`) and three monthly USD prices, 500, 1500 and 2900 cents, tagged `awid_plan` starter, pro and business: matches [pricing-and-billing.md](pricing-and-billing.md). Identifiers are in the private migration report |
+| Live client-side token | one, active |
+| Live API key for the Gateway | none yet (step 4) |
+| Live notification destination | active, `https://awid.dev/api/billing/webhooks/paddle`, subscribed to exactly the 12 events listed below. **Rotate its secret before step 5**, and never copy it anywhere but the host's `deploy/.env` |
+| Default payment link | not set (step 6) |
+| Tax mode | `location` (Paddle calculates tax from the buyer's location; prices are shown tax-exclusive in USD, as `taxNotice` says) |
+| Live subscriptions and transactions | none |
+| Production Gateway | Paddle off: no `PADDLE_*` settings, `/api/billing/webhooks/paddle` answers 404 and paid plans are activated on request only |
+| Sandbox | catalog matches; the sandbox notification destination still points at an old development tunnel and lacks `subscription.canceled`, `subscription.past_due` and `subscription.trialing`: point it at the tunnel you test with and subscribe the 12 events before a sandbox run |
+
+**Who may complete verification.** Paddle asks the account administrator for their own personal details (date of birth, home address) and the business's legal name and address, and verifies the business and its stakeholders. Only the real seller can submit them. The legal name on the Terms, the Paddle account and the payouts must be the same party. Nothing in this repository can or should fill that in.
+
 ## How the two environments are kept apart
 
 | Rule | Enforced by |
@@ -59,7 +78,7 @@ Paste it only into `deploy/.env` on the host (or your secret store), then restri
 Paddle publishes the addresses its webhooks come from: `GET https://api.paddle.com/ips` (read `data.ipv4_cidrs`; no credentials needed). Fetch the list when you configure a rule and again when you review it; do not copy it into code or documentation as a permanent list, because Paddle can change it.
 
 * **Signature verification remains mandatory** and is the control that matters; an allowlist only reduces noise.
-* **awid.dev is behind Cloudflare's proxy.** A request from Paddle therefore reaches the origin from a Cloudflare address, so an allowlist on the origin firewall or in Caddy would reject Paddle's real deliveries. If you want an IP rule, apply it at **Cloudflare** (a WAF custom rule on the path `/api/billing/webhooks/paddle` that allows Paddle's addresses and blocks the rest of that path), and review it whenever Paddle changes the list.
+* **Where a rule would go.** Since the move to the current hosting (2026-12-10), `awid.dev` is DNS-only at Cloudflare: Paddle connects to the origin directly, so a rule belongs in the Tunnel VM's Caddy (a matcher on the path `/api/billing/webhooks/paddle` with `remote_ip` Paddle's ranges). If the record is ever proxied through Cloudflare again, the rule must move to a Cloudflare WAF custom rule, because the origin would then see Cloudflare's addresses. Review it whenever Paddle changes the list.
 * Nothing in the repository, on Azure or on the production host was changed for this: the rule is yours to add if you want it.
 
 ## Domain approval and the default payment link
