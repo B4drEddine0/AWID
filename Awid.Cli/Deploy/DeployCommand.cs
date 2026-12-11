@@ -148,7 +148,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         catch (Exception ex) when (IsTransportFailure(ex, subcommand, ct))
         {
             // The last line of defence: whatever a subcommand did not handle itself (a refused connection, a timeout, a connection cut in the middle of the logs, an answer that is
-            // not what the platform sends) is a controlled error, never an unhandled exception with a stack trace. Cancellation (Ctrl+C) is NOT caught here: it propagates exactly as before.
+            // not what the platform sends) is a controlled error, never an unhandled exception with a stack trace. Cancellation (Ctrl+C) is NOT caught here: list, status, create, delete, stop, start, restart, push and logs handle it themselves and say what it means; elsewhere it propagates.
             return ReportTransportFailure(subcommand, ex);
         }
     }
@@ -235,11 +235,22 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
             return ExitCodes.Success;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return ReadCancelled();
+        }
         catch (DeployException ex)
         {
             error.WriteLine($"Error: {ex.Message}");
             return ExitCodes.Error;
         }
+    }
+
+    /// <summary>Ctrl+C during a command that only reads (list, status): nothing was or could have been changed.</summary>
+    private int ReadCancelled()
+    {
+        error.WriteLine("Cancelled. Nothing was changed.");
+        return ExitCodes.Error;
     }
 
     // ---- create -----------------------------------------------------------------------
@@ -300,6 +311,12 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         var client = BuildClient(command, CreateRequestTimeout);
         if (client is null) return ExitCodes.Error;
 
+        if (ct.IsCancellationRequested)
+        {
+            error.WriteLine("Cancelled before anything was sent. No deployment was created.");
+            return ExitCodes.Error;
+        }
+
         try
         {
             output.WriteLine($"Creating deployment '{name}'...");
@@ -323,6 +340,13 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             output.WriteLine();
             output.WriteLine("The container is starting. Use 'awid deploy status <id>' to check readiness.");
             return ExitCodes.Success;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The request may already have reached the platform, so this never claims that nothing happened - and it is never sent again.
+            error.WriteLine($"Interrupted. The request to create '{name}' may already have been sent and may have succeeded; it will not be sent again.");
+            error.WriteLine("Check 'awid deploy list' before you try again, so you do not create a second deployment.");
+            return ExitCodes.Error;
         }
         catch (DeployException ex)
         {
@@ -387,6 +411,10 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
             PrintDeployment(deployment);
             return ExitCodes.Success;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return ReadCancelled();
         }
         catch (DeployException ex)
         {
@@ -483,6 +511,12 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         var client = BuildClient(command);
         if (client is null) return ExitCodes.Error;
 
+        if (ct.IsCancellationRequested)
+        {
+            error.WriteLine("Cancelled before anything was sent. Nothing was deleted.");
+            return ExitCodes.Error;
+        }
+
         try
         {
             output.WriteLine($"Deleting deployment '{id}'...");
@@ -499,6 +533,13 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             output.WriteLine($"  awid deploy status {id}");
             output.WriteLine("or repeat 'awid deploy delete' to ask again. It is NOT yet deleted.");
             return ExitCodes.Success;   // the request was accepted; the output says plainly that it is not finished
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The DELETE may already have reached the platform: say so, and never send it again from here.
+            error.WriteLine($"Interrupted. The delete of '{id}' may already have been sent; it will not be sent again.");
+            error.WriteLine($"Check 'awid deploy status {id}'. Asking again with 'awid deploy delete {id}' is safe: a delete can be repeated.");
+            return ExitCodes.Error;
         }
         catch (DeployException ex)
         {

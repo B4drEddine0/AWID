@@ -9,6 +9,19 @@ identified by the Git commit they were built from; the tunnel protocol has its o
 released CLI is **0.2.2**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
 part of any CLI release.
 
+## Next CLI release (not released yet)
+
+Changes merged after 0.2.2 that will ship in the next CLI version. No version number is assigned until it is released.
+
+### Fixed
+
+* **Ctrl+C during `awid deploy list`, `status`, `create` and `delete` ends cleanly**, the way `awid deploy push` does since
+  0.2.2, instead of an unhandled `TaskCanceledException` with its stack trace. All exit with status 1.
+  * `list` and `status` only read: `Cancelled. Nothing was changed.`
+  * `create` and `delete` say plainly when nothing was sent yet. Once the request has been sent they say that it may already
+    have been sent (and may have succeeded), that it will not be sent again, and how to check (`awid deploy list`,
+    `awid deploy status <id>`). Nothing is retried, created or deleted as part of the cancellation.
+
 ## 0.2.2
 
 Released 2026-12-11 (tag `v0.2.2`, commit `c4e79d9`), published to `https://awid.dev` by hand from the files of the GitHub

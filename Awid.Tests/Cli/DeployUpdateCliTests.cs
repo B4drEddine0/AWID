@@ -797,12 +797,22 @@ public sealed class DeployUpdateCliTests
         if (command == "delete") Assert.Contains("may or may not have been deleted", err);
     }
 
+    // ---- Ctrl+C in list, status, create and delete (the behaviour 'awid deploy push' has since 0.2.2) ----------------------------------------------
+
+    private static readonly string[] Mutations = ["POST", "PUT", "DELETE", "PATCH"];
+
+    private static void AssertNoStackTraceAndNotATransportProblem(string err)
+    {
+        Assert.DoesNotContain("   at ", err);
+        Assert.DoesNotContain("Exception", err);
+        Assert.DoesNotContain("did not answer", err);                                               // a Ctrl+C is never reported as a timeout ...
+        Assert.DoesNotContain("Could not reach", err);                                              // ... or as a connection problem
+    }
+
     [Theory]
     [InlineData("list")]
     [InlineData("status")]
-    [InlineData("delete")]
-    [InlineData("create")]
-    public async Task Ctrl_C_still_propagates_as_a_cancellation_and_is_never_reported_as_a_timeout_or_a_connection_problem(string command)
+    public async Task Ctrl_C_while_a_read_is_in_flight_is_a_clean_cancellation_that_changed_nothing(string command)
     {
         await using var rig = await Rig.StartAsync();
         rig.Gateway.Deploy = _ => new GatewayReply(200, "[]", Delay: TimeSpan.FromSeconds(30));
@@ -812,9 +822,105 @@ public sealed class DeployUpdateCliTests
         await UntilAsync(() => rig.Gateway.Requests.Any(r => r.Path.StartsWith("/api/deploy/", StringComparison.Ordinal)));
         cts.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);                          // as before this change
-        Assert.DoesNotContain("did not answer", rig.Err.ToString());
-        Assert.DoesNotContain("Could not reach", rig.Err.ToString());
+        Assert.Equal(ExitCodes.Error, await run);
+        Assert.Contains("Cancelled. Nothing was changed.", rig.Err.ToString());
+        AssertNoStackTraceAndNotATransportProblem(rig.Err.ToString());
+        Assert.Single(rig.Gateway.Requests);                                                           // asked once, never again
+        Assert.DoesNotContain(rig.Gateway.Requests, r => Mutations.Contains(r.Method));
+    }
+
+    [Fact]
+    public async Task Ctrl_C_while_status_looks_up_the_awid_toml_name_stops_before_the_second_read()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Gateway.Deploy = _ => new GatewayReply(200, "[]", Delay: TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource();
+
+        var run = rig.RunAsync(["status"], ct: cts.Token);
+        await UntilAsync(() => rig.Gateway.To("GET", List).Any());
+        cts.Cancel();
+
+        Assert.Equal(ExitCodes.Error, await run);
+        Assert.Contains("Cancelled. Nothing was changed.", rig.Err.ToString());
+        AssertNoStackTraceAndNotATransportProblem(rig.Err.ToString());
+        Assert.Equal([$"GET {List}"], rig.Gateway.Requests.Select(r => $"{r.Method} {r.Path}"));
+    }
+
+    [Fact]
+    public async Task Ctrl_C_while_the_create_request_is_in_flight_says_it_may_have_been_created_and_never_sends_it_again()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Gateway.Deploy = _ => new GatewayReply(201, "{}", Delay: TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource();
+
+        var run = rig.RunAsync(ArgsFor("create"), ct: cts.Token);
+        await UntilAsync(() => rig.Posts.Any());
+        cts.Cancel();
+
+        Assert.Equal(ExitCodes.Error, await run);
+        var err = rig.Err.ToString();
+        Assert.Contains("Interrupted. The request to create 'my-app' may already have been sent and may have succeeded; it will not be sent again.", err);
+        Assert.Contains("awid deploy list", err);
+        Assert.DoesNotContain("Nothing was changed", err);                                          // never claims that nothing happened
+        Assert.DoesNotContain("No deployment was created", err);
+        AssertNoStackTraceAndNotATransportProblem(err);
+        Assert.Single(rig.Gateway.Requests);                                                           // the one POST, never repeated, nothing deleted
+        Assert.Single(rig.Posts);
+    }
+
+    [Fact]
+    public async Task Ctrl_C_while_the_delete_request_is_in_flight_says_it_may_have_been_sent_and_never_sends_it_again()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Gateway.Deploy = _ => new GatewayReply(204, "", Delay: TimeSpan.FromSeconds(30));
+        using var cts = new CancellationTokenSource();
+
+        var run = rig.RunAsync(ArgsFor("delete"), ct: cts.Token);
+        await UntilAsync(() => rig.Gateway.To("DELETE", "/api/deploy/").Any());
+        cts.Cancel();
+
+        Assert.Equal(ExitCodes.Error, await run);
+        var err = rig.Err.ToString();
+        Assert.Contains("Interrupted. The delete of 'dep-9' may already have been sent; it will not be sent again.", err);
+        Assert.Contains("awid deploy status dep-9", err);
+        Assert.DoesNotContain("Deployment deleted.", rig.Out.ToString());                           // never claims it is gone ...
+        Assert.DoesNotContain("Nothing was", err);                                                  // ... nor that nothing happened
+        AssertNoStackTraceAndNotATransportProblem(err);
+        Assert.Equal(["DELETE /api/deploy/deployments/dep-9"], rig.Gateway.Requests.Select(r => $"{r.Method} {r.Path}"));
+    }
+
+    [Theory]
+    [InlineData("create", "Cancelled before anything was sent. No deployment was created.")]
+    [InlineData("delete", "Cancelled before anything was sent. Nothing was deleted.")]
+    public async Task Ctrl_C_before_a_change_is_sent_sends_nothing_and_says_so(string command, string message)
+    {
+        await using var rig = await Rig.StartAsync();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var exit = await rig.RunAsync(ArgsFor(command), ct: cts.Token);
+
+        Assert.Equal(ExitCodes.Error, exit);
+        Assert.Contains(message, rig.Err.ToString());
+        AssertNoStackTraceAndNotATransportProblem(rig.Err.ToString());
+        Assert.Empty(rig.Gateway.Requests);
+    }
+
+    [Theory]
+    [InlineData("list")]
+    [InlineData("status")]
+    public async Task Ctrl_C_before_a_read_is_sent_is_the_same_clean_cancellation(string command)
+    {
+        await using var rig = await Rig.StartAsync();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var exit = await rig.RunAsync(ArgsFor(command), ct: cts.Token);
+
+        Assert.Equal(ExitCodes.Error, exit);
+        Assert.Contains("Cancelled. Nothing was changed.", rig.Err.ToString());
+        AssertNoStackTraceAndNotATransportProblem(rig.Err.ToString());
+        Assert.DoesNotContain(rig.Gateway.Requests, r => Mutations.Contains(r.Method));
     }
 
     [Fact]
