@@ -543,15 +543,37 @@ html:has(.nx) { scroll-padding-top: 84px; }
     radial-gradient(50% 45% at 8% 10%, rgb(169 141 184 / 0.09), transparent 70%),
     var(--nx-ink);
 }
-.hero-head { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: end; gap: 28px clamp(32px, 5vw, 72px); max-width: 1440px; }
-.nx .hero-title { margin: 0; font-size: clamp(2.5rem, 1rem + 3.6vw, 4.8rem); font-weight: 600; line-height: 0.94; letter-spacing: -0.04em; text-wrap: balance; }
+.hero-head { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: end; gap: 24px clamp(32px, 4vw, 64px); max-width: 1440px; }
+/* Sized by the narrower of width and height, so a short laptop screen gets a smaller headline and keeps room for the demo. */
+.nx .hero-title { margin: 0; font-size: clamp(2.4rem, min(3.6vw, 6.6svh), 3.8rem); font-weight: 600; line-height: 0.96; letter-spacing: -0.04em; }
 .hero-title > span { display: block; }
 .hero-title-accent { font-weight: 400; color: var(--nx-amber); }
-.hero-side { display: flex; flex-direction: column; gap: 22px; padding-bottom: 0.4rem; }
-.hero-lede { margin: 0; font-size: clamp(1rem, 0.94rem + 0.3vw, 1.14rem); line-height: 1.6; color: var(--nx-sand-2); max-width: 46ch; text-wrap: pretty; }
+.hero-side { display: flex; flex-direction: column; gap: clamp(14px, 2svh, 20px); padding-bottom: 0.2rem; }
+.hero-lede { margin: 0; font-size: clamp(1rem, 0.94rem + 0.25vw, 1.1rem); line-height: 1.5; color: var(--nx-sand-2); max-width: 46ch; text-wrap: pretty; }
 .hero-lede strong { color: var(--nx-sand); font-weight: 600; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-.hero-demo { max-width: 1440px; margin-top: clamp(28px, 3.6vw, 56px); }
+.hero-demo { max-width: 1440px; margin-top: clamp(18px, 3svh, 40px); }
+
+/* Desktop: the hero is one screen. Headline row on top, the demo frame takes the rest of the height,
+   and the panels inside it stretch to fill it (no inner scrollbar: the scene and the terminal resize). */
+@media (min-width: 901px) {
+  .hero {
+    display: flex; flex-direction: column;
+    min-height: min(calc(100svh - 65px), 1080px);
+    padding: clamp(16px, 3svh, 40px) 0 clamp(16px, 2.6svh, 32px);
+  }
+  /* The headline takes the width it needs on two lines; the description gets the rest, so it stays short. */
+  .hero-head { grid-template-columns: auto minmax(0, 1fr); }
+  .hero-title > span { white-space: nowrap; }
+  .hero-lede { max-width: 58ch; }
+  .hero-demo { flex: 1; display: flex; flex-direction: column; width: 100%; }
+  .hd { flex: 1; display: flex; flex-direction: column; }
+  .hd-panel:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .hd-panel > .xp.xp-panel { flex: 1; }
+  .hd-panel-deploy .dp { flex: 1; }
+  .hd-panel-deploy .dp-grid { flex: 1; }
+  .hd-panel-deploy .xp-out.dp-out { flex: 1 1 0; height: auto; min-height: 280px; }   /* stacked (901-1100px); the rail layout below sets its own */
+}
 
 /* The instrument: one frame, two tabs set into its top edge. */
 .hd {
@@ -595,9 +617,9 @@ html:has(.nx) { scroll-padding-top: 84px; }
 
 /* Tunnel, inside the frame: the same scene, terminal, browser and controls, sized to the frame instead of the viewport. */
 .xp.xp-panel {
-  min-height: clamp(540px, 74svh, 740px);
+  min-height: 400px;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(clamp(200px, 40svh, 440px), 1fr) auto;
+  grid-template-rows: minmax(220px, 1fr) auto;
   grid-template-areas: "space" "strip";
   gap: 14px;
   padding: 18px;
@@ -608,7 +630,7 @@ html:has(.nx) { scroll-padding-top: 84px; }
 /* Deploy, inside the frame: what AWID is doing above, terminal and dashboard below. */
 .hd-panel-deploy { padding: clamp(14px, 1.8vw, 22px); background: radial-gradient(55% 60% at 100% 0%, rgb(224 122 79 / 0.08), transparent 70%), var(--nx-deep); }
 .hd-panel-deploy .dp { gap: 14px; }
-.hd-panel-deploy .xp-out.dp-out { height: 300px; }
+@media (max-width: 900px) { .hd-panel-deploy .xp-out.dp-out { height: 300px; } }
 .nx .dp-replay { margin-left: auto; color: var(--nx-amber); border-color: rgb(244 185 127 / 0.45); }
 .nx .xp-suggest button.dp-replay:disabled { opacity: 0.7; cursor: default; }
 
@@ -667,7 +689,11 @@ html:has(.nx) { scroll-padding-top: 84px; }
 }
 @media (max-width: 560px) {
   .nx-nav { gap: 14px; }
-  .hero-actions > .nx-button { flex: 1 1 100%; }
+  /* Phones: the two buttons share a row when they fit, and the headline sizes to the width, so the tabs come up sooner. */
+  .hero-actions { gap: 10px; }
+  .hero-actions > .nx-button { flex: 1 1 auto; justify-content: center; padding-inline: 16px; }
+  .nx .hero-title { font-size: clamp(1.9rem, 8.2vw, 2.4rem); }
+  .hero-side { gap: 16px; }
   .dp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dp-step:nth-child(3)::before { display: block; }
   .dp-step:nth-child(2n)::before { display: none; }
@@ -677,4 +703,45 @@ html:has(.nx) { scroll-padding-top: 84px; }
 @media (prefers-reduced-motion: reduce) {
   .hd-panel, .hd-summary, .dp-step.is-active .dp-step-mark { animation: none; }
   .dp-step::before, .dp-step-mark, .nx .hd-tab { transition: none; }
+}
+
+/* Wide screens: the Deploy panel takes exactly the frame's height, like the Tunnel scene, so switching tabs
+   never moves the page. The steps become a rail on the left; the terminal output and the event list absorb
+   the height that is left (the oldest events fade out at the bottom rather than adding a scrollbar). */
+@media (min-width: 1101px) {
+  .hd-panel-deploy:not([hidden]) { position: relative; min-height: 400px; padding: 0; }
+  .hd-panel-deploy > .dp {
+    position: absolute; inset: clamp(12px, 1.8svh, 20px);
+    display: grid; grid-template-columns: minmax(172px, 13.5rem) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px;
+  }
+  .hd-panel-deploy .dp-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; gap: 14px; }
+  .hd-panel-deploy .dp-terminal, .hd-panel-deploy .dp-dash { min-height: 0; }
+  .hd-panel-deploy .xp-out.dp-out { flex: 1 1 0; height: auto; min-height: 0; }
+  .hd-panel-deploy .dp-dash { display: flex; flex-direction: column; overflow: hidden; }
+  .hd-panel-deploy .dp-body { flex: 1; min-height: 0; overflow: hidden; gap: 12px; padding: 16px; }
+  .hd-panel-deploy .dp-events { flex: 1 1 0; min-height: 0; overflow: hidden; mask-image: linear-gradient(180deg, #000 60%, transparent); }
+
+  .hd-panel-deploy .dp-flow { min-height: 0; padding: 16px 16px 14px; }
+  /* The six steps share the rail's height (up to a point), so the line between them reads as one path. */
+  .hd-panel-deploy .dp-steps { flex: 1 1 auto; min-height: 0; max-height: 30rem; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(min-content, 1fr); }
+  .hd-panel-deploy .dp-step { padding: 0 0 8px 26px; }
+  .hd-panel-deploy .dp-step::before { top: 18px; bottom: 2px; left: 5px; right: auto; width: 2px; height: auto; }
+  .hd-panel-deploy .dp-step.is-done::before { background: linear-gradient(180deg, var(--nx-amber), rgb(244 185 127 / 0.5)); }
+  .hd-panel-deploy .dp-step-mark { top: 3px; }
+  .hd-panel-deploy .dp-flow-caption { margin-top: auto; font-size: 0.84rem; line-height: 1.45; }
+}
+/* Narrower desktops: the simulation notice gets its own line under the tabs and summary. */
+@media (min-width: 901px) and (max-width: 1200px) {
+  .hd-bar { grid-template-columns: auto minmax(0, 1fr); row-gap: 6px; }
+  .hd-notice { grid-column: 1 / -1; padding-left: 6px; white-space: normal; }
+}
+/* Short laptop screens: tighter facts, and the first three suggested commands (plus help and Replay);
+   every command still works when typed, and help lists them all. */
+@media (min-width: 1101px) and (max-height: 820px) {
+  .hd-panel-deploy .dp-facts { gap: 8px 14px; padding: 10px 0; }
+  .hd-panel-deploy .xp-suggest button:nth-child(n+4):nth-last-child(n+3) { display: none; }
+  .hd-panel-deploy .dp-step:not(.is-active) .dp-step-detail { display: none; }   /* the step in progress keeps its line */
+}
+@media (min-width: 1101px) and (max-height: 700px) {
+  .hd-panel-deploy .dp-step-detail { display: none; }
 }
