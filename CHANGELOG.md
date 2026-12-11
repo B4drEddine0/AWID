@@ -9,9 +9,10 @@ identified by the Git commit they were built from; the tunnel protocol has its o
 released CLI is **0.2.2**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
 part of any CLI release.
 
-## Next CLI release (not released yet)
+## 0.2.3
 
-Changes merged after 0.2.2 that will ship in the next CLI version. No version number is assigned until it is released.
+Not yet published. This entry is prepared with the release; the date is added when the `v0.2.3` tag is published, and until
+then the latest released CLI stays 0.2.2.
 
 ### Fixed
 
