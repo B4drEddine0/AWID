@@ -44,7 +44,7 @@ The whole platform is in this repository: the gateway and control plane (ASP.NET
 > * **Implemented but off:** custom domains for deployments ([`docs/custom-domains.md`](docs/custom-domains.md)).
 > * **Planned, not started:** deploying images from other registries (Docker Hub, GHCR and others).
 >
-> See [`docs/release-checklist.md`](docs/release-checklist.md). The latest CLI release is **0.2.1**, installed from `https://awid.dev`; see the [changelog](CHANGELOG.md).
+> See [`docs/release-checklist.md`](docs/release-checklist.md). The latest CLI release is **0.2.2**, installed from `https://awid.dev`; see the [changelog](CHANGELOG.md).
 >
 > **Versions.** Each part of AWID has its own version line, and the numbers are not meant to match: the **CLI** (`Awid.Cli/Awid.Cli.csproj`, tags `vX.Y.Z`, [changelog](CHANGELOG.md)); the **AWID Deploy server package** (`deploy-vm/package/VERSION`, tags `deploy-vX.Y.Z`, [notes](docs/deploy-packaging.md)); the **gateway and dashboard**, identified by the Git commit they were built from; and the **tunnel protocol**, an integer (currently 1) that the CLI and the gateway check when a tunnel connects.
 
