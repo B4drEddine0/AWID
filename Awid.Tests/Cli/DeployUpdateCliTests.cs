@@ -784,9 +784,11 @@ public sealed class DeployUpdateCliTests
     public async Task A_timeout_is_a_controlled_error_that_says_the_platform_did_not_answer_and_repeats_nothing(string command)
     {
         await using var rig = await Rig.StartAsync();
-        rig.Gateway.Deploy = _ => new GatewayReply(200, "[]", Delay: TimeSpan.FromSeconds(5));       // far longer than the (shortened) request timeout
+        rig.Gateway.Deploy = _ => new GatewayReply(200, "[]", Delay: TimeSpan.FromSeconds(10));      // far longer than the (shortened) request timeout
 
-        var exit = await rig.RunAsync(ArgsFor(command), Fast() with { RequestTimeout = TimeSpan.FromMilliseconds(300) });
+        // The timeout must cover connecting and sending, or the request can time out before the fake gateway has recorded it, and "asked once" below
+        // then sees nothing (it did on a loaded Windows runner with 300 ms). 2 s is still far below the 10 s the gateway holds the answer.
+        var exit = await rig.RunAsync(ArgsFor(command), Fast() with { RequestTimeout = TimeSpan.FromSeconds(2) });
 
         Assert.Equal(ExitCodes.Error, exit);
         var err = rig.Err.ToString();
