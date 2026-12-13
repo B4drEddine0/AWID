@@ -46,6 +46,15 @@
 		dns cloudflare {$CLOUDFLARE_API_TOKEN}
 	}
 
+	# The apex and www.<domain> are not deployments (both are reserved names: "www" is in TenantNaming.ReservedNames and the apex has no
+	# label at all), so nothing could ever be served there. Send visitors to the AWID website instead of the catch-all 503.
+	@apex {
+		host {$DEPLOY_DOMAIN} www.{$DEPLOY_DOMAIN}
+	}
+	handle @apex {
+		redir {$AWID_WEBSITE_URL:https://awid.dev}{uri} 302
+	}
+
 	# The Deploy API handles its own traffic on deploy.awid.tech. It is a host systemd service (awid-deploy-api.service) listening on the awid-infra bridge gateway,
 	# 172.30.0.1:9090; Caddy (172.30.0.2, fixed in docker-compose.yml) is the ONLY thing the host firewall lets reach that address (deploy-vm/ufw/before.rules.deploy-api.awid).
 	# The Deploy API authenticates every request itself (the Gateway's service token); this route is the only place it is exposed, always behind TLS.

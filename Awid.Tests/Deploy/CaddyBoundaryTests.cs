@@ -113,6 +113,16 @@ public sealed class CaddyBoundaryTests
     }
 
     [Fact]
+    public void The_apex_and_www_redirect_to_the_website_and_can_never_be_a_deployment()
+    {
+        var code = CaddyfileCode;
+        Assert.Matches(@"@apex \{\s+host \{\$DEPLOY_DOMAIN\} www\.\{\$DEPLOY_DOMAIN\}\s+\}", code);
+        Assert.Matches(@"handle @apex \{\s+redir \{\$AWID_WEBSITE_URL:https://awid\.dev\}\{uri\} 302\s+\}", code);
+        Assert.True(code.IndexOf("handle @apex", StringComparison.Ordinal) < code.IndexOf("\thandle {", StringComparison.Ordinal), "the apex redirect must come before the catch-all");
+        Assert.Contains("www", TenantNaming.ReservedNames);   // no tenant can ever own www.<domain>
+    }
+
+    [Fact]
     public void The_health_probe_answers_with_static_content_and_reveals_nothing()
     {
         var health = Regex.Match(CaddyfileCode, @"handle /health \{\s+respond `([^`]+)` 200\s+\}");
