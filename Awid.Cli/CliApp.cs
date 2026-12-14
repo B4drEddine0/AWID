@@ -34,7 +34,7 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
           awid status [--gateway <url>]   Check gateway reachability and login state
           awid config                     Show effective configuration
           awid config set gateway <url>
-          awid version
+          awid version                    Show the CLI version (also: awid --version, awid -v)
           awid update                     Install the newest AWID CLI release (verified, previous version kept)
           awid update --check             Only check whether a newer release is available
           awid update --version <version> Install a specific release
@@ -87,7 +87,7 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
             "logout" => Logout(),
             "status" => await StatusAsync(parsed, cancellationToken),
             "config" => Config(parsed),
-            "version" or "--version" => Version(),
+            "version" or "--version" or "-v" => Version(),
             // Needs no account and no Deploy API: it only reads the public release source.
             "update" => await Update.UpdateCommand.ForThisProcess(output, error, TunnelClientOptions.ClientVersion).RunAsync(parsed, cancellationToken),
             _ => Usage($"Unknown command '{args[0]}'."),
