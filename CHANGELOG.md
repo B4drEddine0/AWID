@@ -11,14 +11,6 @@ part of any CLI release.
 
 ## Unreleased
 
-### CLI (in the next release)
-
-* **`awid -v`** prints the version, exactly like `awid --version` and `awid version`.
-* **`awid.toml` no longer needs `image`.** Without it, `awid deploy push` builds into the platform registry under your own
-  namespace (`<registry>/<your-user-id>/<name>`), which it reads from the registry status it already fetches. A short
-  `image = "other-name"` names only the repository. A full reference is still accepted and checked as before.
-  `awid deploy init` no longer writes the registry host or a `YOUR_REGISTRY` placeholder; `--image` is still written as given.
-
 ### Dashboard
 
 * The **notifications** panel opens beside the sidebar (a sheet under the top bar on phones) instead of inside it, where it
@@ -26,6 +18,19 @@ part of any CLI release.
 * The **registry host and namespace are no longer shown.** The deployment's Configuration shows the image as
   `<name>@sha256:…`; the "Push your image" card shows only the command and the credential state; the create and update
   forms take `<name>@sha256:…` and add the platform's registry and the user's namespace themselves (a full reference still works).
+
+## 0.2.4
+
+Not yet published. This entry is prepared with the release; the date is added when the `v0.2.4` tag is published, and until
+then the latest released CLI stays 0.2.3.
+
+### Added
+
+* **`awid -v`** prints the version, exactly like `awid --version` and `awid version`.
+* **`awid.toml` no longer needs `image`.** Without it, `awid deploy push` builds into the platform registry under your own
+  namespace (`<registry>/<your-user-id>/<name>`), which it reads from the registry status it already fetches. A short
+  `image = "other-name"` names only the repository. A full reference is still accepted and checked as before.
+  `awid deploy init` no longer writes the registry host or a `YOUR_REGISTRY` placeholder; `--image` is still written as given.
 
 ## 0.2.3
 
