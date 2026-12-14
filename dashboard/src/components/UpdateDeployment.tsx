@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { api, type Deployment } from "../api";
-import { describeDeployError, describeLoadError, formFromDeployment, imageRefProblems, validateUpdateForm, type DeploymentFormErrors, type DeploymentFormValues, type DeploymentLimits } from "../deploy";
+import { describeDeployError, describeLoadError, formFromDeployment, expandImageRef, imageRefProblems, registryOf, validateUpdateForm, type DeploymentFormErrors, type DeploymentFormValues, type DeploymentLimits } from "../deploy";
+import { usePlatformRegistry } from "../registry";
 import { DeploymentFields } from "./DeploymentFields";
 import { Card, CommandBlock, ErrorBanner, Loading, useAsync } from "./ui";
 
@@ -22,7 +23,9 @@ export function UpdateDeploymentForm({ deployment, userId, limits, emailVerified
   onUncertainOutcome: () => void;
   onCancel: () => void;
 }) {
-  const initial = formFromDeployment(deployment);
+  const initial = formFromDeployment(deployment, userId);
+  // The host this deployment already uses is the platform's: an update can complete "<name>@sha256:…" even before the registry status has loaded.
+  const registry = usePlatformRegistry() ?? registryOf(deployment.imageRef);
   const envNames = deployment.envVarNames ?? [];
   const [values, setValues] = useState<DeploymentFormValues>(() => initial ?? { name: deployment.name, imageRef: "", port: "8080", memoryMb: "256", cpuCores: "0.25", diskMb: "512", healthCheckPath: "/health", env: "" });
   const [errors, setErrors] = useState<DeploymentFormErrors>({});
@@ -37,7 +40,8 @@ export function UpdateDeploymentForm({ deployment, userId, limits, emailVerified
   };
 
   function checkImage() {
-    const ref = values.imageRef.trim();
+    const ref = expandImageRef(values.imageRef, registry, userId);
+    if (ref.includes("@") && !ref.includes("/")) return;   // "<name>@sha256:…" while the registry is not known yet: checked again on submit
     if (ref) setErrors((current) => ({ ...current, imageRef: imageRefProblems(ref, userId).join(" ") || undefined }));
   }
 
@@ -45,7 +49,7 @@ export function UpdateDeploymentForm({ deployment, userId, limits, emailVerified
     event.preventDefault();
     if (busy || blockedReason) return;
     setFailure(null);
-    const { errors: found, body } = validateUpdateForm(values, userId, limits, { envNames, removeEnv });
+    const { errors: found, body } = validateUpdateForm(values, userId, limits, { envNames, removeEnv }, registry);
     setErrors(found);
     if (!body) {
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
@@ -89,7 +93,7 @@ export function UpdateDeploymentForm({ deployment, userId, limits, emailVerified
 
       <form ref={form} onSubmit={submit} noValidate className="stack">
         <DeploymentFields
-          values={values} errors={errors} limits={limits} userId={userId} set={set} onImageBlur={checkImage}
+          values={values} errors={errors} limits={limits} set={set} onImageBlur={checkImage}
           nameLocked envHint={envHint} envDisabled={removeEnv}
         />
 

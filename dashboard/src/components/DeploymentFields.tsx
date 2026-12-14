@@ -1,6 +1,6 @@
 import type { ChangeEvent } from "react";
 import { imageReferenceFormat, type DeploymentFormErrors, type DeploymentFormValues, type DeploymentLimits } from "../deploy";
-import { CopyButton, Field } from "./ui";
+import { Field } from "./ui";
 
 export type FieldChange = (field: keyof DeploymentFormValues) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
 
@@ -8,11 +8,10 @@ export type FieldChange = (field: keyof DeploymentFormValues) => (event: ChangeE
  * The fields of a deployment's configuration, shared by the create form and the update form so that both look, validate and read the same: name, image reference,
  * port, memory, CPU, disk, health check path and environment variables. The surrounding form owns the values, the errors and the buttons.
  */
-export function DeploymentFields({ values, errors, limits, userId, set, onImageBlur, nameLocked = false, envHint, envDisabled = false }: {
+export function DeploymentFields({ values, errors, limits, set, onImageBlur, nameLocked = false, envHint, envDisabled = false }: {
   values: DeploymentFormValues;
   errors: DeploymentFormErrors;
   limits: DeploymentLimits;
-  userId: string;
   set: FieldChange;
   onImageBlur?: () => void;
   /** The name is fixed (an update): shown, not editable. */
@@ -33,17 +32,13 @@ export function DeploymentFields({ values, errors, limits, userId, set, onImageB
         <input required maxLength={63} autoComplete="off" autoCapitalize="none" spellCheck={false} readOnly={nameLocked} value={values.name} aria-invalid={invalid("name")} onChange={set("name")} />
       </Field>
 
-      <Field label="Image reference" error={errors.imageRef} hint={`The reference 'awid deploy push' printed: ${imageReferenceFormat}`}>
+      <Field label="Image" error={errors.imageRef} hint={`The image 'awid deploy push' built, pinned by its digest: ${imageReferenceFormat}. The registry is added for you.`}>
         <input
           required className="mono" autoComplete="off" autoCapitalize="none" spellCheck={false}
-          placeholder="registry.example.com/…/my-app@sha256:…"
+          placeholder="my-app@sha256:…"
           value={values.imageRef} aria-invalid={invalid("imageRef")} onChange={set("imageRef")} onBlur={onImageBlur}
         />
       </Field>
-      <p className="row small muted">
-        Your namespace in the registry: <code>{userId}</code>
-        <CopyButton value={userId} label="Copy namespace" className="button button-ghost button-small" iconOnly />
-      </p>
 
       <div className="inline-form">
         <Field label="Port" error={errors.port} hint="The port your app listens on.">

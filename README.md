@@ -345,7 +345,7 @@ awid login [--no-browser] | login --token <token> | login --paste
 awid logout
 awid status [--gateway <url>]          gateway health + whether the stored token is still valid
 awid config | config set gateway <url>
-awid version
+awid version | --version | -v
 awid update [--check | --version <version>]   update the CLI itself (verified; see docs/distribution.md, "Updating the CLI")
 awid deploy list | status [<id>] | logs <id> [--tail <n>] | restart [<id>] | stop [<id>] | start [<id>] | delete <id>
 awid deploy create --name <name> --image <registry>.azurecr.io/<your-user-id>/<app>@sha256:<digest>

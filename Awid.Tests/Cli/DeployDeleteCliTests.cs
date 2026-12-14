@@ -213,24 +213,41 @@ public sealed class DeployDeleteCliTests : IDisposable
     }
 
     [Fact]
-    public async Task Init_writes_a_placeholder_the_server_would_reject_so_it_cannot_be_used_by_accident()
+    public async Task An_old_placeholder_image_is_refused_before_anything_is_built()
     {
         var dir = Path.Combine(Path.GetTempPath(), "awid-init-ph-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
         {
+            // What 'awid deploy init' wrote before the image was chosen by the platform.
+            File.WriteAllText(Path.Combine(dir, "awid.toml"), "name = \"my-app\"\nimage = \"YOUR_REGISTRY.azurecr.io/YOUR_USER_ID/my-app\"\n");
             var cmd = new DeployCommand(_out, _err, new CliSettings(_configDir, _ => null), dir);
-            Assert.Equal(ExitCodes.Success, await cmd.RunAsync(CommandLine.Parse(["init", "--name", "my-app"]), CancellationToken.None));
 
-            var toml = File.ReadAllText(Path.Combine(dir, "awid.toml"));
-            Assert.Contains("YOUR_REGISTRY.azurecr.io/YOUR_USER_ID/my-app", toml);
-            Assert.DoesNotContain("ghcr", toml);
-
-            // push refuses it before it builds or pushes anything
             var push = await cmd.RunAsync(CommandLine.Parse(["push"]), CancellationToken.None);
             Assert.Equal(ExitCodes.Usage, push);
             Assert.Contains("placeholder", _err.ToString());
+            Assert.Contains("Remove the 'image' line", _err.ToString());
         }
         finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(null, "my-app", "reg.example.io/ns-1/my-app")]                           // no image: the platform decides everything
+    [InlineData("", "my-app", "reg.example.io/ns-1/my-app")]
+    [InlineData("other-repo", "my-app", "reg.example.io/ns-1/other-repo")]               // a short name: only the last part
+    [InlineData("My-App", "my-app", "reg.example.io/ns-1/my-app")]                       // registries only take lower case
+    [InlineData("reg.example.io/ns-1/kept", "my-app", "reg.example.io/ns-1/kept")]       // a full reference is used as it is (preflight checks it)
+    public void The_push_image_comes_from_the_platform_registry_unless_awid_toml_gives_a_full_one(string? configured, string name, string expected)
+    {
+        var status = new RegistryStatus("reg.example.io", "ns-1", 60, "full", false, null, 10, 0);
+        Assert.Equal(expected, DeployCommand.ResolvePushImage(configured, name, status));
+    }
+
+    [Fact]
+    public void Without_a_platform_registry_a_push_needs_a_full_image()
+    {
+        Assert.Null(DeployCommand.ResolvePushImage(null, "my-app", null));
+        Assert.Null(DeployCommand.ResolvePushImage("my-app", "my-app", null));
+        Assert.Equal("ghcr.io/me/app", DeployCommand.ResolvePushImage("ghcr.io/me/app", "my-app", null));
     }
 }

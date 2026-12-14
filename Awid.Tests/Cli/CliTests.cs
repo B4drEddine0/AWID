@@ -126,6 +126,21 @@ public sealed class CliAppTests : IDisposable
         Assert.Equal(ExitCodes.Success, await RunAsync("--help"));
     }
 
+    [Theory]
+    [InlineData("--version")]
+    [InlineData("-v")]
+    public async Task Version_flags_print_exactly_what_the_version_command_prints(string flag)
+    {
+        Assert.Equal(ExitCodes.Success, await RunAsync("version"));
+        var expected = _out.ToString();
+        _out.GetStringBuilder().Clear();
+
+        Assert.Equal(ExitCodes.Success, await RunAsync(flag));
+        Assert.Equal(expected, _out.ToString());
+        Assert.StartsWith($"awid {TunnelClientOptions.ClientVersion} ", expected);
+        Assert.Equal("", _err.ToString());
+    }
+
     [Fact]
     public async Task Version_prints_protocol()
     {

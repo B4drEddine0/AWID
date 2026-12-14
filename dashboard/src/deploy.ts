@@ -76,7 +76,32 @@ const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const hostPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[0-9]{1,5})?$/i;
 const ipv4Pattern = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
-export const imageReferenceFormat = "<registry>/<your-user-id>/<name>@sha256:<64 hex digits>";
+export const imageReferenceFormat = "<name>@sha256:<64 hex digits>";
+
+/**
+ * The image as a person writes and reads it: `<name>@sha256:…`. The platform's registry host and the user's namespace are internal details the dashboard never shows; they are
+ * added by {@link expandImageRef} before a request is sent. A full reference (a CLI that printed one, an image outside the user's namespace) is left as it is.
+ */
+export function shortImageRef(imageRef: string, ownerId: string): string {
+  const parts = imageRef.split("/");
+  if (parts.length >= 3 && parts[0].includes(".") && ownerId && parts[1] === ownerId) return parts.slice(2).join("/");
+  return imageRef;
+}
+
+/** `<name>@sha256:…` → `<registry>/<owner>/<name>@sha256:…`, the reference the server checks. Anything with a `/` already, or without a known registry, is returned unchanged. */
+export function expandImageRef(input: string, registry: string | null | undefined, ownerId: string): string {
+  const value = input.trim();
+  const at = value.indexOf("@");
+  const name = at < 0 ? value : value.slice(0, at);
+  if (!value || name.includes("/") || !registry || !ownerId) return value;
+  return `${registry}/${ownerId}/${value}`;
+}
+
+/** The registry host of a full image reference (the first component when it looks like a host), or null. Lets an update keep the host its deployment already uses. */
+export function registryOf(imageRef: string | null | undefined): string | null {
+  const first = imageRef?.split("/")[0];
+  return first && first.includes(".") && imageRef!.includes("/") ? first : null;
+}
 
 /**
  * Everything wrong with an image reference under the platform's image policy; empty when it is acceptable. The policy:
@@ -99,7 +124,7 @@ export function imageRefProblems(imageRef: string, ownerId: string): string[] {
 
   const slash = name.indexOf("/");
   if (slash <= 0) {
-    problems.push("Image reference must start with the registry host, as printed by 'awid deploy push'.");
+    problems.push("The platform's registry could not be determined, so the image cannot be completed. Reload the page and try again.");
     return problems;
   }
 
@@ -189,15 +214,18 @@ function wholeNumber(text: string): number | null {
   return text.trim() !== "" && Number.isInteger(n) ? n : null;
 }
 
-/** Checks the form. `body` is set only when there is nothing to correct. */
-export function validateDeploymentForm(values: DeploymentFormValues, ownerId: string, limits: DeploymentLimits): { errors: DeploymentFormErrors; body?: CreateDeployment } {
+/**
+ * Checks the form. `body` is set only when there is nothing to correct. `registry` is the platform's registry host (from the registry status, never shown): an image entered as
+ * `<name>@sha256:…` is completed with it and the owner's namespace.
+ */
+export function validateDeploymentForm(values: DeploymentFormValues, ownerId: string, limits: DeploymentLimits, registry?: string | null): { errors: DeploymentFormErrors; body?: CreateDeployment } {
   const errors: DeploymentFormErrors = {};
 
   const name = values.name.trim();
   const nameProblem = deploymentNameProblem(name);
   if (nameProblem) errors.name = nameProblem;
 
-  const imageRef = values.imageRef.trim();
+  const imageRef = expandImageRef(values.imageRef, registry, ownerId);
   const imageProblems = imageRefProblems(imageRef, ownerId);
   if (imageProblems.length > 0) errors.imageRef = imageProblems.join(" ");
 
@@ -238,10 +266,10 @@ export function validateDeploymentForm(values: DeploymentFormValues, ownerId: st
  * then not offered, because an update replaces the WHOLE configuration and defaults would silently reset it. The environment variables start empty: their values
  * are secrets the platform never sends back.
  */
-export function formFromDeployment(d: Deployment): DeploymentFormValues | null {
+export function formFromDeployment(d: Deployment, ownerId = ""): DeploymentFormValues | null {
   if (!d.imageRef || typeof d.port !== "number" || typeof d.memoryMb !== "number" || typeof d.cpuCores !== "number" || typeof d.diskMb !== "number" || !d.healthCheckPath) return null;
   return {
-    name: d.name, imageRef: d.imageRef, port: String(d.port), memoryMb: String(d.memoryMb), cpuCores: String(d.cpuCores), diskMb: String(d.diskMb),
+    name: d.name, imageRef: shortImageRef(d.imageRef, ownerId), port: String(d.port), memoryMb: String(d.memoryMb), cpuCores: String(d.cpuCores), diskMb: String(d.diskMb),
     healthCheckPath: d.healthCheckPath, env: "",
   };
 }
@@ -251,8 +279,8 @@ export function formFromDeployment(d: Deployment): DeploymentFormValues | null {
  * an EMPTY box keeps the variables the deployment has (the request leaves `envVars` out); variables entered in the box are the deployment's complete new set and replace them all;
  * and "remove all" is the one way to clear them (an empty object). Entering variables AND choosing to remove them is a contradiction and is refused.
  */
-export function validateUpdateForm(values: DeploymentFormValues, ownerId: string, limits: DeploymentLimits, current: { envNames: readonly string[]; removeEnv: boolean }): { errors: DeploymentFormErrors; body?: CreateDeployment } {
-  const result = validateDeploymentForm(values, ownerId, limits);
+export function validateUpdateForm(values: DeploymentFormValues, ownerId: string, limits: DeploymentLimits, current: { envNames: readonly string[]; removeEnv: boolean }, registry?: string | null): { errors: DeploymentFormErrors; body?: CreateDeployment } {
+  const result = validateDeploymentForm(values, ownerId, limits, registry);
   const errors = { ...result.errors };
   const entered = parseEnv(values.env);
   const count = Object.keys(entered.vars).length;

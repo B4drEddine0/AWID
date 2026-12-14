@@ -1,11 +1,12 @@
-import { activeCredentialOf, credentialSummary, imageExample, imagePath } from "../registry";
+import { activeCredentialOf, credentialSummary } from "../registry";
 import type { RegistryStatus } from "../api";
-import { Breakable, Card, CommandBlock, CopyButton, WarningBanner } from "./ui";
+import { Card, CommandBlock, WarningBanner } from "./ui";
 
 /**
  * Where this account's images go and what state its push credential is in. READ-ONLY, by design: it never requests a credential, never shows one, and has no control to revoke
  * one. Pushing, issuing and revoking are done with the AWID CLI, where the credential lives for the length of one push and is then destroyed; a dashboard that could display
- * or hand out a registry password would defeat that. What it offers is the facts a person needs (host, namespace, the shape of an image reference) and the two commands.
+ * or hand out a registry password would defeat that. Nor does it show the registry's host or the account's namespace: they are platform details that 'awid deploy push' fills in
+ * by itself, so there is nothing here to copy or configure.
  */
 export function RegistryCard({ status, now = new Date() }: { status: RegistryStatus; now?: Date }) {
   const summary = credentialSummary(status, now);
@@ -20,21 +21,14 @@ export function RegistryCard({ status, now = new Date() }: { status: RegistrySta
         </WarningBanner>
       )}
       <p className="section-note">
-        Deployments run images from the AWID registry. Push yours to your own namespace with the AWID CLI. For each push the platform issues a short-lived credential
-        (about {status.credentialLifetimeMinutes} minutes) and revokes it when the push is done. This page only shows where your images go; it never issues, shows or revokes a credential.
+        From your project folder, one command builds your image, uploads it to your space in the AWID registry and deploys it. There is nothing to configure: the registry and
+        your namespace are chosen for you. Each push gets a short-lived credential (about {status.credentialLifetimeMinutes} minutes) that is revoked when the push is done;
+        this page never issues, shows or revokes one.
       </p>
 
       <CommandBlock command="awid deploy push" />
 
       <dl className="details">
-        <dt>Registry</dt>
-        <dd><Breakable text={status.registry} /> <CopyButton value={status.registry} label="Copy registry host" className="button button-ghost button-small" iconOnly /></dd>
-        <dt>Your namespace</dt>
-        <dd><Breakable text={status.namespace} /> <CopyButton value={status.namespace} label="Copy namespace" className="button button-ghost button-small" iconOnly /></dd>
-        <dt>Image path</dt>
-        <dd><Breakable text={imagePath(status)} /></dd>
-        <dt>Pinned reference</dt>
-        <dd><Breakable text={imageExample(status)} /> <span className="small muted">— what <code>awid deploy push</code> prints</span></dd>
         <dt>Push credential</dt>
         <dd>
           <span className={`badge badge-${summary.tone}`}><span className="badge-dot" aria-hidden="true" /> {summary.label}</span>

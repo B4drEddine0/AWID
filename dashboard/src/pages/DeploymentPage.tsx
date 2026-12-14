@@ -9,7 +9,7 @@ import { LifecycleCard } from "../components/Lifecycle";
 import { Timeline } from "../components/Timeline";
 import { UpdateSection } from "../components/UpdateDeployment";
 import { Breakable, Card, ConfirmButton, DeploymentAddress, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, RefreshWarning, SuccessBanner, useAsync, usePolling, WarningBanner } from "../components/ui";
-import { describeDeployError, describeLoadError, displayStatus, failureHelp, isStopped, pollInterval, resolveUnconfirmedUpdate, resourcesText, statusInfo } from "../deploy";
+import { describeDeployError, describeLoadError, displayStatus, failureHelp, isStopped, pollInterval, resolveUnconfirmedUpdate, resourcesText, shortImageRef, statusInfo } from "../deploy";
 import { formatDate, formatRelative } from "../format";
 
 const tailChoices = [100, 500, 1000, 5000];
@@ -300,7 +300,7 @@ export function DeploymentPage() {
       {(deployment.imageRef || resources) && (
         <Card title={updating ? "Configuration being applied" : "Configuration"}>
           <dl className="details">
-            {deployment.imageRef && (<><dt>Image</dt><dd><Breakable text={deployment.imageRef} /></dd></>)}
+            {deployment.imageRef && (<><dt>Image</dt><dd><Breakable text={shortImageRef(deployment.imageRef, user?.id ?? "")} /></dd></>)}
             {resources && (<><dt>Resources</dt><dd>{resources}</dd></>)}
             {typeof deployment.port === "number" && (<><dt>Port</dt><dd>{deployment.port}</dd></>)}
             {deployment.healthCheckPath && (<><dt>Health check</dt><dd><code>{deployment.healthCheckPath}</code></dd></>)}
