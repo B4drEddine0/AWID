@@ -14,7 +14,7 @@ public sealed class AwidToml
     public string? Name { get; set; }
 
     /// <summary>
-    /// Image repository without tag or digest: <c>&lt;registry&gt;.azurecr.io/&lt;your-user-id&gt;/my-app</c> (the platform registry, your own user ID as the namespace).
+    /// Image repository without tag or digest. Optional: without it (or with a short name such as <c>my-app</c>) <c>awid deploy push</c> uses the platform registry and the user's own namespace.
     /// <c>push</c> appends the digest after building/pushing.
     /// </summary>
     public string? Image { get; set; }
@@ -88,14 +88,14 @@ public sealed class AwidToml
     // ---- Template ---------------------------------------------------------------------
 
     /// <summary>Returns a starter template with the given name and image, with all defaults commented in.</summary>
-    public static string Template(string name, string image) => $"""
+    public static string Template(string name, string? image) => $"""
         # awid.toml — AWID Deploy project configuration
         # Run 'awid deploy push' to build, push, and deploy. The first push creates the deployment named
         # below; later pushes update that same deployment (same id and URL). The name cannot be changed.
         # Run 'awid deploy --help' for all subcommands.
 
         name   = "{name}"
-        image  = "{image}"
+        {(image is null ? "# image: not needed. 'awid deploy push' builds into your own namespace in the AWID registry." : $"image  = \"{image}\"")}
         port   = 8080
         memory = 256
         cpu    = 0.25
@@ -111,7 +111,7 @@ public sealed class AwidToml
     /// <summary>What <c>awid deploy init</c> knows about a project when it writes <c>awid.toml</c>.</summary>
     public sealed record GeneratedSettings(
         string Name,
-        string Image,
+        string? Image,
         int Port = 8080,
         int MemoryMb = 256,
         double CpuCores = 0.25,
@@ -135,7 +135,9 @@ public sealed class AwidToml
         if (settings.DetectedAs is not null) lines.Add($"# Detected: {settings.DetectedAs}");
         lines.Add("");
         lines.Add($"name   = \"{Escape(settings.Name)}\"");
-        lines.Add($"image  = \"{Escape(settings.Image)}\"");
+        lines.Add(settings.Image is null
+            ? "# image: not needed. 'awid deploy push' builds into your own namespace in the AWID registry."
+            : $"image  = \"{Escape(settings.Image)}\"");
         if (settings.Dockerfile is not null) lines.Add($"dockerfile = \"{Escape(settings.Dockerfile)}\"");
         lines.Add($"port   = {settings.Port}                 # the port the container listens on (the generated Dockerfile sets it)");
         lines.Add($"memory = {settings.MemoryMb}                # MB; the platform maximum is 512");

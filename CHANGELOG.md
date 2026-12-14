@@ -9,6 +9,24 @@ identified by the Git commit they were built from; the tunnel protocol has its o
 released CLI is **0.2.3**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
 part of any CLI release.
 
+## Unreleased
+
+### CLI (in the next release)
+
+* **`awid -v`** prints the version, exactly like `awid --version` and `awid version`.
+* **`awid.toml` no longer needs `image`.** Without it, `awid deploy push` builds into the platform registry under your own
+  namespace (`<registry>/<your-user-id>/<name>`), which it reads from the registry status it already fetches. A short
+  `image = "other-name"` names only the repository. A full reference is still accepted and checked as before.
+  `awid deploy init` no longer writes the registry host or a `YOUR_REGISTRY` placeholder; `--image` is still written as given.
+
+### Dashboard
+
+* The **notifications** panel opens beside the sidebar (a sheet under the top bar on phones) instead of inside it, where it
+  was clipped and took the sidebar's colours. It has a heading, a close button and an empty state, and marks what is new.
+* The **registry host and namespace are no longer shown.** The deployment's Configuration shows the image as
+  `<name>@sha256:…`; the "Push your image" card shows only the command and the credential state; the create and update
+  forms take `<name>@sha256:…` and add the platform's registry and the user's namespace themselves (a full reference still works).
+
 ## 0.2.3
 
 Released 2026-12-11 (tag `v0.2.3`, commit `6e182c0`), published to `https://awid.dev` by hand from the files of the GitHub

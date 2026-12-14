@@ -94,12 +94,12 @@ public sealed partial class DeployCommand
 
         if (tomlExists) return Regenerate(chosen, generator, outcome);
 
-        var image = await ResolveImageAsync(command, name, ct);
+        var image = ExplicitImage(command);
         var dockerfileFacts = outcome.ExistingDockerfile is { } existing ? ReadDockerfileFacts(Path.Combine(cwd, existing)) : null;
         var port = dockerfileFacts is { ExposedPorts.Count: > 0 } ? dockerfileFacts.ExposedPorts[0] : generator.Port;
         var buildArgs = generator.PublicBuildVariables.ToDictionary(v => v, _ => "", StringComparer.Ordinal);
 
-        var settings = new AwidToml.GeneratedSettings(name, image.Reference, port, generator.MemoryMb, generator.CpuCores, generator.HealthPath,
+        var settings = new AwidToml.GeneratedSettings(name, image, port, generator.MemoryMb, generator.CpuCores, generator.HealthPath,
             outcome.ExistingDockerfile is { } df && !string.Equals(df, DockerfileName, StringComparison.Ordinal) ? df : null,
             buildArgs, chosen.Label);
         var tomlText = AwidToml.Template(settings);
@@ -136,11 +136,10 @@ public sealed partial class DeployCommand
         output.WriteLine($"Created {string.Join(", ", created)}");
         output.WriteLine();
         output.WriteLine($"  name  = \"{name}\"");
-        output.WriteLine($"  image = \"{image.Reference}\"");
+        output.WriteLine($"  image = \"{image}\"");
         output.WriteLine($"  port  = {port}");
         output.WriteLine();
         PrintExplanations(generator, dockerfileFacts, outcome);
-        if (image.Note is not null) output.WriteLine(image.Note);
         PrintRequiredVariables(cwd, generator);
         output.WriteLine("The files are yours: review and edit them. AWID never overwrites them.");
         output.WriteLine();
@@ -193,57 +192,26 @@ public sealed partial class DeployCommand
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    /// <summary>The image this deployment's images go to. An explicit <c>--image</c> is used as it is; otherwise the platform is asked (quietly: init works without a login) for the registry and the user's namespace.</summary>
-    private async Task<(string Reference, string? Note)> ResolveImageAsync(CommandLine command, string name, CancellationToken ct)
-    {
-        // Upper case on purpose: the server only accepts lower-case repositories, so a placeholder that was never edited is rejected, not pushed somewhere by accident.
-        var placeholder = $"YOUR_REGISTRY.azurecr.io/YOUR_USER_ID/{name}";
-        if (command.Get("image") is { } given) return (given, null);
-
-        try
-        {
-            using var http = BuildQuietHttp(command);
-            if (http is not null)
-            {
-                var info = await new DeployApiClient(http).GetRegistryInfoAsync(ct);
-                if (info?.ImagePrefix is { Length: > 0 } prefix) return ($"{prefix}/{name}".ToLowerInvariant(), null);
-            }
-        }
-        catch (Exception ex) when (ex is DeployException or HttpRequestException or System.Text.Json.JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
-        {
-            // Not an error: the placeholder below says what to do.
-        }
-
-        return (placeholder, "The image in awid.toml is a placeholder: run 'awid login' and 'awid deploy init' again, or replace YOUR_REGISTRY and YOUR_USER_ID with your registry and user id ('awid deploy registry status').");
-    }
-
-    /// <summary>An HttpClient for one quick, optional lookup: null (and no message) when there is no gateway or no login, because this call is never required.</summary>
-    private HttpClient? BuildQuietHttp(CommandLine command)
-    {
-        var (gatewayText, _) = settings.ResolveGateway(command.Get("gateway"));
-        if (!Uri.TryCreate(gatewayText, UriKind.Absolute, out var gatewayUri)) return null;
-        var (token, _) = settings.ResolveToken(command.Get("token"));
-        if (token is null) return null;
-
-        var http = new HttpClient { BaseAddress = new Uri(gatewayUri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(10) };
-        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        return http;
-    }
+    /// <summary>
+    /// The 'image' line of awid.toml: only an explicit <c>--image</c>. Without one, awid.toml has no 'image' and <c>awid deploy push</c> uses the platform registry and the user's own
+    /// namespace by itself, so the file never needs (or shows) the registry's host name.
+    /// </summary>
+    private static string? ExplicitImage(CommandLine command) => command.Get("image") is { Length: > 0 } given ? given : null;
 
     /// <summary>awid.toml only (what init always wrote): for a folder AWID has no generator for, or when asked with <c>--toml-only</c>.</summary>
     private async Task<int> WriteTomlOnlyAsync(CommandLine command, string name, string tomlPath, DetectionOutcome? outcome, IReadOnlyList<string> notes, CancellationToken ct)
     {
-        var image = await ResolveImageAsync(command, name, ct);
+        var image = ExplicitImage(command);
         var dockerfileFacts = outcome?.ExistingDockerfile is { } existing ? ReadDockerfileFacts(Path.Combine(Cwd, existing)) : null;
         string text;
         if (outcome?.Chosen is null && dockerfileFacts is null)
         {
-            text = AwidToml.Template(name, image.Reference);   // exactly what 'awid deploy init' wrote before it recognised projects
+            text = AwidToml.Template(name, image);   // exactly what 'awid deploy init' wrote before it recognised projects
         }
         else
         {
             var port = dockerfileFacts is { ExposedPorts.Count: > 0 } ? dockerfileFacts.ExposedPorts[0] : 8080;
-            text = AwidToml.Template(new AwidToml.GeneratedSettings(name, image.Reference, port, Dockerfile: outcome?.ExistingDockerfile is { } d && !string.Equals(d, DockerfileName, StringComparison.Ordinal) ? d : null, DetectedAs: outcome?.Chosen?.Label));
+            text = AwidToml.Template(new AwidToml.GeneratedSettings(name, image, port, Dockerfile: outcome?.ExistingDockerfile is { } d && !string.Equals(d, DockerfileName, StringComparison.Ordinal) ? d : null, DetectedAs: outcome?.Chosen?.Label));
         }
 
         if (command.Has("print"))
@@ -262,12 +230,11 @@ public sealed partial class DeployCommand
         output.WriteLine($"Created {AwidToml.FileName}");
         output.WriteLine();
         output.WriteLine($"  name  = \"{name}\"");
-        output.WriteLine($"  image = \"{image.Reference}\"");
+        output.WriteLine($"  image = \"{image}\"");
         output.WriteLine();
         foreach (var note in notes) output.WriteLine(note);
         if (dockerfileFacts is not null && outcome?.ExistingDockerfile is { } df) ReportDockerfile(df, dockerfileFacts);
         else if (outcome is not null && !command.Has("toml-only")) output.WriteLine("No Dockerfile was generated and there is none in this folder: add one before 'awid deploy push'.");
-        if (image.Note is not null) output.WriteLine(image.Note);
         output.WriteLine("Edit awid.toml to configure your deployment, then run:");
         output.WriteLine("  awid deploy push    # build, push, and deploy (the first push creates it; later pushes update it in place)");
         output.WriteLine("  awid deploy status  # the deployment named in awid.toml");

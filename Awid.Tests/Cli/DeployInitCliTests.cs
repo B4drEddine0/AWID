@@ -416,64 +416,36 @@ public sealed class DeployInitCliTests : IDisposable
         Assert.False(Has("awid.toml"));
     }
 
-    // ---- the image: asked of the platform, quietly -------------------------------------------------------------------------------------------------------
+    // ---- the image: decided by the platform at push time, never written by init -----------------------------------------------------------------------------
 
     [Fact]
-    public async Task Without_an_image_option_and_without_a_login_the_placeholder_is_written_and_explained()
+    public async Task Without_an_image_option_init_writes_no_image_and_no_registry_host()
     {
         Next();
 
         var exit = await InitAsync(["--name", "my-app"]);
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Contains("YOUR_REGISTRY.azurecr.io/YOUR_USER_ID/my-app", Read("awid.toml"));
-        Assert.Contains("placeholder", _out.ToString());
+        var toml = Read("awid.toml");
+        Assert.Null(AwidToml.TryLoad(_dir)!.Image);
+        Assert.DoesNotContain("azurecr", toml);
+        Assert.DoesNotContain("YOUR_", toml);
+        Assert.Contains("# image: not needed", toml);
         Assert.DoesNotContain("Not logged in", Everything);      // init never needs a login
     }
 
     [Fact]
-    public async Task When_logged_in_the_image_is_the_registry_and_the_users_own_namespace()
+    public async Task Logged_in_init_does_not_ask_the_platform_for_the_registry_either()
     {
         Next();
         var timeline = new Timeline();
         await using var gateway = await FakeGateway.StartAsync(timeline);
-        gateway.DeployRegistry = () => new GatewayReply(200, JsonSerializer.Serialize(new { registry = "awiddeploy.azurecr.io", userId = "AAAA-1111", imagePrefix = "awiddeploy.azurecr.io/22222222-2222-2222-2222-222222222222" }));
 
         var exit = await Command(token: true).RunAsync(CommandLine.Parse(["init", "--name", "my-app", "--gateway", gateway.BaseUri.ToString()]), CancellationToken.None);
 
         Assert.True(exit == ExitCodes.Success, Everything);
-        Assert.Equal("awiddeploy.azurecr.io/22222222-2222-2222-2222-222222222222/my-app", AwidToml.TryLoad(_dir)!.Image);
-        Assert.DoesNotContain("placeholder", _out.ToString());
-        Assert.Equal("Bearer test-token", gateway.Requests.Single(r => r.Path == "/api/deploy/registry").Authorization);
-    }
-
-    [Theory]
-    [InlineData(404)]
-    [InlineData(500)]
-    [InlineData(401)]
-    [InlineData(200)]    // not JSON
-    public async Task A_platform_that_does_not_answer_properly_gives_the_placeholder_not_an_error(int status)
-    {
-        Next();
-        var timeline = new Timeline();
-        await using var gateway = await FakeGateway.StartAsync(timeline);
-        gateway.DeployRegistry = () => new GatewayReply(status, status == 200 ? "this is not json" : "{}");
-
-        var exit = await Command(token: true).RunAsync(CommandLine.Parse(["init", "--name", "my-app", "--gateway", gateway.BaseUri.ToString()]), CancellationToken.None);
-
-        Assert.Equal(ExitCodes.Success, exit);
-        Assert.Contains("YOUR_REGISTRY", AwidToml.TryLoad(_dir)!.Image);
-    }
-
-    [Fact]
-    public async Task An_unreachable_platform_gives_the_placeholder_too()
-    {
-        Next();
-
-        var exit = await Command(token: true).RunAsync(CommandLine.Parse(["init", "--name", "my-app", "--gateway", "http://127.0.0.1:1"]), CancellationToken.None);
-
-        Assert.Equal(ExitCodes.Success, exit);
-        Assert.Contains("YOUR_REGISTRY", AwidToml.TryLoad(_dir)!.Image);
+        Assert.Null(AwidToml.TryLoad(_dir)!.Image);
+        Assert.Empty(gateway.Requests);
     }
 
     [Fact]

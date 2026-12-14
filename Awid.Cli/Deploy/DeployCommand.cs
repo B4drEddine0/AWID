@@ -918,11 +918,8 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         if (toml.Name.Length is < 3 or > 63 || !toml.Name.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-'))
             return Usage("awid.toml 'name' must be 3-63 characters of a-z, 0-9 and '-' (it is the deployment's name and cannot be changed later).");
 
-        if (string.IsNullOrEmpty(toml.Image))
-            return Usage("awid.toml is missing 'image'. Add: image = \"myregistry.azurecr.io/<your-user-id>/your-app\"");
-
-        if (toml.Image.Contains("YOUR_", StringComparison.Ordinal))
-            return Usage("awid.toml still has the placeholder image. Set image = \"<registry>.azurecr.io/<your-user-id>/<name>\" (the platform registry, your own user ID).");
+        if (toml.Image is { } placeholderImage && placeholderImage.Contains("YOUR_", StringComparison.Ordinal))
+            return Usage("awid.toml still has the placeholder image. Remove the 'image' line: the push then uses your namespace in the platform registry by itself.");
 
         var tag = command.Get("tag") ?? "latest";
         var noCache = command.Has("no-cache");
@@ -932,8 +929,6 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             error.WriteLine(buildProblem);
             return ExitCodes.Error;
         }
-
-        var imageWithTag = $"{toml.Image}:{tag}";
 
         // Build SECRETS (a private package registry token, say): never a build argument, never in the image or its history. BuildKit reads each from THIS shell's environment while it builds.
         var buildSecrets = toml.BuildSecrets.Concat(command.GetAll("build-secret")).Distinct(StringComparer.Ordinal).ToList();
@@ -981,11 +976,21 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             return ExitCodes.Error;
         }
 
-        if (registryStatus is not null && PreflightProblem(toml.Image, registryStatus) is { } problem)
+        // The image the push goes to. Normally the platform decides it: no 'image' in awid.toml (or only a short name) means <registry>/<your namespace>/<name>.
+        var image = ResolvePushImage(toml.Image, toml.Name, registryStatus);
+        if (image is null)
+        {
+            error.WriteLine("awid.toml has no 'image', and this platform has no AWID registry to choose one. Set image = \"<registry>/<repository>\" in awid.toml.");
+            return ExitCodes.Error;
+        }
+
+        if (registryStatus is not null && PreflightProblem(image, registryStatus) is { } problem)
         {
             error.WriteLine(problem);
             return ExitCodes.Error;
         }
+
+        var imageWithTag = $"{image}:{tag}";
 
         // ---- preflight: which deployment is this push for? (Before the build: an ambiguous name or a rejected token should not cost a build.) -------
         var client = BuildClient(command);
@@ -1053,7 +1058,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
             output.WriteLine("Resolving image digest...");
             var legacyInspect = await _docker.RunAsync(["inspect", "--format", "{{json .RepoDigests}}", imageWithTag], DockerEnvironment.Inherit, null, error, null, ct);
-            var selected = legacyInspect.ExitCode == 0 ? RegistryPusher.SelectDigest(legacyInspect.Stdout, toml.Image) : null;
+            var selected = legacyInspect.ExitCode == 0 ? RegistryPusher.SelectDigest(legacyInspect.Stdout, image) : null;
             if (selected is null)
             {
                 error.WriteLine("Could not determine a valid image digest after push.");
@@ -1066,7 +1071,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         else
         {
             var pusher = new RegistryPusher(_docker, registryClient, new DockerEndpointResolver(_docker, _environment), output, error, temporaryRoot);
-            var pushed = await pusher.PushAsync(toml.Image, imageWithTag, ct);
+            var pushed = await pusher.PushAsync(image, imageWithTag, ct);
             if (pushed is null) return ExitCodes.Error;
             imageRef = pushed;
         }
@@ -1387,6 +1392,19 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
     }
 
     /// <summary>Why a push would fail after the build, found before it: no access, a paused registry, or an image outside the user's own namespace. Null when none applies.</summary>
+    /// <summary>
+    /// The repository a push goes to. With the platform registry (the normal case) awid.toml needs no 'image' at all: it is <c>&lt;registry&gt;/&lt;namespace&gt;/&lt;name&gt;</c>, and a short
+    /// 'image' without a slash ("my-app") names only the last part. A full reference is used as it is (and checked by <see cref="PreflightProblem"/>). Null: nothing to go on.
+    /// </summary>
+    public static string? ResolvePushImage(string? configured, string name, RegistryStatus? status)
+    {
+        var value = configured?.Trim();
+        if (!string.IsNullOrEmpty(value) && value.Contains('/')) return value;
+        if (status is null || string.IsNullOrEmpty(status.Registry) || string.IsNullOrEmpty(status.Namespace)) return null;
+        var repository = string.IsNullOrEmpty(value) ? name : value;
+        return $"{status.Registry}/{status.Namespace}/{repository}".ToLowerInvariant();
+    }
+
     private string? PreflightProblem(string image, RegistryStatus status)
     {
         // AWID Deploy needs an active Starter, Pro or Business plan: say so before anything is built.

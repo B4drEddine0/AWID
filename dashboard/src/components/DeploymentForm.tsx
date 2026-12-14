@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { api, type Deployment } from "../api";
-import { defaultFormValues, describeDeployError, imageRefProblems, validateDeploymentForm, type DeploymentFormErrors, type DeploymentFormValues, type DeploymentLimits } from "../deploy";
+import { defaultFormValues, describeDeployError, expandImageRef, imageRefProblems, validateDeploymentForm, type DeploymentFormErrors, type DeploymentFormValues, type DeploymentLimits } from "../deploy";
+import { usePlatformRegistry } from "../registry";
 import { DeploymentFields } from "./DeploymentFields";
 import { CommandBlock, ErrorBanner } from "./ui";
 
@@ -21,6 +22,7 @@ export function DeploymentForm({ userId, limits, emailVerified, atLimit, limitMe
   onUncertainOutcome?: () => void;
 }) {
   const [values, setValues] = useState<DeploymentFormValues>(() => defaultFormValues(limits));
+  const registry = usePlatformRegistry();
   const [errors, setErrors] = useState<DeploymentFormErrors>({});
   const [failure, setFailure] = useState<{ message: string; problems: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,14 +34,15 @@ export function DeploymentForm({ userId, limits, emailVerified, atLimit, limitMe
   };
 
   function checkImage() {
-    const ref = values.imageRef.trim();
+    const ref = expandImageRef(values.imageRef, registry, userId);
+    if (ref.includes("@") && !ref.includes("/")) return;   // "<name>@sha256:…" while the registry is not known yet: checked again on submit
     if (ref) setErrors((current) => ({ ...current, imageRef: imageRefProblems(ref, userId).join(" ") || undefined }));
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setFailure(null);
-    const { errors: found, body } = validateDeploymentForm(values, userId, limits);
+    const { errors: found, body } = validateDeploymentForm(values, userId, limits, registry);
     setErrors(found);
     if (!body) {
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
@@ -79,7 +82,7 @@ export function DeploymentForm({ userId, limits, emailVerified, atLimit, limitMe
       )}
 
       <form ref={form} onSubmit={submit} noValidate className="stack">
-        <DeploymentFields values={values} errors={errors} limits={limits} userId={userId} set={set} onImageBlur={checkImage} />
+        <DeploymentFields values={values} errors={errors} limits={limits} set={set} onImageBlur={checkImage} />
 
         <div className="row">
           <button className="button button-primary" disabled={busy || !emailVerified || atLimit}>{busy ? "Creating…" : "Create deployment"}</button>

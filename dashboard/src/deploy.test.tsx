@@ -11,6 +11,7 @@ import {
   type DeploymentFormValues,
 } from "./deploy";
 import { auditLabel } from "./format";
+import { resetPlatformRegistryForTests } from "./registry";
 
 afterEach(() => {
   cleanup();
@@ -495,14 +496,15 @@ describe("Deploy page", () => {
     expect(screen.getByRole("button", { name: "Create deployment" })).toBeTruthy();
   });
 
-  it("explains that an image must be pushed with the AWID CLI first, and shows the user's namespace", async () => {
+  it("explains that an image must be pushed with the AWID CLI first, without showing the registry or the user's namespace", async () => {
     gateway(base());
     renderDeploy("/dashboard/deploy");
     expect(await screen.findByText("Push your image first.", {}, slow)).toBeTruthy();
     expect(screen.getByText("A deployment runs an image that is already in the AWID registry.", { exact: false })).toBeTruthy();
     const form = screen.getByRole("button", { name: "Create deployment" }).closest("section")!;
     expect(within(form).getAllByText("awid deploy push", { exact: false }).length).toBeGreaterThan(0);
-    expect(within(form).getByText(USER_ID)).toBeTruthy();
+    expect(within(form).queryByText(USER_ID)).toBeNull();
+    expect(form.textContent).not.toMatch(/azurecr|registry\.example/);
   });
 
   it("says Deploy is not enabled, and offers no form, when the account has no access and no deployments", async () => {
@@ -568,7 +570,7 @@ describe("Deploy page", () => {
     // Nothing was replaced: the list, the form and every value in it are still there.
     expect(screen.getByText("No deployments yet")).toBeTruthy();
     expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe("my-app");
-    expect((screen.getByLabelText(/^Image reference/) as HTMLInputElement).value).toBe(REF);
+    expect((screen.getByLabelText(/^Image/) as HTMLInputElement).value).toBe(REF);
     expect((screen.getByLabelText(/^Environment variables/) as HTMLTextAreaElement).value).toBe("KEEP=me");
     expect(screen.getByRole("button", { name: "Create deployment" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
@@ -629,7 +631,7 @@ describe("Deploy page", () => {
     await screen.findByRole("button", { name: "Create deployment" }, slow);
     await waitFor(() => expect((screen.getByRole("button", { name: "Create deployment" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: name } });
-    fireEvent.change(screen.getByLabelText(/^Image reference/), { target: { value: image } });
+    fireEvent.change(screen.getByLabelText(/^Image/), { target: { value: image } });
   }
 
   it("checks the image reference before sending anything", async () => {
@@ -640,7 +642,7 @@ describe("Deploy page", () => {
     const alert = await screen.findByText(/pinned by digest/, {}, slow);
     expect(alert.getAttribute("role")).toBe("alert");
     expect(calls(spy, "POST /api/deploy/deployments")).toHaveLength(0);
-    expect(screen.getByLabelText(/^Image reference/).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText(/^Image/).getAttribute("aria-invalid")).toBe("true");
   });
 
   it("refuses another user's namespace in the form", async () => {
@@ -656,7 +658,7 @@ describe("Deploy page", () => {
     gateway(base());
     renderDeploy("/dashboard/deploy");
     await fillValid("my-app", "not-a-reference");
-    fireEvent.blur(screen.getByLabelText(/^Image reference/));
+    fireEvent.blur(screen.getByLabelText(/^Image/));
     expect(await screen.findByText(/pinned by digest/, {}, slow)).toBeTruthy();
   });
 
@@ -677,6 +679,24 @@ describe("Deploy page", () => {
     expect(sent).toEqual({ name: "my-app", imageRef: REF, port: 8080, memoryMb: 256, cpuCores: 0.25, diskMb: 512, healthCheckPath: "/health", envVars: { GREETING: "hello" } });
     expect(await screen.findByText('Deployment "my-app" was created and is starting.', {}, slow)).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "my-app" })).toBeTruthy();
+  });
+
+  it("takes the image as <name>@sha256:… and adds the platform's registry and the user's namespace itself", async () => {
+    resetPlatformRegistryForTests();
+    const id = "c4".repeat(16);
+    const spy = gateway(base({
+      "GET /api/registry": () => json({ registry: "registry.example.com", namespace: USER_ID, credentialLifetimeMinutes: 30, access: "full", paused: false, activeCredential: null, issuance: { usedLastHour: 0, limitPerHour: 6 } }),
+      "POST /api/deploy/deployments": () => json(deployment({ deploymentId: id, status: "starting" }), 201),
+      [`GET /api/deploy/deployments/${id}`]: () => json(deployment({ deploymentId: id, status: "starting" })),
+      [`GET /api/deploy/deployments/${id}/logs?tail=100`]: () => new Response("", { status: 200 }),
+    }));
+    renderDeploy("/dashboard/deploy");
+    await waitFor(() => expect(calls(spy, "GET /api/registry").length).toBe(2), slow);   // the page's card, and the form's own (never shown) lookup
+    await fillValid("my-app", `my-app@sha256:${DIGEST}`);
+    fireEvent.click(screen.getByRole("button", { name: "Create deployment" }));
+
+    await waitFor(() => expect(calls(spy, "POST /api/deploy/deployments")).toHaveLength(1), slow);
+    expect(JSON.parse(String(calls(spy, "POST /api/deploy/deployments")[0][1]?.body)).imageRef).toBe(REF);
   });
 
   it("lists every reason the server gives for rejecting a deployment", async () => {

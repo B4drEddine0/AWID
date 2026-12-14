@@ -6,7 +6,8 @@ import { api, ApiError, type DeployStatus, type RegistryStatus } from "./api";
 import { DeployPage } from "./pages/DeployPage";
 import { RegistryCard } from "./components/RegistryCard";
 import { Breakable } from "./components/ui";
-import { activeCredentialOf, credentialPollMs, credentialSummary, imageExample, imagePath } from "./registry";
+import { activeCredentialOf, credentialPollMs, credentialSummary } from "./registry";
+import { expandImageRef, registryOf, shortImageRef } from "./deploy";
 import { formatRemaining } from "./format";
 import contract from "./registry-contract.json";
 
@@ -132,9 +133,16 @@ describe("registry helpers", () => {
     expect(formatRemaining(null, base)).toBe("unknown");
   });
 
-  it("builds the image path and example from the server's registry and namespace only", () => {
-    expect(imagePath(idle)).toBe(`awiddeploy.azurecr.io/${USER_ID}/<name>`);
-    expect(imageExample(idle)).toBe(`awiddeploy.azurecr.io/${USER_ID}/my-app@sha256:…`);
+  it("shows an image without the registry host and namespace, and completes a short one with them", () => {
+    const digest = "sha256:" + "a".repeat(64);
+    const full = `awiddeploy.azurecr.io/${USER_ID}/my-app@${digest}`;
+    expect(shortImageRef(full, USER_ID)).toBe(`my-app@${digest}`);
+    expect(shortImageRef(`other.azurecr.io/someone-else/my-app@${digest}`, USER_ID)).toBe(`other.azurecr.io/someone-else/my-app@${digest}`);   // not ours: shown as it is
+    expect(expandImageRef(` my-app@${digest} `, idle.registry, USER_ID)).toBe(full);
+    expect(expandImageRef(full, idle.registry, USER_ID)).toBe(full);                     // a full reference is kept
+    expect(expandImageRef(`my-app@${digest}`, null, USER_ID)).toBe(`my-app@${digest}`);   // no registry known: unchanged (the form then says so)
+    expect(registryOf(full)).toBe("awiddeploy.azurecr.io");
+    expect(registryOf(`my-app@${digest}`)).toBeNull();
   });
 });
 
@@ -161,18 +169,17 @@ describe("registry card", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true });
   });
 
-  it("shows where images go: the registry, the user's namespace, the image path and the push command", async () => {
+  it("shows the push command and the credential state, and never the registry host or the user's namespace", async () => {
     gateway(() => json(idle));
     renderDeploy();
 
     const c = within(await card());
 
-    // Long values are split into spans (to wrap at dots and slashes); what a reader, a search or a screen reader gets is the whole value.
-    const code = (text: string) => c.getAllByText((_, el) => el?.tagName === "CODE" && el.textContent === text);
-    expect(code("awiddeploy.azurecr.io")).toHaveLength(1);
-    expect(code(USER_ID)).toHaveLength(1);
-    expect(code(`awiddeploy.azurecr.io/${USER_ID}/<name>`)).toHaveLength(1);
-    expect(code(`awiddeploy.azurecr.io/${USER_ID}/my-app@sha256:…`)).toHaveLength(1);
+    // The registry host and the namespace are platform details that 'awid deploy push' fills in itself: nothing to configure, so nothing is shown.
+    const text = (await card()).textContent ?? "";
+    expect(text).not.toContain("awiddeploy.azurecr.io");
+    expect(text).not.toContain(USER_ID);
+    expect(text).toMatch(/There is nothing to configure/);
     expect(c.getAllByText("awid deploy push").length).toBeGreaterThan(0);   // the command, and again in the sentence that says what it prints
     expect(c.getByText("None active")).toBeTruthy();
     expect(c.getByText(/0 of 6 credential requests used in the last hour/)).toBeTruthy();
@@ -346,7 +353,7 @@ describe("the card never changes anything", () => {
     },
   );
 
-  it("copies commands and host names but never anything secret (the page never receives a secret)", async () => {
+  it("copies the command, never a host name, a namespace or anything secret (the page never receives a secret)", async () => {
     gateway(() => json(active));
     renderDeploy();
     await card();
@@ -356,7 +363,9 @@ describe("the card never changes anything", () => {
     for (const button of within(await card()).getAllByRole("button")) fireEvent.click(button);
 
     await waitFor(() => expect(copied.length).toBeGreaterThan(0));
-    expect(copied).toEqual(expect.arrayContaining(["awid deploy push", "awiddeploy.azurecr.io", USER_ID]));
+    expect(copied).toContain("awid deploy push");
+    expect(copied.join(" ")).not.toMatch(/azurecr|a1b2/);
+    expect(copied).not.toContain(USER_ID);
     expect(copied.join(" ")).not.toMatch(/password|secret/i);
   });
 

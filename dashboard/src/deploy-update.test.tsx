@@ -20,6 +20,7 @@ afterEach(() => {
 const USER_ID = "a1b2c3d4-2222-3333-4444-555555555555";
 const OLD_REF = `registry.example.com/${USER_ID}/my-app@sha256:${"a".repeat(64)}`;
 const NEW_REF = `registry.example.com/${USER_ID}/my-app@sha256:${"b".repeat(64)}`;
+const OLD_SHORT = `my-app@sha256:${"a".repeat(64)}`;   // how the dashboard shows OLD_REF: no registry host, no namespace
 const ID = "a1".repeat(16);
 const slow = { timeout: 4000 };
 
@@ -313,7 +314,9 @@ describe("Deployment page: configuration and state", () => {
     expect(within(card).getByText("256 MB memory · 0.25 CPU cores · 512 MB disk")).toBeTruthy();
     expect(within(card).getByText("8080")).toBeTruthy();
     expect(within(card).getByText("/health")).toBeTruthy();
-    expect(card.textContent).toContain(OLD_REF);
+    expect(card.textContent).toContain(OLD_SHORT);
+    expect(card.textContent).not.toContain("registry.example.com");                            // the registry host is an internal detail
+    expect(card.textContent).not.toContain(USER_ID);
     expect(within(card).getByText("API_KEY")).toBeTruthy();
     expect(within(card).getByText("DB_URL")).toBeTruthy();
     expect(within(card).getByText(/values are never shown/)).toBeTruthy();
@@ -399,7 +402,7 @@ describe("Deployment page: updating a deployment", () => {
     expect(field(/^Name/).value).toBe("my-app");
     expect(field(/^Name/).readOnly).toBe(true);                                                 // the name, and so the address, cannot change
     expect(screen.getByText(/cannot be changed. To use another name, create a new deployment/)).toBeTruthy();
-    expect(field(/^Image reference/).value).toBe(OLD_REF);
+    expect(field(/^Image/).value).toBe(OLD_SHORT);
     expect(field(/^Port/).value).toBe("3000");
     expect(field(/^Health check path/).value).toBe("/ready");
     expect(field(/^Environment variables/).value).toBe("");
@@ -412,7 +415,7 @@ describe("Deployment page: updating a deployment", () => {
     renderPage(path);
     await openForm();
 
-    fireEvent.change(field(/^Image reference/), { target: { value: NEW_REF } });
+    fireEvent.change(field(/^Image/), { target: { value: NEW_REF } });
     fireEvent.change(field(/^Port/), { target: { value: "9090" } });
     fireEvent.change(field(/^Environment variables/), { target: { value: "MODE=new" } });
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));
@@ -429,7 +432,7 @@ describe("Deployment page: updating a deployment", () => {
     renderPage(path);
     await openForm();
 
-    fireEvent.change(field(/^Image reference/), { target: { value: `registry.example.com/${USER_ID}/my-app:latest` } });
+    fireEvent.change(field(/^Image/), { target: { value: `registry.example.com/${USER_ID}/my-app:latest` } });
     fireEvent.change(field(/^Memory/), { target: { value: "9999" } });
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));
 
@@ -444,7 +447,7 @@ describe("Deployment page: updating a deployment", () => {
     await openForm();
     expect(screen.getByText(/Currently set: API_KEY, DB_URL\. Their values are never shown\. Leave this empty to keep them as they are\. Entering variables here replaces ALL of them \(and makes them all secret\)/)).toBeTruthy();
 
-    fireEvent.change(field(/^Image reference/), { target: { value: NEW_REF } });
+    fireEvent.change(field(/^Image/), { target: { value: NEW_REF } });
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));
     await waitFor(() => expect(calls(spy, putKey)).toHaveLength(1), slow);
     expect("envVars" in sentBody(spy)).toBe(false);                                              // omitted: the platform keeps them
@@ -454,7 +457,7 @@ describe("Deployment page: updating a deployment", () => {
     const spy = gateway(base(() => json(configured({ envVarNames: ["API_KEY", "DB_URL"] })), { [putKey]: () => json(configured({ status: "starting" })) }));
     renderPage(path);
     await openForm();
-    fireEvent.change(field(/^Image reference/), { target: { value: NEW_REF } });
+    fireEvent.change(field(/^Image/), { target: { value: NEW_REF } });
     fireEvent.click(screen.getByRole("checkbox", { name: /Remove all 2 environment variables/ }));
     expect((field(/^Environment variables/) as HTMLTextAreaElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));
@@ -481,12 +484,12 @@ describe("Deployment page: updating a deployment", () => {
     const spy = gateway(base(() => json(configured()), { [putKey]: () => response.clone() }));
     renderPage(path);
     await openForm();
-    fireEvent.change(field(/^Image reference/), { target: { value: NEW_REF } });
+    fireEvent.change(field(/^Image/), { target: { value: NEW_REF } });
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));
 
     expect(await screen.findByText(expected, {}, slow)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Update deployment" })).toBeTruthy();                // still open, nothing lost
-    expect(field(/^Image reference/).value).toBe(NEW_REF);
+    expect(field(/^Image/).value).toBe(NEW_REF);
     expect(calls(spy, putKey)).toHaveLength(1);
     expect(screen.queryByText(/did not confirm it/)).toBeNull();
     expect(calls(spy, `GET /api/deploy/deployments/${ID}`)).toHaveLength(1);                       // no extra reading: nothing is uncertain
@@ -496,7 +499,7 @@ describe("Deployment page: updating a deployment", () => {
     gateway(base(() => json(configured()), { [putKey]: () => json({ title: "Invalid deployment request", status: 400, errors: { request: ["Port must be between 1 and 65535.", "Health check path must start with '/'."] } }, 400) }));
     renderPage(path);
     await openForm();
-    fireEvent.change(field(/^Image reference/), { target: { value: NEW_REF } });
+    fireEvent.change(field(/^Image/), { target: { value: NEW_REF } });
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));
 
     expect(await screen.findByText("The update was not applied. Correct the following and try again.", {}, slow)).toBeTruthy();
@@ -655,7 +658,7 @@ describe("Deployment page: an update whose outcome is unknown", () => {
   async function submitUpdate() {
     fireEvent.click(await screen.findByRole("button", { name: /Update or redeploy/ }, slow));
     await screen.findByRole("button", { name: "Update deployment" }, slow);
-    fireEvent.change(screen.getByLabelText(/^Image reference/), { target: { value: NEW_REF } });
+    fireEvent.change(screen.getByLabelText(/^Image/), { target: { value: NEW_REF } });
     fireEvent.click(screen.getByRole("button", { name: "Update deployment" }));
   }
 
