@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { api, ApiError, type DeploymentEvent } from "../api";
 import { eventText } from "../deploy";
@@ -24,16 +25,23 @@ function writeSeen(id: number) {
   }
 }
 
+const severityLabel: Record<string, string> = { error: "Problem", warning: "Warning", success: "Done", info: "Info" };
+
 /**
  * In-dashboard notifications: the account's NOTABLE deployment events of the last 30 days (failures, successful updates, stops, starts, recoveries) - not every log line. Checked once
  * a minute; the count shows what arrived since the list was last opened. Hidden entirely when the platform has no Deploy.
+ *
+ * The button lives in the sidebar, but the panel does NOT: it is rendered into <body> as a popover beside the rail (a sheet under the top bar on phones). Inside the sidebar it was
+ * clipped by the rail's scrolling and inherited the rail's light-on-dark colours.
  */
 export function Notifications() {
   const [events, setEvents] = useState<DeploymentEvent[] | null>(null);
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(readSeen);
+  const [newSince, setNewSince] = useState(0);
   const panel = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
 
   const available = useRef(true);
   const load = useCallback(async () => {
@@ -51,16 +59,19 @@ export function Notifications() {
   }, [load]);
   usePolling(load, 60_000);
 
+  const close = useCallback((returnFocus: boolean) => {
+    setOpen(false);
+    if (returnFocus) button.current?.focus();
+  }, []);
+
   useEffect(() => {
     if (!open) return;
+    panel.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-        button.current?.focus();
-      }
+      if (e.key === "Escape") close(true);
     };
     const onClick = (e: MouseEvent) => {
-      if (panel.current && !panel.current.contains(e.target as Node) && !button.current?.contains(e.target as Node)) setOpen(false);
+      if (panel.current && !panel.current.contains(e.target as Node) && !button.current?.contains(e.target as Node)) close(false);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onClick);
@@ -68,44 +79,65 @@ export function Notifications() {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("mousedown", onClick);
     };
-  }, [open]);
+  }, [open, close]);
 
   const unread = (events ?? []).filter((e) => e.id > seen).length;
 
   function toggle() {
-    const next = !open;
-    setOpen(next);
-    if (next && events && events.length > 0) {
+    if (open) return close(false);
+    setNewSince(seen);   // what was new when the panel opened stays marked while it is open
+    setOpen(true);
+    if (events && events.length > 0) {
       writeSeen(events[0].id);
       setSeen(events[0].id);
     }
   }
 
+  const list = (events ?? []).slice(0, 15);
+
   return (
     <div className="notifications">
-      <button ref={button} type="button" className="button button-small notifications-button" aria-expanded={open} aria-controls="notifications-panel" onClick={toggle}>
-        <Icon name="alert" />
+      <button ref={button} type="button" className="button button-small notifications-button" aria-expanded={open} aria-haspopup="dialog" onClick={toggle}>
+        <Icon name="bell" />
         <span>Notifications</span>
         {unread > 0 && <span className="notifications-count" aria-label={`${unread} new`}>{unread}</span>}
       </button>
-      {open && (
-        <div id="notifications-panel" ref={panel} className="notifications-panel" role="region" aria-label="Notifications">
-          {events === null || events.length === 0 ? (
-            <p className="small muted">Nothing new. Failures, updates, stops and starts of your deployments appear here.</p>
+      {open && createPortal(
+        <div ref={panel} className="notifications-panel" role="dialog" aria-labelledby={titleId} tabIndex={-1}>
+          <header className="notifications-head">
+            <h2 id={titleId}>Notifications</h2>
+            <button type="button" className="button button-ghost button-small notifications-close" onClick={() => close(true)} aria-label="Close notifications">
+              <Icon name="close" />
+            </button>
+          </header>
+          {list.length === 0 ? (
+            <div className="notifications-empty">
+              <Icon name="bell" />
+              <p>You are all caught up.</p>
+              <p className="small muted">Failures, updates, stops and starts of your deployments in the last 30 days appear here.</p>
+            </div>
           ) : (
-            <ul>
-              {events.slice(0, 15).map((e) => (
-                <li key={e.id} className={`notification notification-${e.severity}`}>
-                  <Link to={`/dashboard/deploy/${encodeURIComponent(e.deploymentId)}`} onClick={() => setOpen(false)}>
-                    <strong>{e.deploymentName}</strong>: {eventText(e)}
+            <ul className="notifications-list">
+              {list.map((e) => (
+                <li key={e.id} className={`notification notification-${e.severity}${e.id > newSince ? " is-new" : ""}`}>
+                  <Link to={`/dashboard/deploy/${encodeURIComponent(e.deploymentId)}`} onClick={() => close(false)}>
+                    <span className="notification-dot" aria-hidden="true" />
+                    <span className="notification-body">
+                      <span className="notification-title">
+                        <strong>{e.deploymentName}</strong>
+                        <span className="visually-hidden"> ({severityLabel[e.severity] ?? e.severity}{e.id > newSince ? ", new" : ""})</span>
+                      </span>
+                      <span className="notification-text">{eventText(e)}</span>
+                      {e.message && <span className="notification-message">{e.message}</span>}
+                      <span className="notification-time">{formatRelative(e.createdAt)}</span>
+                    </span>
                   </Link>
-                  {e.message && <span className="small"> {e.message}</span>}
-                  <span className="small muted"> · {formatRelative(e.createdAt)}</span>
                 </li>
               ))}
             </ul>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
