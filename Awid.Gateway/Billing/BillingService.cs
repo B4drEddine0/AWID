@@ -583,7 +583,7 @@ public sealed class BillingService(AwidDbContext db, IPaymentProvider provider, 
 
     /// <summary>
     /// Keeps statuses truthful for the dashboard and the administrators (granting already stops at <see cref="Subscription.EndsAt"/> whatever the status says): paid subscriptions
-    /// whose period is over become expired, and checkouts unpaid for <see cref="CheckoutLifetime"/> expire with their invoices void. A scheduled downgrade is not applied here: the
+    /// and administrators' grants whose period is over become expired, and checkouts unpaid for <see cref="CheckoutLifetime"/> expire with their invoices void. A scheduled downgrade is not applied here: the
     /// renewal payment at the new price applies it, and a scheduled Free (no renewal) simply ends.
     /// </summary>
     public async Task<int> ExpireAsync(CancellationToken ct)
@@ -591,6 +591,10 @@ public sealed class BillingService(AwidDbContext db, IPaymentProvider provider, 
         var now = clock.GetUtcNow();
         var ended = await db.Subscriptions
             .Where(s => s.EndsAt <= now && s.StartsAt < s.EndsAt && (s.Status == SubscriptionStatuses.Active || s.Status == SubscriptionStatuses.PastDue || s.Status == SubscriptionStatuses.Cancelled) && s.Source == SubscriptionSources.Payment)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SubscriptionStatuses.Expired).SetProperty(x => x.UpdatedAt, now), ct);
+        // A grant that was canceled stays canceled; only one that ran its course expired.
+        ended += await db.Subscriptions
+            .Where(s => s.Source == SubscriptionSources.Admin && s.Status == SubscriptionStatuses.Active && s.CanceledAt == null && s.EndsAt <= now)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, SubscriptionStatuses.Expired).SetProperty(x => x.UpdatedAt, now), ct);
 
         var abandonedBefore = now - CheckoutLifetime;

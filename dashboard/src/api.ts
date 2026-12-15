@@ -329,9 +329,19 @@ export const api = {
 
 // ---- Administration (/api/admin): answered only for administrators; every change needs a reason and is audited on the server. ----------------------------------------------
 
+/** One subscription as the administrators see it. `managedBy`: "manual" (an administrator set it, no payment) or the payment provider ("paddle"). `endsAt` null: no end date. */
+export interface AdminSubscriptionView {
+  id: string; plan: string; state: "active" | "past_due" | "canceled" | "expired" | "pending" | "scheduled" | "none"; managedBy: string;
+  startsAt: string; endsAt: string | null; endedAt: string | null; scheduledPlan: string | null; legacy: boolean;
+}
+/** The subscription that decides the account's plan, and the running manual and Paddle ones apart (an account can hold both). */
+export interface AdminSubscriptionSummary {
+  state: AdminSubscriptionView["state"]; plan: string | null; managedBy: string | null;
+  current: AdminSubscriptionView | null; manual: AdminSubscriptionView | null; provider: AdminSubscriptionView | null;
+}
 export interface AdminUserRow {
   id: string; email: string; displayName: string | null; createdAt: string; emailVerifiedAt: string | null; status: string;
-  access: DeployAccess; plan: string | null; isAdmin: boolean;
+  access: DeployAccess; plan: string | null; isAdmin: boolean; subscription: AdminSubscriptionSummary;
   deployments: { deployments: number; running: number; stopped: number; failed: number; memoryMb: number; cpuCores: number; diskMb: number } | null;
 }
 export interface AdminDeploymentView {
@@ -370,7 +380,11 @@ export const adminApi = {
   user: (id: string) => request<AdminUserDetail>("GET", `/admin/users/${encodeURIComponent(id)}`),
   userAction: (id: string, action: "deactivate" | "reactivate" | "suspend" | "unsuspend" | "ban" | "unban", reason: string, stopDeployments?: boolean) =>
     request<{ status: string; stoppedDeployments: { deploymentId: string; ok: boolean; problem: string | null }[] }>("POST", `/admin/users/${encodeURIComponent(id)}/${action}`, { reason, stopDeployments }),
-  changePlan: (id: string, plan: string, months: number, reason: string) => request<{ plan: string; capacityWarning: string | null }>("POST", `/admin/users/${encodeURIComponent(id)}/plan`, { plan, months, reason }),
+  /** Manual subscriptions only: the server never changes a Paddle subscription. `months` 0: until it is deactivated. */
+  activateSubscription: (id: string, plan: string, months: number, reason: string) =>
+    request<{ subscription: AdminSubscriptionSummary; capacityWarning: string | null }>("POST", `/admin/users/${encodeURIComponent(id)}/subscription/activate`, { plan, months, reason }),
+  deactivateSubscription: (id: string, reason: string, stopDeployments: boolean) =>
+    request<{ subscription: AdminSubscriptionSummary; stoppedDeployments: { deploymentId: string; ok: boolean; problem: string | null }[] }>("POST", `/admin/users/${encodeURIComponent(id)}/subscription/deactivate`, { confirm: true, reason, stopDeployments }),
   deployments: (p: { userId?: string; state?: string; q?: string; plan?: string; includeDeleted?: boolean; offset?: number; limit?: number }) =>
     request<{ total: number; items: AdminDeploymentRow[] }>("GET", `/admin/deployments${query(p)}`),
   deployment: (id: string) => request<AdminDeploymentDetail>("GET", `/admin/deployments/${encodeURIComponent(id)}`),

@@ -10,6 +10,11 @@ namespace Awid.Gateway.Admin;
 
 public sealed record AdminReasonRequest(string? Reason, bool? StopDeployments = null);
 public sealed record AdminPlanRequest(string? Plan, int? Months, string? Reason);
+/// <param name="Plan">Starter, Pro or Business.</param>
+/// <param name="Months">1-36, or 0 (the default): until it is deactivated.</param>
+public sealed record AdminActivateSubscriptionRequest(string? Plan, int? Months, string? Reason);
+/// <param name="Confirm">Must be true: a deactivation is never one call by accident.</param>
+public sealed record AdminDeactivateSubscriptionRequest(bool? Confirm, string? Reason, bool? StopDeployments = null);
 public sealed record AdminDeleteRequest(string? ConfirmName, string? Reason);
 public sealed record AdminSettingRequest(string? Value, string? Reason);
 
@@ -35,6 +40,9 @@ public static class AdminEndpoints
         admin.MapGet("/users/{id:guid}", UserAsync);
         admin.MapPost("/users/{id:guid}/{action:regex(^(deactivate|reactivate|suspend|unsuspend|ban|unban)$)}", UserActionAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
         admin.MapPost("/users/{id:guid}/plan", ChangePlanAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
+
+        admin.MapPost("/users/{id:guid}/subscription/activate", ActivateSubscriptionAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
+        admin.MapPost("/users/{id:guid}/subscription/deactivate", DeactivateSubscriptionAsync).RequireRateLimiting(GatewayApplication.SensitivePolicy);
 
         admin.MapGet("/deployments", DeploymentsAsync);
         admin.MapGet("/deployments/{id}", DeploymentAsync);
@@ -156,6 +164,7 @@ public static class AdminEndpoints
                 if (Guid.TryParse(row.GetProperty("userId").GetString(), out var uid)) byUser[uid] = row;
 
         var resolver = http.RequestServices.GetRequiredService<DeployEntitlementResolver>();
+        var subscriptions = await http.RequestServices.GetRequiredService<ManualSubscriptions>().SummariesAsync(page.Select(u => u.Id).ToList(), ct);
         var items = new List<object>();
         foreach (var u in page)
         {
@@ -163,7 +172,7 @@ public static class AdminEndpoints
             items.Add(new
             {
                 u.Id, u.Email, u.DisplayName, u.CreatedAt, u.EmailVerifiedAt, status = AccountStatus(u),
-                access = entitlement?.Access ?? "none", plan = entitlement?.Plan,
+                access = entitlement?.Access ?? "none", plan = entitlement?.Plan, subscription = subscriptions[u.Id],
                 isAdmin = options.Value.Admin.IsAdmin(u.Id),
                 deployments = byUser.TryGetValue(u.Id, out var d) ? d : (JsonElement?)null,
             });
@@ -171,7 +180,7 @@ public static class AdminEndpoints
         return Results.Ok(new { total, items });
     }
 
-    private static async Task<IResult> UserAsync(Guid id, HttpContext http, AwidDbContext db, DeployAdminClient deploy, DeployEntitlementResolver resolver, IOptions<GatewayOptions> options, TimeProvider clock, CancellationToken ct)
+    private static async Task<IResult> UserAsync(Guid id, HttpContext http, AwidDbContext db, DeployAdminClient deploy, DeployEntitlementResolver resolver, ManualSubscriptions manual, IOptions<GatewayOptions> options, TimeProvider clock, CancellationToken ct)
     {
         var admin = http.Caller();
         var u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -179,8 +188,14 @@ public static class AdminEndpoints
         var now = clock.GetUtcNow();
 
         var entitlement = await resolver.ResolveAsync(id, ct);
-        var subscriptions = await db.Subscriptions.AsNoTracking().Where(s => s.UserId == id).OrderByDescending(s => s.CreatedAt).Take(20)
-            .Select(s => new { s.Id, s.Plan, s.Status, s.Source, s.StartsAt, s.EndsAt, s.CanceledAt, s.ScheduledPlan, s.AmountMinor, s.Currency }).ToListAsync(ct);
+        var subscription = await manual.SummaryAsync(id, ct);
+        var subscriptions = (await db.Subscriptions.AsNoTracking().Where(s => s.UserId == id).OrderByDescending(s => s.CreatedAt).Take(20).ToListAsync(ct))
+            .Select(s => (Row: s, View: ManualSubscriptions.View(s, now)))
+            .Select(x => new
+            {
+                x.Row.Id, x.Row.Plan, x.Row.Status, x.Row.Source, x.Row.StartsAt, x.Row.EndsAt, x.Row.CanceledAt, x.Row.ScheduledPlan, x.Row.AmountMinor, x.Row.Currency,
+                x.View.State, x.View.ManagedBy, x.View.EndedAt, noEnd = x.View.EndsAt is null,
+            }).ToList();
         var beta = await db.BetaEntitlements.AsNoTracking().Where(b => b.UserId == id).Select(b => new { b.Product, b.GrantedAt, b.RevokedAt }).ToListAsync(ct);
         var sessions = await db.UserSessions.AsNoTracking().Where(s => s.UserId == id && s.RevokedAt == null && s.ExpiresAt > now).CountAsync(ct);
         var lastSeen = await db.UserSessions.AsNoTracking().Where(s => s.UserId == id).MaxAsync(s => (DateTimeOffset?)s.LastSeenAt, ct);
@@ -202,7 +217,7 @@ public static class AdminEndpoints
                 status = AccountStatus(u), isAdmin = options.Value.Admin.IsAdmin(u.Id),
             },
             entitlement = new { access = entitlement?.Access ?? "none", plan = entitlement?.Plan, limits = entitlement?.Limits },
-            subscriptions, beta,
+            subscription, subscriptions, beta,
             sessions = new { active = sessions, lastSeenAt = lastSeen },
             tokens = new { active = tokens },
             usage30d = usage,
@@ -306,7 +321,11 @@ public static class AdminEndpoints
         return results;
     }
 
-    private static async Task<IResult> ChangePlanAsync(Guid id, AdminPlanRequest body, HttpContext http, AwidDbContext db, AdminAudit audit, AuditLog userAudit, TimeProvider clock, CancellationToken ct)
+    /// <summary>
+    /// <c>POST /api/admin/users/{id}/plan</c>: sets or removes (<c>none</c>) the manual plan in one call, the Free plan included. The dashboard uses
+    /// <c>subscription/activate</c> and <c>subscription/deactivate</c>; all three change manual subscriptions only, through <see cref="ManualSubscriptions"/>.
+    /// </summary>
+    private static async Task<IResult> ChangePlanAsync(Guid id, AdminPlanRequest body, HttpContext http, AwidDbContext db, ManualSubscriptions manual, AdminAudit audit, AuditLog userAudit, CancellationToken ct)
     {
         var admin = http.Caller();
         var reason = CleanReason(body.Reason);
@@ -315,35 +334,107 @@ public static class AdminEndpoints
         if (target != "none" && !PlanCatalog.IsKnown(target))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["plan"] = [$"Choose one of: none, {string.Join(", ", PlanCatalog.All.Select(p => p.Id))}."] });
         var months = body.Months ?? 1;
-        if (months is < 0 or > 36) return Results.ValidationProblem(new Dictionary<string, string[]> { ["months"] = ["Between 0 (no end) and 36 months."] });
-        if (!await db.Users.AnyAsync(u => u.Id == id, ct)) return Results.NotFound();
+        if (months is < 0 or > 36) return BadMonths();
 
-        var now = clock.GetUtcNow();
-        // Only administrators' grants are replaced: a PAID subscription belongs to the user and the payment provider, never silently cancelled here.
-        var grants = await db.Subscriptions.Where(s => s.UserId == id && s.Product == BillingProduct && s.Source == SubscriptionSources.Admin && s.CanceledAt == null && s.EndsAt > now).ToListAsync(ct);
-        var before = grants.Count == 0 ? "none" : string.Join(",", grants.Select(g => g.Plan));
-        foreach (var g in grants) { g.CanceledAt = now; g.Status = SubscriptionStatuses.Cancelled; g.UpdatedAt = now; }
-
-        if (target != "none")
-        {
-            db.Subscriptions.Add(new Subscription
-            {
-                Id = Guid.CreateVersion7(), UserId = id, Product = BillingProduct, Plan = target!, Status = SubscriptionStatuses.Active, Source = SubscriptionSources.Admin,
-                StartsAt = now, EndsAt = months == 0 ? now.AddYears(100) : now.AddMonths(months), AmountMinor = 0, Currency = PlanCatalog.ChargeCurrency, CreatedAt = now,
-                ExternalRef = $"admin grant by {admin.Email}",
-            });
-        }
-
-        audit.Record(admin, "plan.changed", "user", id.ToString(), $"admin plan: {before} -> {target}{(target != "none" ? $" ({(months == 0 ? "no end" : $"{months} month(s)")})" : "")}", reason);
-        userAudit.Record(AuditTypes.PlanChanged, id, admin.IpAddress, $"plan: {target}");
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (!await manual.LockAsync(id, ct)) return Results.NotFound();
+        var replaced = await manual.ReplaceAsync(id, target == "none" ? null : target, months, admin, ct);
+        audit.Record(admin, "plan.changed", "user", id.ToString(), $"admin plan: {PlansText(replaced)} -> {target}{(target != "none" ? $" ({PeriodText(months)})" : "")}", reason);
+        userAudit.Record(AuditTypes.PlanChanged, id, null, $"plan: {target}");
         await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
-        // A grant is the administrator's deliberate choice (the Runtime still refuses what it cannot hold, with "no room"); say plainly when the host cannot hold this account at the plan's limits.
-        var fit = target == "none" ? null : CapacityGuard.Evaluate(PlanCatalog.Find(target)!, await CapacityGuard.ReadAsync(http.RequestServices.GetRequiredService<DeployAdminClient>(), admin, ct));
-        return Results.Ok(new { plan = target, capacityWarning = fit is { Fits: false } ? fit.Verdict : null });
+        return Results.Ok(new { plan = target, capacityWarning = target == "none" ? null : await CapacityWarningAsync(target!, http, admin, ct) });
     }
 
-    private const string BillingProduct = "deploy";
+    private static IResult BadMonths() => Results.ValidationProblem(new Dictionary<string, string[]> { ["months"] = ["Between 0 (no end) and 36 months."] });
+
+    private static string PlansText(IReadOnlyList<string> plans) => plans.Count == 0 ? "none" : string.Join(",", plans);
+
+    private static string PeriodText(int months) => months == 0 ? "no end" : $"{months} month(s)";
+
+    /// <summary>What the audit trail says about the account's paid subscription, which an administrator's change never touches.</summary>
+    private static string ProviderText(AdminSubscriptionSummary summary) =>
+        summary.Provider is { } p ? $"; {p.ManagedBy} subscription ({p.Plan}, {p.State}) not changed" : "";
+
+    /// <summary>
+    /// A grant is the administrator's deliberate choice (the Runtime still refuses what it cannot hold, with "no room"); says plainly when the host cannot hold this account at the
+    /// plan's limits.
+    /// </summary>
+    private static async Task<string?> CapacityWarningAsync(string plan, HttpContext http, AdminCaller admin, CancellationToken ct)
+    {
+        var fit = CapacityGuard.Evaluate(PlanCatalog.Find(plan)!, await CapacityGuard.ReadAsync(http.RequestServices.GetRequiredService<DeployAdminClient>(), admin, ct));
+        return fit is { Fits: false } ? fit.Verdict : null;
+    }
+
+    /// <summary>
+    /// <c>POST /api/admin/users/{id}/subscription/activate</c> <c>{"plan":"pro","months":0,"reason":"..."}</c>: starts a manual subscription to Starter, Pro or Business (replacing a
+    /// running manual one), effective at once. No payment is involved and a Paddle subscription is never touched; 409 when the account already has that plan or a higher one through it.
+    /// </summary>
+    private static async Task<IResult> ActivateSubscriptionAsync(
+        Guid id, AdminActivateSubscriptionRequest body, HttpContext http, AwidDbContext db, ManualSubscriptions manual, AdminAudit audit, AuditLog userAudit, CancellationToken ct)
+    {
+        var admin = http.Caller();
+        var reason = CleanReason(body.Reason);
+        if (reason is null) return NeedReason();
+        if (PlanCatalog.Find(body.Plan?.Trim()) is not { Paid: true } plan)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["plan"] = [$"Choose one of: {string.Join(", ", PlanCatalog.All.Where(p => p.Paid).Select(p => p.Id))}."] });
+        var months = body.Months ?? 0;
+        if (months is < 0 or > 36) return BadMonths();
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        if (!await manual.LockAsync(id, ct)) return Results.NotFound();
+        var before = await manual.SummaryAsync(id, ct);
+        if (before.Manual is { State: SubscriptionStates.Active, EndsAt: null, Legacy: false } same && same.Plan == plan.Id && months == 0)
+            return Results.Problem(statusCode: 409, title: $"The {plan.Name} plan is already active and has no end date.");
+        // A grant under what the account already pays for would change nothing, yet look as if it had. One that will not renew as it is can be continued by a grant.
+        if (before.Provider is { State: SubscriptionStates.Active, ScheduledPlan: null } paid && PlanCatalog.Rank(paid.Plan) >= PlanCatalog.Rank(plan.Id))
+            return Results.Problem(statusCode: 409, title: $"The account already has the {PlanCatalog.Find(paid.Plan)?.Name ?? paid.Plan} plan through {paid.ManagedBy}. Nothing was changed.");
+
+        var replaced = await manual.ReplaceAsync(id, plan.Id, months, admin, ct);
+        audit.Record(admin, "subscription.activated", "user", id.ToString(), $"manual subscription: {PlansText(replaced)} -> {plan.Id} ({PeriodText(months)}){ProviderText(before)}", reason);
+        userAudit.Record(AuditTypes.PlanChanged, id, null, $"plan: {plan.Id}, activated by an administrator");
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        return Results.Ok(new { subscription = await manual.SummaryAsync(id, ct), capacityWarning = await CapacityWarningAsync(plan.Id, http, admin, ct) });
+    }
+
+    /// <summary>
+    /// <c>POST /api/admin/users/{id}/subscription/deactivate</c> <c>{"confirm":true,"reason":"...","stopDeployments":false}</c>: ends the manual subscription at once: nothing new can be
+    /// created, started or updated without another paid plan. Running deployments follow the usual grace period of the Deploy API, or stop now when asked (never deleted).
+    /// A Paddle subscription is never canceled here: 409 when that is all the account has.
+    /// </summary>
+    private static async Task<IResult> DeactivateSubscriptionAsync(
+        Guid id, AdminDeactivateSubscriptionRequest body, HttpContext http, AwidDbContext db, ManualSubscriptions manual, DeployEntitlementResolver resolver, AdminAudit audit, AuditLog userAudit,
+        DeployAdminClient deploy, CancellationToken ct)
+    {
+        var admin = http.Caller();
+        var reason = CleanReason(body.Reason);
+        if (reason is null) return NeedReason();
+        if (body.Confirm != true)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["confirm"] = ["Confirm the deactivation: the account loses the plan at once."] });
+
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        {
+            if (!await manual.LockAsync(id, ct)) return Results.NotFound();
+            var before = await manual.SummaryAsync(id, ct);
+            if (before.Manual is null)
+                return Results.Problem(statusCode: 409, title: before.Provider is { } p
+                    ? $"This subscription is managed by {p.ManagedBy} and cannot be deactivated here. Nothing was changed. Cancel it in the payment provider's dashboard; to block the account now, suspend it."
+                    : "The account has no manual subscription to deactivate.");
+            var ended = await manual.ReplaceAsync(id, null, 0, admin, ct);
+            audit.Record(admin, "subscription.deactivated", "user", id.ToString(), $"manual subscription: {PlansText(ended)} -> none{ProviderText(before)}", reason);
+            userAudit.Record(AuditTypes.PlanChanged, id, null, $"plan: {PlansText(ended)}, deactivated by an administrator");
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+
+        // Never stop what another plan still pays for.
+        var entitled = (await resolver.ResolveAsync(id, ct))?.Access == "subscription";
+        var stopped = body.StopDeployments == true && !entitled ? await StopAllAsync(id, admin, reason, db, audit, deploy, ct) : [];
+        return Results.Ok(new { subscription = await manual.SummaryAsync(id, ct), stoppedDeployments = stopped });
+    }
 
     // ---- deployments ------------------------------------------------------------------------------------------------------------------
 

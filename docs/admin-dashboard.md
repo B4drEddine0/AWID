@@ -48,7 +48,9 @@ forward to them; they require the service token **and** the marker header `X-Awi
 | | **deactivate / reactivate**: deactivated accounts are signed out everywhere and cannot sign in; their deployments keep running | `POST .../deactivate`, `.../reactivate` |
 | | **suspend / unsuspend**: the account can still sign in and see its data, but cannot create, update, restart or start deployments (Deploy access "suspended", with the reason shown to the user); optionally stops its deployments | `POST .../suspend`, `.../unsuspend` |
 | | **ban / unban**: deactivated for abuse, signed out; by default its deployments are stopped (never deleted) | `POST .../ban`, `.../unban` |
-| | **set plan**: replaces any administrator-granted plan (a paid subscription is never touched) with `free`, `starter`, `pro`, `business` for 1-36 months or without end, or `none` | `POST .../plan` |
+| | **activate subscription** (also from the user list): starts a **manual** subscription to Starter, Pro or Business, until it is deactivated or for 1-36 months; replaces a running manual one | `POST .../subscription/activate` |
+| | **deactivate subscription** (also from the user list): ends the manual subscription at once, after a confirmation; optionally stops the running deployments now | `POST .../subscription/deactivate` |
+| | set plan (API only): replaces any administrator-granted plan (a paid subscription is never touched) with `free`, `starter`, `pro`, `business` for 1-36 months or without end, or `none` | `POST .../plan` |
 | Deployments | all deployments across users; filter by owner (email or id), state, owner's plan, name; resource-heavy and failing ones are marked | `GET /api/admin/deployments` |
 | Deployment | details, live runtime status, activity history, admin actions; **stop / start / restart** (stop is non-destructive; the owner cannot start what an administrator stopped); **permanent delete** only with the deployment's name typed exactly | `GET /api/admin/deployments/{id}`, `POST .../stop|start|restart`, `POST .../delete` |
 | Logs | searchable: sign-ins and account events; deployment activity incl. runtime failures; administrative actions | `GET /api/admin/logs?source=account|deployment|admin` |
@@ -57,6 +59,31 @@ forward to them; they require the service token **and** the marker header `X-Awi
 
 Administrators cannot deactivate, suspend or ban their own account. Unbanning does not start the deployments the ban stopped: an administrator starts them (the owner cannot
 start what an administrator stopped). Reads (opening a user or a deployment) are not written to the audit trail; changes are.
+
+## Subscriptions: manual and Paddle
+
+The user list and the user page show each account's plan, the state of its subscription and who manages it.
+
+| State | Meaning | Deploy access |
+|---|---|---|
+| `active` | inside its period | the plan's limits |
+| `past_due` | a Paddle renewal failed | none (`payment_due`), until Paddle confirms a payment |
+| `canceled` | ended by an administrator, or canceled, refunded or charged back at Paddle | none |
+| `expired` | its period ran out | none |
+
+A Paddle subscription that was canceled but is paid until a later date stays `active` ("does not renew") until then.
+
+* **Manual** subscriptions (stored with source `admin`, amount 0) are the only ones these actions create or end. The code behind them has no access to the payment provider and
+  writes no invoice or payment.
+* **Paddle** subscriptions are shown, never changed. Deactivating an account that has only a Paddle subscription is refused (409): cancel or refund it in the Paddle dashboard, and
+  suspend the account to block it right away. Activating a plan the account already pays for, or a lower one, is refused too.
+* An account can hold both: the higher active plan counts. Ending the manual one leaves the paid one as it was.
+* **Effect:** immediate. The Gateway and the Deploy API decide from the stored subscription on every request; nothing is cached. After a deactivation, deployments that are already
+  running follow the usual grace period (72 hours, then stopped, never deleted), unless the administrator asks to stop them now; those need an administrator to start them again.
+* **Audit:** `subscription.activated` and `subscription.deactivated` record the administrator, the time, the plans before and after, and the reason. The user's own activity shows the
+  change without naming the administrator.
+
+No migration was needed: the source, status, period and provider columns already exist.
 
 ## Platform switches
 
