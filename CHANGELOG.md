@@ -13,6 +13,9 @@ part of any CLI release.
 
 ### Dashboard
 
+* **Administration: activate and deactivate subscriptions.** Each user shows the plan, the subscription's state (active, past due, canceled, expired)
+  and whether it is manual or managed by Paddle. Administrators activate Starter, Pro or Business, or deactivate after a confirmation, from the user
+  list or the user page; it applies at once and is audited. Paddle subscriptions are never changed by these actions.
 * The **notifications** panel opens beside the sidebar (a sheet under the top bar on phones) instead of inside it, where it
   was clipped and took the sidebar's colours. It has a heading, a close button and an empty state, and marks what is new.
 * The **registry host and namespace are no longer shown.** The deployment's Configuration shows the image as

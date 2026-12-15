@@ -71,6 +71,7 @@ public static class ControlPlaneSetup
         services.AddScoped<DeployEntitlementResolver>();   // the one decision behind /api/me/deploy and /api/internal/users/{id}/entitlements
         services.AddScoped<Admin.PlatformSettings>();      // the administrators' runtime switches (registrations, new deployments, the Free plan, plan availability)
         services.AddScoped<Admin.AdminAudit>();            // the append-only administrators' audit trail
+        services.AddScoped<Admin.ManualSubscriptions>();   // administrators' subscriptions; never the payment provider's
         services.AddScoped<Admin.DeployAdminClient>();     // the Deploy API's administrator routes
         // The Paddle provider when its three credentials are set (environment variables or user secrets, never a file) and the section is valid: the sandbox outside Production, live ONLY
         // in Production with live credentials (PaddleCatalogOptions.Problem decides). Otherwise no provider: checkouts are "coming soon".

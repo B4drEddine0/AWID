@@ -17,7 +17,7 @@ namespace Awid.Tests.Gateway;
 /// token, never without CSRF), account states and their effect on sign-in and on Deploy access, plan changes, platform switches, the append-only audit trail, and deployment
 /// management through the real Deploy API endpoints (in-memory runtime). Skipped without AWID_TEST_POSTGRES.
 /// </summary>
-public sealed class AdminApiTests
+public sealed partial class AdminApiTests
 {
     private static readonly Guid AdminId = Guid.Parse("aaaaaaaa-1111-2222-3333-444444444444");
     private const string AdminEmail = "admin@example.com";

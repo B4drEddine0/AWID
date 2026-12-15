@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { adminApi, api, type AdminAction, type AdminDeploymentRow, type AdminSetting, type AdminUserRow } from "../api";
+import { adminApi, api, type AdminAction, type AdminDeploymentRow, type AdminSetting, type AdminSubscriptionSummary, type AdminUserRow } from "../api";
 import { Breakable, Card, DeploymentStatus, Empty, ErrorBanner, Loading, PageHeader, SuccessBanner, useAsync } from "../components/ui";
 import { cpuCoresText, eventText } from "../deploy";
 import { formatDate, formatRelative } from "../format";
 import { ReasonAction } from "./AdminLayout";
+import { ManagedBy, SubscriptionButtons, SubscriptionDialog, SubscriptionState, periodText, planName, type SubscriptionAction, type SubscriptionNotice } from "./Subscription";
 
 const states = ["", "running", "starting", "stopped", "stopping", "failed", "crashlooping", "updating", "deleting", "deleted"];
 const plans = ["", "free", "starter", "pro", "business", "beta", "none"];
@@ -115,11 +116,14 @@ export function AdminUsersPage() {
   const q = params.get("q") ?? "", status = params.get("status") ?? "", plan = params.get("plan") ?? "", offset = Number(params.get("offset") ?? 0);
   const [draft, setDraft] = useState(q);
   const { data, error, loading, reload } = useAsync(() => adminApi.users({ q, status, plan, offset, limit: 50 }), [q, status, plan, offset]);
+  const [managing, setManaging] = useState<{ id: string; action: SubscriptionAction } | null>(null);
+  const [notice, setNotice] = useState<SubscriptionNotice | null>(null);
   const set = (key: string, value: string) => { const next = new URLSearchParams(params); if (value) next.set(key, value); else next.delete(key); next.delete("offset"); setParams(next); };
 
   return (
     <>
-      <PageHeader title="Users" description="Search accounts, see their plan, deployments and status, and open one to act on it." />
+      <PageHeader title="Users" description="Search accounts, see and manage their subscription, and open one for everything else." />
+      {notice && (notice.ok ? <SuccessBanner>{notice.text}</SuccessBanner> : <ErrorBanner message={notice.text} />)}
       <Card>
         <form className="admin-filters" onSubmit={(e) => { e.preventDefault(); set("q", draft.trim()); }}>
           <label>Search (email, name or id)<input value={draft} onChange={(e) => setDraft(e.target.value)} /></label>
@@ -133,17 +137,32 @@ export function AdminUsersPage() {
             <p className="small muted">{data.total} account(s)</p>
             <div className="table-wrap">
               <table className="table-stack">
-                <thead><tr><th scope="col">Email</th><th scope="col">Status</th><th scope="col">Plan</th><th scope="col">Deployments</th><th scope="col">Allocated</th><th scope="col">Registered</th></tr></thead>
+                <thead><tr><th scope="col">Email</th><th scope="col">Status</th><th scope="col">Subscription</th><th scope="col">Deployments</th><th scope="col">Allocated</th><th scope="col">Registered</th><th scope="col">Manage</th></tr></thead>
                 <tbody>
                   {data.items.map((u: AdminUserRow) => (
-                    <tr key={u.id}>
+                    <Fragment key={u.id}>
+                    <tr>
                       <td className="cell-primary"><Link to={`/admin/users/${u.id}`}>{u.email}</Link> {u.isAdmin && <span className="admin-badge">admin</span>}</td>
                       <td data-label="Status"><AccountStatus status={u.status} /></td>
-                      <td data-label="Plan">{u.plan ?? (u.access === "none" ? "none" : u.access)}</td>
+                      <td data-label="Subscription">
+                        {u.subscription.plan && <strong>{planName(u.subscription.plan)} </strong>}
+                        <SubscriptionState state={u.subscription.state} /> {u.subscription.managedBy && <ManagedBy by={u.subscription.managedBy} />}
+                      </td>
                       <td data-label="Deployments">{u.deployments ? `${u.deployments.deployments} (${u.deployments.running} running, ${u.deployments.failed} failing)` : "0"}</td>
                       <td data-label="Allocated">{u.deployments ? `${u.deployments.memoryMb} MB · ${u.deployments.cpuCores} CPU` : "—"}</td>
                       <td data-label="Registered">{formatDate(u.createdAt)}</td>
+                      <td data-label="Manage">
+                        <SubscriptionButtons subscription={u.subscription} email={u.email} open={managing?.id === u.id ? managing.action : null}
+                          onPick={(action) => { setNotice(null); setManaging(managing?.id === u.id && managing.action === action ? null : { id: u.id, action }); }} />
+                      </td>
                     </tr>
+                    {managing?.id === u.id && (
+                      <tr><td colSpan={7}>
+                        <SubscriptionDialog key={managing.action} userId={u.id} email={u.email} accountStatus={u.status} subscription={u.subscription} action={managing.action}
+                          onClose={() => setManaging(null)} onDone={async (n) => { setManaging(null); setNotice(n); await reload(); }} />
+                      </td></tr>
+                    )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
@@ -163,8 +182,7 @@ export function AdminUserPage() {
   const { id = "" } = useParams();
   const { data, error, loading, reload } = useAsync(() => adminApi.user(id), [id]);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const [plan, setPlan] = useState("starter");
-  const [months, setMonths] = useState(1);
+  const [managing, setManaging] = useState<SubscriptionAction | null>(null);
   const d = data as any;
 
   async function act(action: "deactivate" | "reactivate" | "suspend" | "unsuspend" | "ban" | "unban", reason: string, stopDeployments?: boolean) {
@@ -183,6 +201,7 @@ export function AdminUserPage() {
   if (!d && loading) return <><PageHeader title="User" /><Card><Loading lines={5} /></Card></>;
   if (!d) return null;
   const u = d.user;
+  const sub: AdminSubscriptionSummary = d.subscription;
 
   return (
     <>
@@ -215,35 +234,33 @@ export function AdminUserPage() {
         </div>
       </Card>
 
-      <Card title="Plan and entitlement">
+      <Card title="Subscription">
         <dl className="details">
+          <dt>Status</dt><dd><SubscriptionState state={sub.state} /></dd>
+          {sub.current && (<><dt>{sub.current.endedAt ? "Last plan" : "Plan"}</dt><dd><strong>{planName(sub.current.plan)}</strong>, {periodText(sub.current)}{sub.current.legacy && " (early plan with larger limits)"}</dd></>)}
+          {sub.current && (<><dt>Managed by</dt><dd><ManagedBy by={sub.current.managedBy} /> {sub.current.managedBy === "manual" ? "Set by an administrator, no payment." : "Changed only through the payment provider."}</dd></>)}
+          {sub.manual && sub.provider && (() => {
+            const other = sub.current?.id === sub.manual.id ? sub.provider : sub.manual;
+            return <><dt>Also holds</dt><dd><strong>{planName(other.plan)}</strong> <SubscriptionState state={other.state} /> <ManagedBy by={other.managedBy} /> {periodText(other)}</dd></>;
+          })()}
           <dt>Deploy access</dt><dd>{d.entitlement.access}{d.entitlement.plan && ` (${d.entitlement.plan})`}</dd>
           {d.entitlement.limits && (<><dt>Limits</dt><dd>{d.entitlement.limits.maxActiveDeployments} running · {d.entitlement.limits.maxSavedProjects} kept · {d.entitlement.limits.maxMemoryMb} MB · {cpuCoresText(d.entitlement.limits.maxCpuCores)} · {d.entitlement.limits.maxDiskMb} MB disk</dd></>)}
         </dl>
         {d.subscriptions.length > 0 && (
           <div className="table-wrap">
             <table className="table-stack">
-              <thead><tr><th scope="col">Plan</th><th scope="col">Status</th><th scope="col">Source</th><th scope="col">From</th><th scope="col">Until</th></tr></thead>
+              <thead><tr><th scope="col">Plan</th><th scope="col">Status</th><th scope="col">Managed by</th><th scope="col">From</th><th scope="col">Until</th></tr></thead>
               <tbody>{d.subscriptions.map((s: any) => (
-                <tr key={s.id}><td className="cell-primary">{s.plan}</td><td data-label="Status">{s.canceledAt ? "cancelled" : s.status}</td><td data-label="Source">{s.source}</td><td data-label="From">{formatDate(s.startsAt)}</td><td data-label="Until">{new Date(s.endsAt).getFullYear() > 2100 ? "no end" : formatDate(s.endsAt)}</td></tr>
+                <tr key={s.id}><td className="cell-primary">{planName(s.plan)}</td><td data-label="Status"><SubscriptionState state={s.state} /></td><td data-label="Managed by"><ManagedBy by={s.managedBy} /></td><td data-label="From">{formatDate(s.startsAt)}</td><td data-label="Until">{s.endedAt ? formatDate(s.endedAt) : s.noEnd ? "no end" : formatDate(s.endsAt)}</td></tr>
               ))}</tbody>
             </table>
           </div>
         )}
-        <div className="admin-filters">
-          <label>Plan<select value={plan} onChange={(e) => setPlan(e.target.value)}>{["free", "starter", "pro", "business", "none"].map((p) => <option key={p} value={p}>{p}</option>)}</select></label>
-          <label>Months (0: no end)<input type="number" min={0} max={36} value={months} onChange={(e) => setMonths(Number(e.target.value))} /></label>
-          <ReasonAction label="Set plan" description={<>Replaces any plan an administrator granted (a paid subscription is never touched) with <strong>{plan}</strong>{plan !== "none" && ` for ${months === 0 ? "no fixed period" : `${months} month(s)`}`}. No payment is involved.</>}
-            onConfirm={async (r) => {
-              setNotice(null);
-              try {
-                const result = await adminApi.changePlan(id, plan, months, r);
-                setNotice(result.capacityWarning ? { ok: false, text: `The plan is now ${plan}. Warning: ${result.capacityWarning}` } : { ok: true, text: `The plan is now ${plan}.` });
-              }
-              catch (e) { setNotice({ ok: false, text: message(e, "The plan could not be changed.") }); }
-              await reload();
-            }} />
-        </div>
+        {sub.provider && !sub.manual && <p className="small">This subscription is managed by Paddle. Cancel or refund it in the Paddle dashboard; to block the account right away, suspend it.</p>}
+        {managing
+          ? <SubscriptionDialog key={managing} userId={id} email={u.email} accountStatus={u.status} subscription={sub} action={managing} onClose={() => setManaging(null)}
+              onDone={async (n) => { setManaging(null); setNotice(n); await reload(); }} />
+          : <SubscriptionButtons subscription={sub} email={u.email} open={null} onPick={(action) => { setNotice(null); setManaging(action); }} />}
       </Card>
 
       <Card title="Deployments">
