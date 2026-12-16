@@ -5,7 +5,7 @@ import { AuthProvider } from "./auth";
 import { DeployDemo } from "./site/deploy/DeployDemo";
 import { demoId, demoUrl } from "./site/deploy/deployScript";
 import { LandingPage } from "./site/LandingPage";
-import { ProductCompare } from "./site/ProductCompare";
+import { HeroVideo } from "./site/HeroVideo";
 import { Steps } from "./site/Steps";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -272,24 +272,22 @@ describe("the Deploy walkthrough", () => {
   });
 });
 
-describe("the hero's comparison", () => {
-  it("sets Tunnel and Deploy side by side, with their commands and the page's own facts, and links to each demo", () => {
-    render(<ProductCompare />);
-    const table = screen.getByRole("table", { name: "AWID Tunnel and AWID Deploy compared" });
-    const cols = within(table).getAllByRole("columnheader");
-    expect(cols.map((c) => c.textContent)).toEqual(["AWID Tunnel> awid http 3000", "AWID Deploy> awid deploy push"]);
-    const row = (label: string) => within(table).getByRole("rowheader", { name: label }).closest("tr")!;
-    const cells = (label: string) => within(row(label)).getAllByRole("cell").map((c) => c.textContent);
-    expect(cells("Runs")).toEqual(["On your machine", "On AWID, as a container"]);
-    expect(cells("Machine off")).toEqual(["The address stops answering", "It keeps running"]);
-    expect(cells("Account")).toEqual(["Not needed to try it", "Needed, with a Starter, Pro or Business plan"]);
-    expect(cells("Price")[0]).toBe("Free during the public preview");
-    expect(cells("Price")[1]).toContain("From $5 a month");
-    expect(within(row("Price")).getByRole("link", { name: "see the plans" }).getAttribute("href")).toBe("#pricing");
-    expect(cells("Address")[0]).toContain("for up to 2 hours");
-    expect(within(table).getByRole("link", { name: "Try Tunnel in the demo below" }).getAttribute("href")).toBe("#tunnel");
-    expect(within(table).getByRole("link", { name: "Try Deploy in the demo below" }).getAttribute("href")).toBe("#deploy");
-    expect(table.querySelector("svg animateMotion, [class*='anim']")).toBeNull();   // still: the demos below are where things move
+describe("the hero's video", () => {
+  it("downloads and plays nothing until the visitor presses play, then hands over to the browser's controls", () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const { container } = render(<HeroVideo />);
+    const video = container.querySelector("video")!;
+    expect(video.getAttribute("preload")).toBe("none");
+    expect(video.autoplay).toBe(false);
+    expect(video.controls).toBe(false);
+    expect(video.getAttribute("src")).toContain("awid-showcase");
+    expect(video.getAttribute("poster")).toContain("awid-showcase-poster");
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Play the AWID video, 3 minutes, with sound" }));
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(video.controls).toBe(true);
+    expect(document.activeElement).toBe(video);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 
@@ -327,7 +325,8 @@ describe("the landing page", () => {
     expect(hero.getByRole("link", { name: /Get started/ }).getAttribute("href")).toBe("#get-started");
     expect(hero.getByRole("link", { name: "Explore the demos" }).getAttribute("href")).toBe("#demo");
     expect(hero.getByRole("link", { name: "Documentation" }).getAttribute("href")).toBe("/docs");
-    expect(hero.getByRole("table", { name: "AWID Tunnel and AWID Deploy compared" })).toBeTruthy();
+    expect(hero.getByRole("button", { name: /Play the AWID video/ })).toBeTruthy();
+    expect(hero.queryByRole("table")).toBeNull();
     expect(hero.queryByRole("tablist")).toBeNull();   // the demos are in their own section, not the hero
 
     const demoSection = within(screen.getByRole("region", { name: "Try AWID in your browser" }));

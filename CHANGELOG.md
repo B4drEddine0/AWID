@@ -13,6 +13,7 @@ part of any CLI release.
 
 ### Dashboard
 
+* **Home page: a three-minute video in the hero**, in place of the Tunnel and Deploy comparison table. It loads only when a visitor presses play.
 * **Administration: activate and deactivate subscriptions.** Each user shows the plan, the subscription's state (active, past due, canceled, expired)
   and whether it is manual or managed by Paddle. Administrators activate Starter, Pro or Business, or deactivate after a confirmation, from the user
   list or the user page; it applies at once and is audited. Paddle subscriptions are never changed by these actions.
