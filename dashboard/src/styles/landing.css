@@ -534,7 +534,7 @@ html:has(.nx) { scroll-padding-top: 84px; }
 .nx ::-webkit-scrollbar-thumb { background: var(--nx-aubergine); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
 .nx ::-webkit-scrollbar-track { background: transparent; }
 
-/* Hero: the promise, and a drawing of the difference between the two products. A faint floor grid echoes the demo's 3D scene. */
+/* Hero: the promise, and the film that shows both products. A faint floor grid echoes the demo's 3D scene. */
 .hero {
   position: relative; isolation: isolate; overflow: clip;
   display: grid; align-content: center;
@@ -552,7 +552,7 @@ html:has(.nx) { scroll-padding-top: 84px; }
   transform: perspective(520px) rotateX(64deg); transform-origin: 50% 100%;
   mask-image: linear-gradient(0deg, transparent 0%, #000 35%, #000 55%, transparent 100%);
 }
-.hero-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: center; gap: clamp(40px, 5vw, 88px); }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr); align-items: center; gap: clamp(40px, 5vw, 88px); }
 .hero-copy { display: flex; flex-direction: column; align-items: flex-start; gap: clamp(20px, 3svh, 30px); }
 .nx .hero-title { margin: 0; font-size: clamp(2.6rem, 1rem + 4.2vw, 5.6rem); font-weight: 600; line-height: 0.95; letter-spacing: -0.045em; }
 .hero-title > span { display: block; text-wrap: balance; }
@@ -566,38 +566,32 @@ html:has(.nx) { scroll-padding-top: 84px; }
 .hero-note { margin: 0; max-width: 46ch; display: inline-flex; align-items: center; gap: 10px; font-size: 0.88rem; color: var(--nx-faint); }
 .hero-note::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--nx-amber); box-shadow: 0 0 0 4px rgb(244 185 127 / 0.15); flex: none; }
 
-/* ProductCompare: Tunnel and Deploy side by side, a spec sheet. Still on purpose: the demos below are where things move. */
-.pc {
+/* HeroVideo: the film's poster under one play button; the browser's own controls once it runs. */
+.hv {
+  position: relative; aspect-ratio: 16 / 9;
   border: 1px solid var(--nx-line-strong); border-radius: 18px; overflow: hidden;
-  background: linear-gradient(180deg, rgb(26 19 32 / 0.8), rgb(12 9 17 / 0.6));
+  background: var(--nx-deep);
   box-shadow: 0 50px 100px -60px rgb(0 0 0 / 0.95), 0 24px 60px -40px rgb(224 122 79 / 0.16);
 }
-.pc-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.92rem; }
-.pc-corner { width: 24%; }
-.pc-table th, .pc-table td { padding: 13px 18px; text-align: left; vertical-align: top; white-space: normal; border-top: 1px solid var(--nx-line); }
-.pc-table thead th, .pc-table thead td { border-top: 0; padding-top: 20px; padding-bottom: 16px; vertical-align: bottom; }
-.pc-head { font-weight: 400; }
-.pc-name { display: flex; align-items: center; gap: 9px; font: 600 1.06rem/1.2 var(--nx-display); color: var(--nx-sand); letter-spacing: -0.01em; }
-.pc-name .icon { width: 18px; height: 18px; flex: none; }
-.pc-tunnel .pc-name .icon { color: var(--nx-violet); }
-.pc-deploy .pc-name .icon { color: var(--nx-amber); }
-.nx .pc-command { display: block; margin-top: 8px; padding: 0; background: none; border: 0; font: 500 0.8rem/1.3 var(--nx-mono); color: var(--nx-sand-2); white-space: nowrap; }
-.pc-command > span { color: var(--nx-apricot); }
-.pc-table .pc-label { font: 500 0.7rem/1.5 var(--nx-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--nx-faint); padding-top: 15px; }
-.pc-cell { color: var(--nx-sand-2); line-height: 1.5; }
-/* The Deploy column sits on a faintly warmer ground, so the two read as two columns at a glance. */
-.pc-table .pc-deploy { background: rgb(244 185 127 / 0.035); border-left: 1px solid var(--nx-line); }
-.nx .pc-cell code { padding: 0; background: none; border: 0; font: 500 0.84rem var(--nx-mono); color: var(--nx-sand); overflow-wrap: anywhere; }
-/* The row that separates them most. */
-.pc-key .pc-cell { color: var(--nx-sand); font-weight: 600; }
-.pc-key .pc-tunnel { color: var(--nx-violet); }
-.pc-key .pc-deploy { color: var(--nx-amber); }
-.pc-table tfoot td { padding-top: 14px; padding-bottom: 18px; }
-.nx .pc-try { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--nx-amber); text-decoration: none; }
-.nx .pc-tunnel .pc-try { color: var(--nx-violet); }
-.nx .pc-try:hover { text-decoration: underline; }
-.pc-try .icon { width: 15px; height: 15px; transform: rotate(90deg); }
-.nx .pc-cell a:not(.pc-try) { color: var(--nx-amber); }
+.hv-video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.hv-video:fullscreen { object-fit: contain; }
+.nx .hv-video:focus-visible { outline-offset: -3px; }
+.hv-play {
+  position: absolute; inset: 0; width: 100%; padding: 0; border: 0; border-radius: inherit; cursor: pointer;
+  display: flex; align-items: flex-end; text-align: left; color: var(--nx-sand); font: inherit;
+  background: linear-gradient(0deg, var(--nx-deep) 17%, rgb(8 6 11 / 0.7) 26%, transparent 46%);
+}
+.nx .hv-play:focus-visible { outline-offset: -4px; border-radius: 18px; }
+.hv-bar { display: flex; align-items: center; gap: 14px; padding: clamp(14px, 1.6vw, 22px); }
+.hv-disc {
+  flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--nx-amber); color: var(--nx-ink); transition: background-color 0.2s var(--nx-ease), transform 0.2s var(--nx-ease);
+}
+.hv-disc svg { width: 28px; height: 28px; }
+.hv-play:hover .hv-disc { background: var(--nx-sand); transform: scale(1.06); }
+.hv-text { display: grid; gap: 2px; line-height: 1.3; }
+.hv-text strong { font-size: 1.06rem; font-weight: 600; }
+.hv-text > span { font-size: 0.88rem; color: var(--nx-sand-2); }
 
 /* The demo section: both demos, one screen tall on desktop. */
 .demo {
@@ -824,14 +818,7 @@ html:has(.nx) { scroll-padding-top: 84px; }
   .hero-actions > .nx-button { flex: 1 1 0; justify-content: center; padding-inline: 12px; font-size: 0.96rem; }
   .nx .hero-docs { flex-basis: 100%; justify-content: center; }
   .hero-note { font-size: 0.84rem; }
-  /* Phones: each row becomes its label over the two answers, side by side. */
-  .pc-table, .pc-table tbody, .pc-table thead, .pc-table tfoot { display: block; }
-  .pc-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .pc-corner { display: none; }
-  .pc-table th, .pc-table td { padding: 10px 12px; }
-  .pc-table .pc-label { grid-column: 1 / -1; padding-top: 12px; padding-bottom: 0; }
-  .pc-table tbody .pc-label + .pc-cell, .pc-table tbody .pc-label ~ .pc-cell { border-top: 0; }
-  .nx .pc-command { white-space: normal; }
+  .hv-disc { width: 48px; height: 48px; }
   /* Phones: name and hint beside the icon, the command on its own line. */
   .nx .hd-tab { grid-template-columns: auto minmax(0, 1fr); row-gap: 8px; column-gap: 10px; padding: 10px; }
   .hd-tab-icon { width: 30px; height: 30px; }
@@ -846,6 +833,8 @@ html:has(.nx) { scroll-padding-top: 84px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .hd-panel { animation: none; }
+  .hv-disc { transition: none; }
+  .hv-play:hover .hv-disc { transform: none; }
   .hs-image, .hs-req { display: none; }
   .hs-container.is-active .hs-pulse, .hs-registry.is-active .hs-layer-top { animation: none; }
   .hs-node, .hs-stroke, .hs-files, .hs-line, .hs-badge, .hs-lock, .nx .hs-cmd, .nx .hd-tab, .hd-tab-icon, .nx .hd-tab-command { transition: none; }
