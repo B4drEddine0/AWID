@@ -45,6 +45,26 @@ public sealed class DashboardHostingTests : IDisposable
     }
 
     [Fact]
+    public async Task Public_pages_get_the_html_the_build_wrote_for_them_and_other_paths_get_index_html()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "index.html"), "<!doctype html><title>AWID</title>");
+        Directory.CreateDirectory(Path.Combine(_root, "pages", "docs"));
+        await File.WriteAllTextAsync(Path.Combine(_root, "pages", "docs.html"), "<!doctype html><title>Docs</title>");
+        await File.WriteAllTextAsync(Path.Combine(_root, "pages", "docs", "installation.html"), "<!doctype html><title>Installation</title>");
+        await using var gateway = await GatewayHost.StartAsync(TestTokens.GatewaySettings(new Dictionary<string, string?> { ["Gateway:DashboardPath"] = _root }));
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = gateway.BaseUri };
+
+        foreach (var (path, title) in new[] { ("/docs", "Docs"), ("/docs/", "Docs"), ("/docs/installation", "Installation"), ("/docs/installation/", "Installation"),
+                     ("/", "AWID"), ("/dashboard", "AWID"), ("/docs/missing", "AWID"), ("/Docs/Installation", "AWID") })
+        {
+            using var response = await http.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Contains($"<title>{title}</title>", await response.Content.ReadAsStringAsync());
+            Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        }
+    }
+
+    [Fact]
     public async Task Distribution_paths_never_fall_back_to_the_dashboard_and_stay_the_apps_on_tunnel_hosts()
     {
         await File.WriteAllTextAsync(Path.Combine(_root, "index.html"), "<!doctype html><title>AWID</title>");

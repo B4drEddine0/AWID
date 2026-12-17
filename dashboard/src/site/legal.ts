@@ -174,3 +174,11 @@ export function isFinal(page: LegalPageId, details: LegalDetails = legalDetails)
 export function paragraphs(text: string): string[] {
   return text.split(/\r?\n\s*\r?\n/).map((p) => p.trim()).filter((p) => p.length > 0);
 }
+
+/** Each legal page's heading and one-line summary: shown on the page, and its title and description for search engines (also in the HTML the build writes for it). */
+export const legalPageText: Record<LegalPageId, { title: string; summary: string }> = {
+  terms: { title: "Terms and Conditions", summary: "How the AWID hosted service is offered." },
+  privacy: { title: "Privacy Policy", summary: "What AWID stores about you, why, for how long, and who else is involved." },
+  refunds: { title: "Refund and cancellation policy", summary: "How to cancel, how plan changes are charged, and how refunds work." },
+  contact: { title: "Contact", summary: "How to reach AWID, and how to report a security problem." },
+};
