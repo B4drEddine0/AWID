@@ -65,7 +65,9 @@ internal sealed class RealPlatform : IAsyncDisposable
 
     private async Task StartCoreAsync()
     {
-        Must(Run("run", "-d", "--name", _registryContainer, "-p", "0:5000", "registry:2"));
+        // Docker Desktop takes a registry without HTTPS on any port of a loopback name. Docker on Linux must be told the name and port (.github/workflows/docker-smoke.yml).
+        var wanted = Environment.GetEnvironmentVariable("AWID_TEST_REGISTRY_PORT") is { Length: > 0 } p ? p : "0";
+        Must(Run("run", "-d", "--name", _registryContainer, "-p", wanted + ":5000", "registry:2"));
         var port = Must(Run("port", _registryContainer, "5000/tcp")).Split('\n')[0].Trim().Split(':')[^1];
         Registry = $"awid-e2e.127.0.0.1.nip.io:{port}";
         Must(Run("run", "-d", "--name", _web, "busybox:1.36", "sleep", "7200"));

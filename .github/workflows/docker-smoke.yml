@@ -51,9 +51,18 @@ jobs:
       - name: Start the isolated ACME environment for the custom-domain certificate tests (Pebble, its DNS stub, Caddy with the repository's Caddyfile)
         # Everything runs on one Docker network on the runner; nothing reaches a public CA or public DNS. See .github/scripts/start-acme-test-env.sh.
         run: .github/scripts/start-acme-test-env.sh
+      - name: Let Docker use the tests' own registry on this machine, which has no HTTPS (reloaded, not restarted, so that the containers above keep running)
+        run: |
+          f=/etc/docker/daemon.json
+          { sudo cat "$f" 2>/dev/null || echo '{}'; } | jq '."insecure-registries" += ["awid-e2e.127.0.0.1.nip.io:5055"]' > "$RUNNER_TEMP/daemon.json"
+          sudo install -m 0644 "$RUNNER_TEMP/daemon.json" "$f"
+          sudo systemctl reload docker
+          sleep 2
+          docker info --format '{{json .RegistryConfig.InsecureRegistryCIDRs}} {{range $name, $_ := .RegistryConfig.IndexConfigs}}{{$name}} {{end}}'
       - name: Run the Docker smoke tests, one at a time (they are memory-hungry, a JVM, composer and bundler in parallel exhaust a hosted runner)
         env:
           AWID_DOCKER_SMOKE: "1"
+          AWID_TEST_REGISTRY_PORT: "5055"
           AWID_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Username=postgres;Password=ci-only-postgres
         run: >
           dotnet test Awid.Tests/Awid.Tests.csproj -c Release --no-build --filter "Category=DockerSmoke"
