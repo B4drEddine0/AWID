@@ -416,7 +416,7 @@ public sealed class DeployApiNetworkTests
             p.WaitForExit();
 
             Assert.True(p.ExitCode == 0, output);
-            Assert.True(File.Exists(Path.Combine(dir, "out", "awid-deploy-0.3.0-linux-x64.tar.gz")));
+            Assert.True(File.Exists(Path.Combine(dir, "out", "awid-deploy-0.4.0-linux-x64.tar.gz")));
         }
         finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
