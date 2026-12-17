@@ -54,6 +54,12 @@ public sealed class AwidToml
     public List<string> BuildSecrets { get; } = [];
 
     /// <summary>
+    /// <c>save_source = true</c>: after each push, keep the source (the build context, encrypted) on the platform, so that a change of a build variable in the dashboard can build the image by
+    /// itself. Off unless the developer asks for it: the source otherwise never leaves their machine.
+    /// </summary>
+    public bool SaveSource { get; set; }
+
+    /// <summary>
     /// True when the file has an <c>[env]</c> section (even an empty one). It decides whether <c>awid deploy push</c> sends environment variables at all: a file without one leaves
     /// the deployment's variables alone, a file with one (the variables listed, or none) states the deployment's complete set.
     /// </summary>
@@ -186,6 +192,7 @@ public sealed class AwidToml
         AddInt("disk", DiskMb);
         AddStr("health_check_path", HealthCheckPath);
         AddStr("dockerfile", Dockerfile);
+        if (SaveSource) lines.Add("save_source = true");
         if (BuildSecrets.Count > 0) lines.Add("build_secrets = [" + string.Join(", ", BuildSecrets.Select(n => $"\"{Escape(n)}\"")) + "]");
 
         if (BuildArgs.Count > 0)
@@ -279,6 +286,9 @@ public sealed class AwidToml
                     break;
                 case "dockerfile":
                     result.Dockerfile = ParseString(valueToken, sourcePath, i + 1);
+                    break;
+                case "save_source":
+                    result.SaveSource = valueToken switch { "true" => true, "false" => false, _ => throw new FormatException($"{sourcePath}:{i + 1}: expected true or false for save_source.") };
                     break;
                 case "build_secrets":
                     result.BuildSecrets.AddRange(ParseStringArray(valueToken, sourcePath, i + 1));

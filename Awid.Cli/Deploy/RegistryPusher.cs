@@ -35,7 +35,7 @@ public sealed partial class RegistryPusher(
             var endpoint = await endpointResolver.ResolveAsync(cancellationToken);
             session = await OpenAsync(credential, endpoint, cancellationToken);
 
-            output.WriteLine($"Pushing {imageWithTag}...");
+            output.WriteLine($"Pushing to the {DeployCommand.ManagedRegistry}...");
             var push = await docker.RunAsync(["push", imageWithTag], session.Environment, output, error, null, cancellationToken);
             if (push.ExitCode != 0 && IsAuthenticationFailure(push.Stderr))
             {
@@ -55,7 +55,7 @@ public sealed partial class RegistryPusher(
             {
                 error.WriteLine($"'docker push' failed (exit {push.ExitCode}).");
                 if (push.Stderr.Contains("requested access to the resource is denied", StringComparison.OrdinalIgnoreCase))
-                    error.WriteLine($"The registry refused access to {imageRepository}. Check that the image in awid.toml is in your own namespace ({credential.RepositoryPrefix}/...).");
+                    error.WriteLine("The registry refused access to this image. Remove the 'image' line from awid.toml: the push then uses your own namespace.");
                 return null;
             }
 
@@ -65,7 +65,6 @@ public sealed partial class RegistryPusher(
             if (imageRef is null)
             {
                 error.WriteLine("Could not determine the image digest after the push.");
-                error.WriteLine($"Looked for a digest of {imageRepository} in the image's RepoDigests.");
                 return null;
             }
 
@@ -129,7 +128,7 @@ public sealed partial class RegistryPusher(
     {
         "REGISTRY_CREDENTIAL_ACTIVE" =>
             $"A registry credential is already active (id {e.CredentialId}{(e.ExpiresAt is { } when ? $", expires {when.ToLocalTime():HH:mm}" : ", still being created")}). 'awid deploy push' never replaces a credential." + Environment.NewLine
-            + "Wait until it expires, or run 'awid deploy registry revoke' to remove it now.",
+            + "An automatic build started from the dashboard uses one too. Wait until it expires or the build is done, or run 'awid deploy registry revoke' to remove it now.",
         "REGISTRY_RATE_LIMITED" => $"Too many registry credentials were requested recently. Try again in {Wait(e.RetryAfter)}.",
         "REGISTRY_PAUSED" => $"Registry access is temporarily paused by the platform operator. Try again {Wait(e.RetryAfter, "later", "in ")}.",
         "REGISTRY_CAPACITY" or "REGISTRY_UNAVAILABLE" => $"The registry is busy or unavailable right now. Try again {Wait(e.RetryAfter, "shortly", "in ")}.",

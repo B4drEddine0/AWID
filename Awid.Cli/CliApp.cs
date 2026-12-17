@@ -26,7 +26,7 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
 
         Usage:
           awid http <port> [options]      Start a tunnel to http://localhost:<port>.
-                                          Without login: a temporary random URL (if the gateway allows it).
+                                          Without login: a temporary random URL, no account needed.
           awid deploy <subcommand>        Manage container deployments (see 'awid deploy --help')
           awid login                      Sign in through your browser and store a token
           awid login --token <token>      Store an existing access token (--paste to type it hidden)
@@ -423,7 +423,7 @@ public sealed class CliApp(TextWriter output, TextWriter error, CliSettings sett
 public sealed class CommandLine
 {
     private static readonly HashSet<string> Flags =
-        ["https", "paste", "no-browser", "anonymous", "help", "no-cache", "yes", "print", "regenerate", "allow-secret-build-arg", "allow-env-removal", "secret", "plain", "stdin", "from-env", "toml-only", "dry-run", "check"];
+        ["https", "paste", "no-browser", "anonymous", "help", "no-cache", "yes", "print", "regenerate", "allow-secret-build-arg", "allow-env-removal", "save-source", "secret", "plain", "stdin", "from-env", "toml-only", "dry-run", "check"];
     // Multimap: options may appear more than once (e.g. --env KEY=VALUE --env KEY2=VALUE2)
     private readonly Dictionary<string, List<string?>> _options = new(StringComparer.Ordinal);
 

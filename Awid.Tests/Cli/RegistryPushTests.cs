@@ -176,7 +176,7 @@ public sealed class RegistryPushTests : IAsyncDisposable
     // ---- preflight --------------------------------------------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("other.azurecr.io/NS/app", "must be in the platform registry")]
+    [InlineData("other.azurecr.io/NS/app", "must be in the AWID managed registry")]
     [InlineData("awiddeploy.azurecr.io/not-my-namespace/app", "must be in your own namespace")]
     [InlineData("awiddeploy.azurecr.io/NS/app:v1", "no tag")]
     [InlineData("awiddeploy.azurecr.io/NS", "must look like")]
@@ -191,6 +191,20 @@ public sealed class RegistryPushTests : IAsyncDisposable
         Assert.Contains(expected, _err.ToString());
         Assert.Empty(_docker.Calls);
         Assert.Empty(_gateway.To("POST", "/api/registry/credentials"));
+    }
+
+    [Fact]
+    public async Task An_awid_toml_that_names_the_registry_by_its_old_address_is_pushed_to_the_public_name()
+    {
+        await StartAsync();
+        _gateway.Status = () => _gateway.Json(200, _gateway.StatusBody().Replace("awiddeploy.azurecr.io", "registry.awid.dev", StringComparison.Ordinal));
+        File.WriteAllText(Path.Combine(_work, "awid.toml"), $"name = \"app\"\nimage = \"old.azurecr.io/{_gateway.Namespace}/app\"\n");
+
+        await PushAsync();
+
+        Assert.Contains(_docker.Calls, c => string.Join(" ", c.Arguments).Contains($"registry.awid.dev/{_gateway.Namespace}/app", StringComparison.Ordinal));
+        Assert.DoesNotContain(_docker.Calls, c => string.Join(" ", c.Arguments).Contains("azurecr.io", StringComparison.Ordinal));
+        Assert.DoesNotContain("azurecr.io", _out.ToString() + _err, StringComparison.Ordinal);
     }
 
     [Fact]

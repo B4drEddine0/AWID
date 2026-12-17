@@ -278,6 +278,8 @@ public sealed partial class DeployCommand
         var parsed = DotEnvFile.Parse(text);
         if (parsed.Problems.Count > 0) return (null, $"--from-file: '{path}' has problems (no values are shown):\n  " + string.Join("\n  ", parsed.Problems));
         if (parsed.Values.Count == 0) return (null, $"--from-file: '{path}' has no variables.");
+        if (parsed.References.Count > 0)
+            error.WriteLine($"Note: the value of {string.Join(", ", parsed.References)} refers to another variable ($NAME). It is sent as it is written: write the full value if your app does not expand it.");
         return (parsed.Values.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal), null);
     }
 
