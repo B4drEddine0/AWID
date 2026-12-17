@@ -348,7 +348,7 @@ awid config | config set gateway <url>
 awid version | --version | -v
 awid update [--check | --version <version>]   update the CLI itself (verified; see docs/distribution.md, "Updating the CLI")
 awid deploy list | status [<id>] | logs <id> [--tail <n>] | restart [<id>] | stop [<id>] | start [<id>] | delete <id>
-awid deploy create --name <name> --image <registry>.azurecr.io/<your-user-id>/<app>@sha256:<digest>
+awid deploy create --name <name> --image <app>@sha256:<digest>
 awid deploy init [--name <name>] [--tech <name>] [--print] | push [--tag <tag>] | env list|set|remove | registry status | registry revoke
 ```
 

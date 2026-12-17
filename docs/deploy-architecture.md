@@ -626,7 +626,7 @@ before the deploy step, because the build and push take time:
 | several | stops before the build; creates and updates **nothing**; lists the ids | lists the ids, shows none |
 | the lookup itself failed (auth, network, 5xx) | stops; creates nothing ("I could not look" is not "there is none") | reports the error |
 
-The name must be 3-63 characters of `a-z`, `0-9`, `-` (checked before anything happens), and it cannot be changed: the Deploy API answers 400 to an update that names another one. The answer to an
+The name must be 3-63 characters of `a-z`, `0-9`, `-` (checked before anything happens), and it cannot be changed (its address can, see `docs/deploy-operations.md`): the Deploy API answers 400 to an update that names another one. The answer to an
 update must be for the same id, name and URL, or the CLI does not report success. A deployment that is already `updating` is not pushed to. An explicit id (`awid deploy status <id>`) works as before,
 without `awid.toml`. The new settings (`port`, `memory`, `cpu`, `disk`, `health_check_path`) come from `awid.toml` and replace the old ones. **Environment variables are the exception, because their values cannot be read back:**
 an `awid.toml` **with** an `[env]` section (or `--env` on the command line) states the deployment's *complete* set, which replaces the old one (an empty `[env]` removes them all); an `awid.toml` **without** an `[env]` section sends
