@@ -116,6 +116,7 @@ public sealed class DeploymentLifecycle(
                 CpuCores = limits is null ? row.CpuCores : Math.Min(row.CpuCores, limits.MaxCpuCores),
                 DiskMb = limits is null ? row.DiskMb : Math.Min(row.DiskMb, limits.MaxDiskMb),
                 PidsLimit = DeployEndpoints.RuntimePidsLimit, HealthCheckPath = row.HealthCheckPath, EnvVars = environment,
+                Subdomains = row.RoutedSubdomains(time.GetUtcNow()),
             };
 
             StartResponse response;

@@ -181,7 +181,54 @@ public static partial class EnvironmentApi
             return Results.Problem("The environment variables could not be opened, so the change was not carried out. Your deployment was not changed. This is a problem of the platform: try again later.", statusCode: 500, title: "Environment unavailable");
         }
 
-        var plain = EnvironmentMeta.PlainNames(expectedMeta);
+        var edit = EnvironmentEdit.Compute(current, expectedMeta, body, "environment variables");
+        if (edit.Problems.Count > 0)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = [.. edit.Problems] }, title: "Invalid environment change", statusCode: 400);   // names only, never values
+        if (!edit.Changed)
+        {
+            return Results.Ok(new EnvironmentChangeResponse(false, [], [], [], [.. edit.NotFound], [], [], deployment.Status, "Nothing changed: the environment already is what you asked for, so the deployment was not restarted."));
+        }
+        var (next, nextPlainStored) = (edit.Next, edit.NextMeta);
+        var (added, updated, removed, notFound, nowPlain, nowSecret) = (edit.Added, edit.Updated, edit.Removed, edit.NotFound, edit.NowPlain, edit.NowSecret);
+
+        string storedNext;
+        try { storedNext = protector.Protect(next); }
+        catch (EnvironmentProtectionException ex)
+        {
+            logger.LogError(ex, "The new environment of deployment {DeploymentId} could not be protected; the change was not begun.", id);
+            return Results.Problem("The environment variables could not be protected, so nothing was stored or changed. Your deployment was not changed. This is a problem of the platform: try again later.", statusCode: 500, title: "Environment unavailable");
+        }
+
+        if (!await runtime.IsAvailableAsync(ct))
+            return Results.Json(new ProblemDetails { Title = "Runtime Manager unavailable", Detail = "The deployment runtime is temporarily unavailable. Please try again. Your deployment was not changed.", Status = 503 }, statusCode: 503);
+
+        ct.ThrowIfCancellationRequested();   // the last point at which the caller can still say no
+
+        var outcome = await updater.UpdateAsync(identity.UserId, id, deployment.Name, next: null, lifetime.ApplicationStopping, keepEnvironment: false,
+            environment: new EnvironmentChange(expectedEnvironment, expectedMeta, storedNext, nextPlainStored));
+
+        if (outcome.Kind == UpdateKind.Refused && outcome.Begin == UpdateBeginOutcome.EnvironmentChanged)
+            return Results.Problem("The environment changed while you were editing it (another save finished first). Nothing was changed. Read it again and repeat your change.", statusCode: 409, title: "Environment changed");
+
+        await DeployEndpoints.RecordOutcomeAsync(http.RequestServices.GetRequiredService<DeploymentHistory>(), deployment, outcome, "environment", DeploymentActors.Owner);
+        if (outcome.Kind != UpdateKind.Updated)
+            return await DeployEndpoints.OutcomeResultAsync(outcome, id, deployment, identity.UserId, repo, protector, logger, "update");
+
+        logger.LogInformation("User {UserId} changed the environment of deployment {DeploymentId} ({Name}): {Added} added, {Updated} updated, {Removed} removed.",
+            identity.UserId, id, deployment.Name, added.Count, updated.Count, removed.Count);   // counts only: never a name or a value
+        return Results.Ok(new EnvironmentChangeResponse(true, [.. added], [.. updated], [.. removed], [.. notFound], [.. nowPlain], [.. nowSecret], "starting",
+            "The deployment was restarted once with the new environment; the new version is health-checked and the previous one is restored if it does not become healthy."));
+    }
+}
+
+/// <summary>What a request makes of a set of variables: the same rules for the runtime environment and the build variables.</summary>
+public sealed record EnvironmentEdit(
+    Dictionary<string, string> Next, string? NextMeta, bool Changed, IReadOnlyList<string> Problems,
+    List<string> Added, List<string> Updated, List<string> Removed, List<string> NotFound, List<string> NowPlain, List<string> NowSecret)
+{
+    public static EnvironmentEdit Compute(Dictionary<string, string> current, string? currentMeta, EnvironmentChangeRequest body, string what)
+    {
+        var plain = EnvironmentMeta.PlainNames(currentMeta);
         var next = new Dictionary<string, string>(current, StringComparer.Ordinal);
         var nextPlain = new HashSet<string>(plain, StringComparer.Ordinal);
         var added = new List<string>(); var updated = new List<string>(); var removed = new List<string>(); var notFound = new List<string>();
@@ -213,53 +260,17 @@ public static partial class EnvironmentApi
             else notFound.Add(name);
         }
 
-        if (invalid.Count > 0)
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = [.. invalid] }, title: "Invalid environment change", statusCode: 400);   // names only, never values
-
-        var totalBytes = next.Sum(kv => (long)kv.Key.Length + kv.Value.Length + 1);
-        if (next.Count > MaxVariables)
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = [$"At most {MaxVariables} environment variables are allowed; this change would leave {next.Count}."] }, title: "Invalid environment change", statusCode: 400);
-        if (totalBytes > MaxTotalBytes)
-            return Results.ValidationProblem(new Dictionary<string, string[]> { ["request"] = [$"The environment would be larger than {MaxTotalBytes / 1024} KB."] }, title: "Invalid environment change", statusCode: 400);
-
-        var nextPlainStored = EnvironmentMeta.Serialize(nextPlain.Where(next.ContainsKey));
-        var unchanged = DictionariesEqual(current, next) && string.Equals(EnvironmentMeta.Serialize(plain.Where(current.ContainsKey)), nextPlainStored, StringComparison.Ordinal);
-        if (unchanged)
+        if (invalid.Count == 0)
         {
-            return Results.Ok(new EnvironmentChangeResponse(false, [], [], [], [.. notFound], [], [], deployment.Status, "Nothing changed: the environment already is what you asked for, so the deployment was not restarted."));
+            if (next.Count > EnvironmentApi.MaxVariables) invalid.Add($"At most {EnvironmentApi.MaxVariables} {what} are allowed; this change would leave {next.Count}.");
+            if (next.Sum(kv => (long)kv.Key.Length + kv.Value.Length + 1) > EnvironmentApi.MaxTotalBytes) invalid.Add($"The {what} would be larger than {EnvironmentApi.MaxTotalBytes / 1024} KB.");
         }
 
-        string storedNext;
-        try { storedNext = protector.Protect(next); }
-        catch (EnvironmentProtectionException ex)
-        {
-            logger.LogError(ex, "The new environment of deployment {DeploymentId} could not be protected; the change was not begun.", id);
-            return Results.Problem("The environment variables could not be protected, so nothing was stored or changed. Your deployment was not changed. This is a problem of the platform: try again later.", statusCode: 500, title: "Environment unavailable");
-        }
-
-        if (!await runtime.IsAvailableAsync(ct))
-            return Results.Json(new ProblemDetails { Title = "Runtime Manager unavailable", Detail = "The deployment runtime is temporarily unavailable. Please try again. Your deployment was not changed.", Status = 503 }, statusCode: 503);
-
-        ct.ThrowIfCancellationRequested();   // the last point at which the caller can still say no
-
-        var outcome = await updater.UpdateAsync(identity.UserId, id, deployment.Name, next: null, lifetime.ApplicationStopping, keepEnvironment: false,
-            environment: new EnvironmentChange(expectedEnvironment, expectedMeta, storedNext, nextPlainStored));
-
-        if (outcome.Kind == UpdateKind.Refused && outcome.Begin == UpdateBeginOutcome.EnvironmentChanged)
-            return Results.Problem("The environment changed while you were editing it (another save finished first). Nothing was changed. Read it again and repeat your change.", statusCode: 409, title: "Environment changed");
-
-        await DeployEndpoints.RecordOutcomeAsync(http.RequestServices.GetRequiredService<DeploymentHistory>(), deployment, outcome, "environment", DeploymentActors.Owner);
-        if (outcome.Kind != UpdateKind.Updated)
-            return await DeployEndpoints.OutcomeResultAsync(outcome, id, deployment, identity.UserId, repo, protector, logger, "update");
-
-        logger.LogInformation("User {UserId} changed the environment of deployment {DeploymentId} ({Name}): {Added} added, {Updated} updated, {Removed} removed.",
-            identity.UserId, id, deployment.Name, added.Count, updated.Count, removed.Count);   // counts only: never a name or a value
-        return Results.Ok(new EnvironmentChangeResponse(true, [.. added], [.. updated], [.. removed], [.. notFound], [.. nowPlain], [.. nowSecret], "starting",
-            "The deployment was restarted once with the new environment; the new version is health-checked and the previous one is restored if it does not become healthy."));
+        var meta = EnvironmentMeta.Serialize(nextPlain.Where(next.ContainsKey));
+        var same = current.Count == next.Count && current.All(kv => next.TryGetValue(kv.Key, out var v) && string.Equals(v, kv.Value, StringComparison.Ordinal))
+            && string.Equals(EnvironmentMeta.Serialize(plain.Where(current.ContainsKey)), meta, StringComparison.Ordinal);
+        return new(next, meta, !same, invalid, added, updated, removed, notFound, nowPlain, nowSecret);
     }
-
-    private static bool DictionariesEqual(Dictionary<string, string> a, Dictionary<string, string> b) =>
-        a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && string.Equals(v, kv.Value, StringComparison.Ordinal));
 }
 
 /// <summary>The build-time variable NAMES of a deployment (stored as <see cref="Deployment.BuildVarsJson"/>). Names only: values are never sent to the platform, by any CLI version.</summary>

@@ -106,7 +106,7 @@ public sealed class PackagingTests : IDisposable
         Assert.Equal("strict", Values(unit, "ProtectSystem").Single());
         Assert.Equal("AF_UNIX AF_INET AF_INET6", Values(unit, "RestrictAddressFamilies").Single());   // Unix socket to the Runtime Manager, TCP to PostgreSQL and the Core API
         Assert.Equal("0077", Values(unit, "UMask").Single());
-        Assert.Equal("/var/lib/awid-deploy/keys", Values(unit, "ReadWritePaths").Single());   // the one thing it writes: the key ring that protects the tenants' environment variables
+        Assert.Equal(["/var/lib/awid-deploy/keys", "-/var/lib/awid-deploy/sources"], Values(unit, "ReadWritePaths"));   // the one thing it writes: the key ring that protects the tenants' environment variables
         Assert.Empty(Values(unit, "MemoryDenyWriteExecute"));   // the .NET JIT needs writable+executable memory
         Assert.Empty(Values(unit, "SystemCallFilter"));          // not verified against this runtime on a real host
         Assert.Contains("DOTNET_EnableDiagnostics=0", Values(unit, "Environment"));
@@ -134,7 +134,7 @@ public sealed class PackagingTests : IDisposable
         var entries = Read("deploy-vm/awid-deploy.tmpfiles.conf").Split('\n').Where(l => l.Length > 0 && !l.StartsWith('#'))
             .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(p => p[1].StartsWith("/var/lib/awid-deploy", StringComparison.Ordinal)).ToList();
 
-        Assert.Equal(["/var/lib/awid-deploy", "/var/lib/awid-deploy/cert", "/var/lib/awid-deploy/keys"], entries.Select(p => p[1]).OrderBy(p => p, StringComparer.Ordinal));
+        Assert.Equal(["/var/lib/awid-deploy", "/var/lib/awid-deploy/cert", "/var/lib/awid-deploy/keys", "/var/lib/awid-deploy/sources"], entries.Select(p => p[1]).OrderBy(p => p, StringComparer.Ordinal));
         Assert.All(entries, p => Assert.Equal(["d", p[1], "0700", "awid-deploy-api", "awid-deploy-api"], p.Take(5)));   // owner-only, owner AND group the Deploy API's own: the Runtime Manager's groups are nowhere
         // The unit's account is the one that owns them, with that group as its own, and the Runtime Manager's groups are not named for it.
         var unit = Settings(DeployUnit);
@@ -672,7 +672,7 @@ public sealed class PackagingTests : IDisposable
             "Runtime__Capacity__MaxTenants=10", "Runtime__Capacity__MaxTotalMemoryMb=8192", "Runtime__Capacity__MaxTotalCpuCores=4", "Runtime__Capacity__MaxTotalDiskMb=40960",
             "Runtime__Capacity__MaxImageSizeMb=1024", "Runtime__Capacity__MaxTotalImageStorageMb=10240") + "\n", UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);
         WriteFile(R("etc/awid/deploy-api.env"), string.Join('\n',
-            "ASPNETCORE_URLS=http://10.9.8.7:9090", "Deploy__CoreUrl=https://core.example.test", $"Deploy__GatewayDeployServiceTokenSha256={Hex('d')}", "Deploy__AcrHostname=registry.example.test") + "\n",
+            "ASPNETCORE_URLS=http://10.9.8.7:9090", "Deploy__CoreUrl=https://core.example.test", $"Deploy__GatewayDeployServiceTokenSha256={Hex('d')}", "Deploy__AcrHostname=registry.example.test", "Deploy__PublicRegistryHost=registry.core.example.test") + "\n",
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead);
         foreach (var credential in new[] { "etc/awid/acr-credential", "etc/awid/credentials/deploy-core-service-secret", "etc/awid/credentials/deploy-db-connection-string" })
             WriteFile(R(credential), Sentinel + "\n", UnixFileMode.UserRead | UnixFileMode.UserWrite);

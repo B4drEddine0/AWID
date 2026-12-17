@@ -19,6 +19,7 @@ builder.Services.AddOptions<DeployOptions>()
     .Validate(o => !string.IsNullOrEmpty(o.CoreUrl), "Deploy:CoreUrl is required")
     .Validate(o => !string.IsNullOrEmpty(o.DeployCoreServiceSecret), "Deploy:DeployCoreServiceSecret is required")
     .Validate(o => o.GatewayDeployServiceTokenSha256Problem() is null, "Deploy:GatewayDeployServiceTokenSha256 is required and must be a SHA-256 digest in hex (exactly 64 characters)")
+    .Validate(o => o.PublicRegistryHostProblem() is null, "Deploy:PublicRegistryHost must be a lower-case host name without a scheme or a path, or empty")
     .Validate(o => o.AcrHostnameProblem() is null, "Deploy:AcrHostname is required and must be the registry host (the same as Runtime:AcrHostname)");
 
 // ---- Database ------------------------------------------------------------------------
@@ -73,6 +74,17 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddDeploymentUpdates();   // updates in place (PUT /deployments/{id}), restarts, and the recovery of interrupted ones
 builder.Services.AddDeployEnvironmentProtection();   // tenants' environment variables are protected with a key ring in Deploy:KeyDirectory (see EnvironmentProtection.cs)
 builder.Services.AddScoped<IRuntimeClient>(sp => sp.GetRequiredService<RuntimeClient>());
+builder.Services.AddSingleton<RegistryAlias>();   // users see the registry's public name only
+builder.Services.AddScoped<IAddressStore, AddressStore>();
+builder.Services.AddScoped<AddressService>();     // the subdomain a deployment is served at
+// Build variables and automatic image builds (off unless the Runtime Manager has a builder image).
+builder.Services.AddScoped<IBuildStore, BuildStore>();
+builder.Services.AddScoped<IImageBuildClient>(sp => sp.GetRequiredService<RuntimeClient>());
+builder.Services.AddScoped<IPushCredentials>(sp => sp.GetRequiredService<CoreApiClient>());
+builder.Services.AddSingleton<SourceArchive>();
+builder.Services.AddSingleton<BuildSignal>();
+builder.Services.AddScoped<BuildService>();
+builder.Services.AddHostedService<BuildWorker>();
 
 // ---- App -----------------------------------------------------------------------------
 
@@ -92,6 +104,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     await EnvironmentEncryptionMigration.RunAsync(db, protector, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("EnvironmentEncryptionMigration"), app.Lifetime.ApplicationStopping);
 }
 
+app.Use((http, next) => app.Services.GetRequiredService<RegistryAlias>().InvokeAsync(http, next));
 app.MapDeployApi();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));

@@ -384,7 +384,7 @@ public sealed class DeployApiNetworkTests
     [Fact]
     public void The_package_version_has_one_source_and_the_sdk_image_is_pinned_by_a_sha256_digest()
     {
-        Assert.Equal("0.3.0", Read("deploy-vm/package/VERSION").Trim());
+        Assert.Equal("0.4.0", Read("deploy-vm/package/VERSION").Trim());
         var image = Read("deploy-vm/package/SDK_IMAGE").Trim();
         Assert.Matches(@"^mcr\.microsoft\.com/dotnet/sdk@sha256:[0-9a-f]{64}$", image);
         Assert.DoesNotMatch(@"sdk:\d", image);                                                      // never a floating tag

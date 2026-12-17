@@ -16,7 +16,7 @@ namespace Awid.Deploy;
 /// failure to handle and a deletion can never be mistaken for "answered". Each request has its own timeout (a start, which includes the image pull,
 /// gets <see cref="DeployOptions.RuntimeStartTimeout"/>); the shared HttpClient has none.
 /// </summary>
-public sealed class RuntimeClient(IHttpClientFactory httpClientFactory, IOptions<DeployOptions> options, ILogger<RuntimeClient> logger) : IRuntimeClient
+public sealed class RuntimeClient(IHttpClientFactory httpClientFactory, IOptions<DeployOptions> options, ILogger<RuntimeClient> logger) : IRuntimeClient, IImageBuildClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -133,6 +133,65 @@ public sealed class RuntimeClient(IHttpClientFactory httpClientFactory, IOptions
         if (!response.IsSuccessStatusCode) throw await FailureAsync("hostnames", response, ct);
         using var doc = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         return doc.RootElement.TryGetProperty("applied", out var applied) && applied.GetBoolean();
+    }
+
+    /// <summary>Sets a deployment's subdomains (see <see cref="IRuntimeClient.SetSubdomainsAsync"/>).</summary>
+    public async Task<bool> SetSubdomainsAsync(string deploymentId, IReadOnlyList<string> subdomains, CancellationToken ct)
+    {
+        using var response = await SendAsync("subdomains", options.Value.RuntimeRequestTimeout, ct,
+            (client, token) => client.PutAsJsonAsync($"http://runtime/deployments/{deploymentId}/subdomains", new SubdomainsRequest { Subdomains = subdomains }, JsonOptions, token));
+        if (!response.IsSuccessStatusCode) throw await FailureAsync("subdomains", response, ct);
+        using var doc = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return doc.RootElement.TryGetProperty("applied", out var applied) && applied.GetBoolean();
+    }
+
+    // ---- image builds (IImageBuildClient) ----------------------------------------------------------------------------------------
+
+    public async Task<bool> BuilderEnabledAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var response = await SendAsync("builder", TimeSpan.FromSeconds(10), ct, (client, token) => client.GetAsync("http://runtime/builder", token));
+            if (!response.IsSuccessStatusCode) return false;   // a Runtime Manager that predates builds
+            using var doc = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            return doc.RootElement.TryGetProperty("enabled", out var enabled) && enabled.GetBoolean();
+        }
+        catch (RuntimeException) { return false; }
+    }
+
+    public async Task StartBuildAsync(string buildId, BuildSpec spec, Func<Stream, CancellationToken, Task> writeSource, CancellationToken ct)
+    {
+        using var response = await SendAsync("build", options.Value.RuntimeStartTimeout, ct, async (client, token) =>
+        {
+            using var content = new PushContent(async (stream, t) =>
+            {
+                await stream.WriteAsync(BuildApiEndpoints.Frame(spec), t);
+                await writeSource(stream, t);
+            }, token);
+            return await client.PostAsync($"http://runtime/builds/{buildId}", content, token);
+        });
+        if (!response.IsSuccessStatusCode) throw await FailureAsync("build", response, ct);
+    }
+
+    public async Task<BuildStatusResponse?> GetBuildAsync(string buildId, CancellationToken ct)
+    {
+        using var response = await SendAsync("build status", options.Value.RuntimeRequestTimeout, ct, (client, token) => client.GetAsync($"http://runtime/builds/{buildId}", token));
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        if (!response.IsSuccessStatusCode) throw await FailureAsync("build status", response, ct);
+        return await response.Content.ReadFromJsonAsync<BuildStatusResponse>(JsonOptions, ct);
+    }
+
+    public async Task CancelBuildAsync(string buildId, CancellationToken ct)
+    {
+        using var response = await SendAsync("build cancel", options.Value.RuntimeRequestTimeout, ct, (client, token) => client.DeleteAsync($"http://runtime/builds/{buildId}", token));
+        if (!response.IsSuccessStatusCode) throw await FailureAsync("build cancel", response, ct);
+    }
+
+    /// <summary>A request body of unknown length, written as it is sent.</summary>
+    private sealed class PushContent(Func<Stream, CancellationToken, Task> write, CancellationToken ct) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => write(stream, ct);
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
     }
 
     /// <summary>What Caddy serves for a custom host name (see <see cref="IRuntimeClient.GetCertificateAsync"/>).</summary>

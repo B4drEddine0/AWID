@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -364,6 +365,16 @@ internal sealed class FakeRuntimeClient : IRuntimeClient
         return applied;
     }
 
+    /// <summary>Every PUT of a deployment's subdomains, in order; and what it does (default: applied).</summary>
+    public List<(string DeploymentId, string[] Subdomains)> SubdomainCalls { get; } = [];
+    public Func<string, IReadOnlyList<string>, Task<bool>>? SubdomainsBehavior { get; set; }
+
+    public Task<bool> SetSubdomainsAsync(string deploymentId, IReadOnlyList<string> subdomains, CancellationToken ct)
+    {
+        lock (_sync) SubdomainCalls.Add((deploymentId, [.. subdomains]));
+        return SubdomainsBehavior is null ? Task.FromResult(true) : SubdomainsBehavior(deploymentId, subdomains);
+    }
+
     public Task<CertificateStatusResponse?> GetCertificateAsync(string hostname, CancellationToken ct)
     {
         lock (_sync)
@@ -461,12 +472,15 @@ internal sealed class DeployApp : IAsyncDisposable
     public FakeDomainRepository Domains { get; } = new();
     public FakeDns Dns { get; } = new();
     public FakeClock Clock { get; } = new();
+    public FakeImageBuilder Builder { get; } = new();
+    public FakePushCredentials PushCredentials { get; } = new();
+    private readonly string _sources = Directory.CreateTempSubdirectory("awid-sources-").FullName;
     public DeployOptions Options { get; }
 
     /// <summary>The protector this host uses: by default the real one on a key ring that lives in memory (shared by the tests of one run), so values are really encrypted.</summary>
     public IEnvironmentProtector Protector { get; }
 
-    private DeployApp(Action<DeployOptions>? configure, int maxDeployments, bool realCoreApi, IEnvironmentProtector? protector, int maxCustomDomains)
+    private DeployApp(Action<DeployOptions>? configure, int maxDeployments, bool realCoreApi, IEnvironmentProtector? protector, int maxCustomDomains, string? database, Action<IServiceCollection>? services)
     {
         Protector = protector ?? TestEnvironment.Shared;
         Options = new DeployOptions
@@ -483,7 +497,21 @@ internal sealed class DeployApp : IAsyncDisposable
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(Options));
-        builder.Services.AddSingleton<IDeploymentRepository>(Repo);
+        // With a database: the real stores, as in production. Without one: the in-memory repository, and stores that would fail if a test reached them.
+        builder.Services.AddDbContext<DeployDbContext>(o => o.UseNpgsql(database ?? "Host=127.0.0.1;Port=1;Database=none;Username=none").UseSnakeCaseNamingConvention());
+        if (database is null) builder.Services.AddSingleton<IDeploymentRepository>(Repo);
+        else builder.Services.AddScoped<IDeploymentRepository, DeploymentRepository>();
+        builder.Services.AddScoped<IAddressStore, AddressStore>();
+        builder.Services.AddScoped<AddressService>();
+        if (database is null) builder.Services.AddSingleton<IBuildStore, NoBuildStore>();
+        else builder.Services.AddScoped<IBuildStore, BuildStore>();
+        builder.Services.AddScoped<BuildService>();
+        builder.Services.AddSingleton<BuildSignal>();
+        builder.Services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
+        builder.Services.AddSingleton<SourceArchive>();
+        builder.Services.AddSingleton<RegistryAlias>();
+        builder.Services.AddSingleton<IImageBuildClient>(Builder);
+        builder.Services.AddSingleton<IPushCredentials>(PushCredentials);
         builder.Services.AddSingleton<IEnvironmentProtector>(Protector);
         builder.Services.AddSingleton<IRuntimeClient>(Runtime);
         builder.Services.AddSingleton<IDeploymentEventStore>(Events);
@@ -505,7 +533,10 @@ internal sealed class DeployApp : IAsyncDisposable
             builder.Services.AddHttpClient("core-api").ConfigurePrimaryHttpMessageHandler(() => new EntitlementsHandler(maxDeployments, Plan));
         }
 
+        Options.SourceDirectory = _sources;
+        services?.Invoke(builder.Services);
         App = builder.Build();
+        App.Use(next => http => App.Services.GetRequiredService<RegistryAlias>().InvokeAsync(http, next));   // as Program does: outermost
         App.MapDeployApi();
         App.StartAsync().GetAwaiter().GetResult();
 
@@ -516,7 +547,7 @@ internal sealed class DeployApp : IAsyncDisposable
 
     /// <param name="realCoreApi">True: the Core API client really calls <see cref="DeployOptions.CoreUrl"/> (a real Gateway) instead of answering from a canned entitlements response.</param>
     /// <param name="protector">Replaces the environment protector (a test of what happens when the key ring does not work).</param>
-    public static DeployApp Start(Action<DeployOptions>? configure = null, int maxDeployments = 2, bool realCoreApi = false, IEnvironmentProtector? protector = null, int maxCustomDomains = 3) => new(configure, maxDeployments, realCoreApi, protector, maxCustomDomains);
+    public static DeployApp Start(Action<DeployOptions>? configure = null, int maxDeployments = 2, bool realCoreApi = false, IEnvironmentProtector? protector = null, int maxCustomDomains = 3, string? database = null, Action<IServiceCollection>? services = null) => new(configure, maxDeployments, realCoreApi, protector, maxCustomDomains, database, services);
 
     /// <summary>The scheme and authority this Deploy API listens on (loopback, OS-assigned port).</summary>
     public string Address => Client.BaseAddress!.GetLeftPart(UriPartial.Authority);
@@ -542,6 +573,7 @@ internal sealed class DeployApp : IAsyncDisposable
     {
         Client.Dispose();
         await App.DisposeAsync();
+        try { Directory.Delete(_sources, recursive: true); } catch (IOException) { }
     }
 
     /// <summary>The plan the fake Core reports, changeable during a test: a downgrade, an upgrade, a lapse (no plan) or a Core that does not answer.</summary>

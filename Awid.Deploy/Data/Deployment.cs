@@ -18,6 +18,34 @@ public sealed class Deployment
 
     public required string PublicUrl { get; set; }
 
+    // ---- Address (see AddressStore) --------------------------------------------------------------
+    // The name identifies the deployment ('awid deploy push' finds it by name) and never changes. The SUBDOMAIN is where it is served; it starts as the name and can be changed.
+
+    /// <summary>The subdomain it is served at, once its owner changed it; null: its <see cref="Name"/>.</summary>
+    public string? Subdomain { get; set; }
+
+    /// <summary>The subdomain it was moved away from, still served (and still held: nobody else can take it) until <see cref="PreviousSubdomainUntil"/>.</summary>
+    public string? PreviousSubdomain { get; set; }
+    public DateTimeOffset? PreviousSubdomainUntil { get; set; }
+
+    /// <summary>The subdomain it is served at now.</summary>
+    public string CurrentSubdomain => Subdomain ?? Name;
+
+    /// <summary>What the Runtime Manager is told: null for a deployment whose address was never changed, otherwise the current subdomain and, during the transition, the previous one.</summary>
+    public IReadOnlyList<string>? RoutedSubdomains(DateTimeOffset now) =>
+        Subdomain is null ? null : PreviousSubdomain is { } previous && PreviousSubdomainUntil > now ? [Subdomain, previous] : [Subdomain];
+
+    // ---- Build variables managed in the dashboard (see BuildVariablesApi) ------------------------
+
+    /// <summary>Build-time variables in the stored (protected) form of an environment; null: none. They reach image builds only, never the running app.</summary>
+    public string? BuildEnvJson { get; set; }
+
+    /// <summary>Which of them are plain (build arguments); every other one is a build secret. The same format as <see cref="EnvMetaJson"/>.</summary>
+    public string? BuildEnvMetaJson { get; set; }
+
+    /// <summary>The build variables changed and no image was built with them yet.</summary>
+    public bool BuildEnvPending { get; set; }
+
     /// <summary>Lifecycle status: starting | running | failed | crashlooping | stopping | deleting | stopped (deleting: a delete was requested and the Runtime Manager has not confirmed it yet)</summary>
     public required string Status { get; set; }
 

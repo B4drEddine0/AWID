@@ -164,7 +164,7 @@ public sealed class DomainService(
         // An inconclusive lookup (a resolver failure): neither loss nor proof. OwnershipLostSince stays as it was.
 
         // 2. Routing.
-        var routing = await checks.RoutingAsync(d.Hostname, deployment.Name, ct);
+        var routing = await checks.RoutingAsync(d.Hostname, deployment.CurrentSubdomain, ct);
         if (routing.Ok) d.RoutingConfirmedAt = now;
 
         // Taken off (or kept off) for its missing ownership record only on a CONCLUSIVE answer: with a resolver failure now, the name keeps the state it has.
@@ -482,7 +482,7 @@ public sealed class DomainService(
             CertificateNotAfter = d.CertificateNotAfter, CertificateCheckedAt = d.CertificateCheckedAt,
             CertificateDetail = expired ? "The certificate has expired and was not renewed; a browser rejects it. Renewal is being retried." : d.CertificateDetail,
             HttpsReady = ready, Url = ready ? $"https://{d.Hostname}" : null,
-            Records = checks.Instructions(d, deployment.Name, apex),
+            Records = checks.Instructions(d, deployment.CurrentSubdomain, apex),
         };
     }
 }

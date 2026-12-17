@@ -42,6 +42,12 @@ public interface IRuntimeClient
     /// </summary>
     Task<bool> SetHostnamesAsync(string deploymentId, IReadOnlyList<string> hostnames, CancellationToken ct);
 
+    /// <summary>
+    /// Sets the subdomains a deployment is served at, the WHOLE current list with the current one first (<c>PUT /deployments/{id}/subdomains</c>; idempotent). Routing only. True when its running
+    /// route says them, false when it does not run. Throws <see cref="RuntimeException"/> (409: another deployment is served there).
+    /// </summary>
+    Task<bool> SetSubdomainsAsync(string deploymentId, IReadOnlyList<string> subdomains, CancellationToken ct);
+
     /// <summary>Whether Caddy serves a trusted certificate for a custom host name; null when no deployment carries it there.</summary>
     Task<CertificateStatusResponse?> GetCertificateAsync(string hostname, CancellationToken ct);
 }

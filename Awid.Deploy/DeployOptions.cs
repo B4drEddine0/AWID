@@ -48,6 +48,31 @@ public sealed class DeployOptions
     /// </summary>
     public string AcrHostname { get; set; } = "";
 
+    /// <summary>
+    /// The public name of the registry (e.g. <c>registry.awid.dev</c>; the Gateway's <c>Registry:PublicHost</c>), the only one a user ever sees: it is accepted in requests in place of
+    /// <see cref="AcrHostname"/> and replaces it in every answer. Empty: none (the registry's own host name is then shown, as before there was one).
+    /// </summary>
+    public string PublicRegistryHost { get; set; } = "";
+
+    /// <summary>How long a deployment's previous subdomain keeps serving it after a change.</summary>
+    public TimeSpan AddressTransition { get; set; } = TimeSpan.FromHours(24);
+
+    // ---- Automatic image builds (a change of a build variable rebuilds the image from the source the owner saved; needs Runtime:BuilderImage) -------------
+
+    /// <summary>Where saved sources are kept, encrypted with the key ring of <see cref="KeyDirectory"/>. Owner-only.</summary>
+    public string SourceDirectory { get; set; } = "/var/lib/awid-deploy/sources";
+
+    /// <summary>The largest source archive (compressed) a user may save per deployment.</summary>
+    public long MaxSourceBytes { get; set; } = 50L * 1024 * 1024;
+
+    /// <summary>Automatic builds a user may start per hour.</summary>
+    public int BuildsPerUserPerHour { get; set; } = 5;
+
+    /// <summary>Why <see cref="PublicRegistryHost"/> is unusable (null when fine or empty).</summary>
+    public string? PublicRegistryHostProblem() =>
+        PublicRegistryHost.Length == 0 || Uri.CheckHostName(PublicRegistryHost) == UriHostNameType.Dns && PublicRegistryHost == PublicRegistryHost.ToLowerInvariant() ? null
+        : "must be a lower-case host name (such as registry.example.com), without a scheme or a path";
+
     /// <summary>How long a start request to the Runtime Manager may take (it includes the image pull). The other Runtime Manager calls use <see cref="RuntimeRequestTimeout"/>.</summary>
     public TimeSpan RuntimeStartTimeout { get; set; } = TimeSpan.FromMinutes(5);
 
