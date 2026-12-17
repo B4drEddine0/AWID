@@ -26,7 +26,7 @@ export function DeploymentFields({ values, errors, limits, set, onImageBlur, nam
       <Field
         label="Name" error={errors.name}
         hint={nameLocked
-          ? "The name, and so the address, cannot be changed. To use another name, create a new deployment."
+          ? "The name cannot be changed. The address can: use Change subdomain on this page."
           : "Becomes the public address of the deployment (https://<name>…). Lower-case letters, digits and hyphens."}
       >
         <input required maxLength={63} autoComplete="off" autoCapitalize="none" spellCheck={false} readOnly={nameLocked} value={values.name} aria-invalid={invalid("name")} onChange={set("name")} />

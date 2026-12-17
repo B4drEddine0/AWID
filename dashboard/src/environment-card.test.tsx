@@ -27,6 +27,8 @@ function gateway(extra: Record<string, Handler> = {}, deployment: () => Deployme
     [`GET /api/deploy/deployments/${ID}`]: () => json(deployment()),
     [`GET /api/deploy/deployments/${ID}/logs?tail=100`]: () => new Response("", { status: 200 }),
     [envKey]: initialEnv,
+    [`GET /api/deploy/deployments/${ID}/address`]: () => new Response(null, { status: 404 }),
+    [`GET /api/deploy/deployments/${ID}/build-variables`]: () => new Response(null, { status: 404 }),
     [`GET /api/deploy/deployments/${ID}/domains`]: () => new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } }),
     ...extra,
   };
@@ -147,7 +149,7 @@ describe("the Environment card", () => {
     renderPage();
     await screen.findByText("DATABASE_URL", {}, slow);
 
-    fireEvent.click(screen.getByRole("button", { name: "Paste several…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import from .env…" }));
     fireEvent.change(screen.getByLabelText(/Paste KEY=VALUE lines/), { target: { value: "A_KEY=1\nbroken line with PRIVATE-TEXT\nNODE_ENV=production" } });
     fireEvent.click(screen.getByRole("button", { name: "Line these up" }));
 
@@ -163,7 +165,7 @@ describe("the Environment card", () => {
 
     lineUp("NEXT_PUBLIC_API_URL", "https://x.example");
 
-    expect(screen.getByText(/compiled into your browser code when the app is BUILT/)).toBeTruthy();
+    expect(screen.getByText(/compiled into your browser code when the image is BUILT/)).toBeTruthy();
   });
 
   it("undoes a lined-up change and discards them all", async () => {

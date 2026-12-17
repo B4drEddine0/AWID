@@ -56,7 +56,7 @@ function errorText(e: unknown, fallback: string): string {
  * The custom domains of a deployment: the deployment keeps its own https://<name>.awid.tech address; each custom domain is added, proven with a TXT record, pointed to
  * AWID with a CNAME (or A records for an apex domain), and then served with its own HTTPS certificate. Every check happens on the platform; the page only shows it.
  */
-export function DomainsSection({ deploymentId, deploymentName, emailVerified }: { deploymentId: string; deploymentName: string; emailVerified: boolean }) {
+export function DomainsSection({ deploymentId, publicUrl, emailVerified }: { deploymentId: string; publicUrl: string; emailVerified: boolean }) {
   const list = useAsync(() => loadDomains(deploymentId), [deploymentId]);
   const [hostname, setHostname] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -68,7 +68,7 @@ export function DomainsSection({ deploymentId, deploymentName, emailVerified }: 
   if (list.data.kind === "unsupported" || !list.data.available) {
     return (
       <Card title={title}>
-        <p className="section-note">Custom domains are not available on this platform yet. Your deployment is served at https://{deploymentName}.awid.tech.</p>
+        <p className="section-note">Custom domains are not available on this platform yet. Your deployment is served at {publicUrl}.</p>
       </Card>
     );
   }
@@ -125,7 +125,7 @@ export function DomainsSection({ deploymentId, deploymentName, emailVerified }: 
   return (
     <Card title={title}>
       <p className="section-note">
-        Serve this deployment at your own domain as well as at https://{deploymentName}.awid.tech. AWID checks your DNS before connecting a domain and obtains its HTTPS certificate
+        Serve this deployment at your own domain as well as at {publicUrl}. AWID checks your DNS before connecting a domain and obtains its HTTPS certificate
         automatically. {max !== null && <>Your plan: {used} of {max} custom domain{max === 1 ? "" : "s"} in use.</>}
       </p>
       {failure && <ErrorBanner message={failure} />}

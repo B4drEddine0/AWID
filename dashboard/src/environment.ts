@@ -4,6 +4,7 @@
 import type { EnvironmentChange, EnvironmentVariable } from "./api";
 import { classifyName, isPublicBuildName } from "./envNames";
 import { parseEnv } from "./deploy";
+import { parseDotEnv } from "./dotenv";
 
 export const MAX_VARIABLES = 128;
 export const MAX_VALUE_LENGTH = 16 * 1024;
@@ -32,7 +33,11 @@ export function validateValue(value: string): string | null {
   return null;
 }
 
-export interface EditInput { name: string; value: string; secret: boolean }
+export interface EditInput {
+  name: string; value: string; secret: boolean;
+  /** The value is meant as it is, even when it is empty (a .env line `NAME=`, or "set it to an empty value"). */
+  stated?: boolean;
+}
 
 /**
  * Lines up an addition or a change of one variable. For an existing variable, an EMPTY value means "leave the value as it is": only the flag may change, and only plain -> secret
@@ -47,9 +52,9 @@ export function stageEdit(staged: readonly StagedChange[], existing: readonly En
   const current = existing.find((v) => v.name === input.name);
   let change: StagedChange;
   if (!current) {
-    if (input.value === "") return { staged: [...staged], error: "Enter a value for the new variable." };
+    if (input.value === "" && !input.stated) return { staged: [...staged], error: "Enter a value, or choose to set it to an empty value." };
     change = { action: "add", name: input.name, value: input.value, secret: input.secret };
-  } else if (input.value === "") {
+  } else if (input.value === "" && !input.stated) {
     if (current.secret === input.secret) return { staged: [...staged], error: "Nothing to change: enter a new value, or change the Secret setting." };
     if (!input.secret) return { staged: [...staged], error: `'${input.name}' is secret. To make it plain, enter its value again: the stored value is never shown.` };
     change = { action: "make-secret", name: input.name };
@@ -84,11 +89,16 @@ export function stagePaste(staged: readonly StagedChange[], existing: readonly E
     if (valueProblem) { problems.push(`${name}: ${valueProblem}`); continue; }
     const current = existing.find((v) => v.name === name);
     const secret = current ? current.secret : classifyName(name).secret;
-    const result = stageEdit(next, existing, { name, value, secret });
+    const result = stageEdit(next, existing, { name, value, secret, stated: true });
     if (result.error) problems.push(`${name}: ${result.error}`); else next = result.staged;
   }
   if (Object.keys(parsed.vars).length === 0 && problems.length === 0) problems.push("Nothing to add: paste KEY=VALUE lines.");
   return { staged: problems.length > 0 && Object.keys(parsed.vars).length === 0 ? [...staged] : next, problems };
+}
+
+/** Names in pasted .env text whose value refers to another variable, which nothing here expands. */
+export function referencesIn(text: string): string[] {
+  return parseDotEnv(text).references;
 }
 
 /** The request for everything lined up: ONE request, which the platform applies as ONE restart however many variables it carries. */
@@ -107,8 +117,8 @@ export function buildChange(staged: readonly StagedChange[]): EnvironmentChange 
 /** What the review shows for each lined-up change. Never contains a value. */
 export function describeStaged(c: StagedChange): string {
   switch (c.action) {
-    case "add": return `Add ${c.name} (${c.secret ? "secret" : "plain"})`;
-    case "update": return `Change ${c.name}${c.flagChanged ? ` and make it ${c.secret ? "secret" : "plain"}` : ""}`;
+    case "add": return `Add ${c.name} (${c.secret ? "secret" : "plain"}${c.value === "" ? ", empty" : ""})`;
+    case "update": return `Change ${c.name}${c.value === "" ? " to an empty value" : ""}${c.flagChanged ? ` and make it ${c.secret ? "secret" : "plain"}` : ""}`;
     case "make-secret": return `Make ${c.name} secret (its value is kept)`;
     case "remove": return `Remove ${c.name}`;
   }

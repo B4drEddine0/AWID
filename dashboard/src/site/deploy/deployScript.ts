@@ -2,13 +2,11 @@ import type { Line } from "../experience/script";
 
 // What the Deploy demo prints. Lines marked "cli" reproduce the CLI's real output (Awid.Cli/Deploy/DeployCommand.cs,
 // DeployCommand.Init.cs, DeployCommand.Env.cs, RegistryPusher.cs) for an example project; "demo" lines are this page
-// talking, and say so. The registry and the user id are placeholders, exactly as in the documentation: the demo never
-// shows a real registry, never builds, pushes or deploys anything, and never contacts AWID.
+// talking, and say so. The demo never builds, pushes or deploys anything, and never contacts AWID.
 
 export const demoName = "my-app";
 export const demoId = "8c1f0e52-3b7a-4d19-9e6f-2a4b5c6d7e8f";
 export const demoUrl = `https://${demoName}.awid.tech`;
-export const demoImage = `<registry>.azurecr.io/<your-user-id>/${demoName}`;
 
 /** A deployment's status, as the platform reports it (the CLI's 'awid deploy status' words). */
 export type DeployStatus = "starting" | "running" | "updating" | "stopping" | "stopped";
@@ -60,7 +58,6 @@ export const init: Line[] = [
   cli("Created Dockerfile, .dockerignore, awid.toml"),
   blank,
   cli(`  name  = "${demoName}"`),
-  cli(`  image = "${demoImage}"`),
   cli("  port  = 8080"),
   blank,
   cli("The files are yours: review and edit them. AWID never overwrites them."),
@@ -81,11 +78,11 @@ export function build(digest: string, update: boolean): Line[] {
     cli(update
       ? `Deployment '${demoName}' exists (${demoId}): this push updates it in place (same id and URL).`
       : `No deployment named '${demoName}' yet: this push creates it.`),
-    cli(`Building ${demoImage}:latest for linux/amd64...`),
+    cli(`Building '${demoName}' for linux/amd64...`),
     { text: "… docker build output …", tone: "demo" },
-    cli(`Pushing ${demoImage}:latest...`),
+    cli("Pushing to the AWID managed registry..."),
     cli("Resolving image digest..."),
-    cli(`  → ${demoImage}@sha256:${digest}`),
+    cli(`  → ${demoName}@sha256:${digest}`),
     blank,
   ];
 }

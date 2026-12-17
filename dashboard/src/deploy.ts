@@ -3,6 +3,7 @@
 // and they mirror the server's rules (Awid.Runtime.ImageReference, TenantNaming and RequestValidator) as they are today.
 
 import { ApiError, type CreateDeployment, type Deployment, type DeploymentEvent } from "./api";
+import { parseDotEnv } from "./dotenv";
 
 // ---- Status ------------------------------------------------------------------------------------------------------------------------
 
@@ -131,7 +132,7 @@ export function imageRefProblems(imageRef: string, ownerId: string): string[] {
   const host = name.slice(0, slash);
   const hostName = (host.includes(":") ? host.slice(0, host.indexOf(":")) : host).toLowerCase();
   if (!hostPattern.test(host) || !hostName.includes(".") || ipv4Pattern.test(hostName) || hostName === "localhost" || hostName.endsWith(".localhost")) {
-    problems.push(`The registry host '${host}' is not a registry host name such as myregistry.azurecr.io. Use the image reference that 'awid deploy push' prints.`);
+    problems.push(`The registry host '${host}' is not a registry host name. Enter the image as 'awid deploy push' prints it (<name>@sha256:…), without a registry.`);
   }
 
   const repository = name.slice(slash + 1);
@@ -157,28 +158,11 @@ export function deploymentNameProblem(name: string): string | null {
 }
 
 const MAX_ENV_VARS = 128;
-const envKeyPattern = /^[A-Za-z_][A-Za-z0-9_]{0,254}$/;
 
-/**
- * Parses `KEY=VALUE` lines. Blank lines and lines starting with `#` are skipped. Problems never repeat a line's content, which may be a secret.
- */
+/** The variables in the text of a .env file (see dotenv.ts). Problems never repeat a line's content, which may be a secret. */
 export function parseEnv(text: string): { vars: Record<string, string>; problems: string[] } {
-  const vars: Record<string, string> = {};
-  const problems: string[] = [];
-  text.split(/\r?\n/).forEach((line, index) => {
-    if (line.trim() === "" || line.trimStart().startsWith("#")) return;
-    const eq = line.indexOf("=");
-    const key = eq > 0 ? line.slice(0, eq).trim() : "";
-    if (!key) {
-      problems.push(`Line ${index + 1}: use KEY=VALUE (the variable name is missing).`);
-    } else if (!envKeyPattern.test(key)) {
-      problems.push(`Line ${index + 1}: the variable name must start with a letter or underscore and contain only letters, digits and underscores.`);
-    } else if (Object.hasOwn(vars, key)) {
-      problems.push(`Line ${index + 1}: ${key} is already set on an earlier line.`);
-    } else {
-      vars[key] = line.slice(eq + 1);
-    }
-  });
+  const { values: vars, problems: found } = parseDotEnv(text);
+  const problems = found.map((p) => p[0].toUpperCase() + p.slice(1));
   if (Object.keys(vars).length > MAX_ENV_VARS) problems.push(`At most ${MAX_ENV_VARS} environment variables are allowed.`);
   return { vars, problems };
 }
@@ -432,7 +416,12 @@ const eventWords: Record<string, string> = {
   rolled_back: "Previous version restored",
   restarted: "Restarted",
   restart_failed: "Restart failed",
-  environment_changed: "Environment variables changed",
+  environment_changed: "Runtime variables changed",
+  build_variables_changed: "Build variables changed",
+  build_started: "Image build started",
+  build_succeeded: "New image built and deployed",
+  build_failed: "Image build failed",
+  address_changed: "Address changed",
   stop_requested: "Stop requested",
   stopped: "Stopped",
   stop_failed: "Stop not confirmed yet",

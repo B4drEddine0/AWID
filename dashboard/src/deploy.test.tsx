@@ -44,7 +44,7 @@ function gateway(routes: Record<string, Handler>) {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     const handler = all[key];
     // A platform that predates the environment API (the Environment card says so quietly): these tests are about something else unless they route it.
-    if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/env$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
+    if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/(env|address|build-variables)$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
     // Likewise a platform that predates custom domains (the Domains card says so quietly).
     if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/domains$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
     if (!handler) throw new Error(`unexpected request: ${key}`);
@@ -279,7 +279,7 @@ describe("name and environment rules", () => {
     expect(parsed.problems).toHaveLength(4);
     expect(parsed.problems.join(" ")).not.toMatch(/secret-value/);
     expect(parsed.problems[0]).toMatch(/Line 2/);
-    expect(parsed.problems[3]).toMatch(/Line 5: A is already set/);
+    expect(parsed.problems[3]).toMatch(/Line 5: 'A' is already set/);
   });
 
   it("allows at most 128 variables", () => {

@@ -55,12 +55,12 @@ const deploySteps: Step[] = [
   {
     n: "03", title: "Describe the project", cmd: "awid deploy init",
     body: <>AWID recognises the project (Next.js, Node.js, Vite, ASP.NET Core, FastAPI, Django, Go, Spring Boot, Laravel, Rails and more) and writes <code>awid.toml</code>, a <code>Dockerfile</code> and a <code>.dockerignore</code>. It only creates files: yours are never overwritten. <Link to="/docs/deploy-projects">Supported projects</Link></>,
-    out: ["Created Dockerfile, .dockerignore, awid.toml", "", '  name  = "my-app"', '  image = "<registry>.azurecr.io/<your-user-id>/my-app"', "  port  = 8080", "", "The files are yours: review and edit them. AWID never overwrites them."],
+    out: ["Created Dockerfile, .dockerignore, awid.toml", "", '  name  = "my-app"', "  port  = 8080", "", "The files are yours: review and edit them. AWID never overwrites them."],
   },
   {
     n: "04", title: "Build, push and deploy", cmd: "awid deploy push",
     body: <>Docker builds the image for linux/amd64 and the CLI pushes it with a short-lived credential. The first push creates the deployment at <code>https://my-app.awid.tech</code>; every later push updates the same one, and a version that fails its health check within 45 seconds is rolled back.</>,
-    out: ["No deployment named 'my-app' yet: this push creates it.", "Building <registry>.azurecr.io/<your-user-id>/my-app:latest for linux/amd64...", "Pushing <registry>.azurecr.io/<your-user-id>/my-app:latest...", "Resolving image digest...", "  → <registry>.azurecr.io/<your-user-id>/my-app@sha256:<digest>", "", "Deploying 'my-app'...", "Deployment created!", `  ID:     ${deployId}`, "  URL:    https://my-app.awid.tech", "  Status: starting"],
+    out: ["No deployment named 'my-app' yet: this push creates it.", "Building 'my-app' for linux/amd64...", "Pushing to the AWID managed registry...", "Resolving image digest...", "  → my-app@sha256:<digest>", "", "Deploying 'my-app'...", "Deployment created!", `  ID:     ${deployId}`, "  URL:    https://my-app.awid.tech", "  Status: starting"],
   },
   {
     n: "05", title: "Operate it", cmd: "awid deploy status",
