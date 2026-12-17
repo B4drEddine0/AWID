@@ -118,5 +118,6 @@ Read from `/etc/awid/runtime.env`; names map to `Runtime:*`.
 | `DEPLOY_API_URL` | `https://deploy.example.com` |
 | `Deploy__CoreUrl` | `https://tunnel.example.com` |
 | `Deploy__AcrHostname`, `Runtime__AcrHostname` | `myregistry.azurecr.io` |
+| `REGISTRY_PUBLIC_HOST`, `Deploy__PublicRegistryHost` (what users see instead) | `registry.tunnel.example.com` |
 | `Deploy__CustomDomains__ExpectedIPv4__0` | the Deploy VM's public IPv4 address (documentation range: `203.0.113.10`) |
 | Local development database | `Host=127.0.0.1;Port=5432;Database=mytunnel;Username=mytunnel;Password=mytunnel-dev` (the loopback-only development container) |

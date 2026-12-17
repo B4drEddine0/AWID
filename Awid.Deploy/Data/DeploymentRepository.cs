@@ -7,6 +7,9 @@ namespace Awid.Deploy.Data;
 /// <summary>The user already has an ACTIVE deployment with this name (the name is the deployment's address; a deleted deployment does not hold it).</summary>
 public sealed class DeploymentNameInUseException(string name) : Exception($"The user already has an active deployment named '{name}'.");
 
+/// <summary>The address <c>{name}.{domain}</c> is another deployment's (whoever owns it).</summary>
+public sealed class AddressInUseException(string name) : Exception($"The address '{name}' is already in use.");
+
 /// <summary>
 /// Persistent deployment store backed by PostgreSQL.
 /// Replaces the in-memory <c>DeploymentStore</c> and survives Deploy API restarts.
@@ -108,6 +111,14 @@ public sealed class DeploymentRepository(DeployDbContext db) : IDeploymentReposi
         {
             await tx.RollbackAsync(ct);
             throw new DeploymentNameInUseException(deployment.Name);
+        }
+
+        // The name is the new deployment's address: no other deployment, of anybody, may be served there (or have just moved away from it). Under the same lock as a change of address.
+        await AddressStore.LockAsync(db, ct);
+        if (await AddressStore.HolderAsync(db, deployment.Name, null, ct) is not null)
+        {
+            await tx.RollbackAsync(ct);
+            throw new AddressInUseException(deployment.Name);
         }
 
         try

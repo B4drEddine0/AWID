@@ -538,7 +538,7 @@ public sealed class DeployVmConfigTests
     public void Tmpfiles_creates_the_socket_directory_root_awid_runtime_setgid_with_no_access_for_others()
     {
         var entries = Lines(Read("deploy-vm/awid-deploy.tmpfiles.conf")).Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToDictionary(p => p[1]);
-        Assert.Equal(["/run/caddy", "/run/awid-runtime", "/var/lib/awid-deploy", "/var/lib/awid-deploy/keys", "/var/lib/awid-deploy/cert"], entries.Keys.ToList());
+        Assert.Equal(["/run/caddy", "/run/awid-runtime", "/var/lib/awid-deploy", "/var/lib/awid-deploy/keys", "/var/lib/awid-deploy/cert", "/var/lib/awid-deploy/sources"], entries.Keys.ToList());
 
         var parts = entries["/run/caddy"];
         Assert.Equal("d", parts[0]);

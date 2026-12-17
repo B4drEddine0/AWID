@@ -55,6 +55,29 @@ public sealed class RuntimeOptions
     /// <summary>Totals across all tenants (running or not): number of deployments and the sum of their memory, CPU and disk limits. Unset = not configured.</summary>
     public CapacityOptions Capacity { get; set; } = new();
 
+    // ---- Image builds (a deployment whose owner saved its source: a change of a build variable builds a new image here; see ImageBuilder) ---------------
+
+    /// <summary>The builder image, pinned by digest (<c>ghcr.io/osscontainertools/kaniko@sha256:…</c>). The operator pre-pulls it. Empty (the default): no builds on this host.</summary>
+    public string BuilderImage { get; set; } = "";
+
+    public int BuildMemoryMb { get; set; } = 2048;
+    public double BuildCpuCores { get; set; } = 1.0;
+
+    /// <summary>The builder container's disk limit. 0: none (only for a host whose storage has no project quotas, which is never production).</summary>
+    public int BuildDiskMb { get; set; } = 8192;
+    public int BuildPids { get; set; } = 1024;
+    public TimeSpan BuildTimeout { get; set; } = TimeSpan.FromMinutes(20);
+
+    /// <summary>Tests only: the registry is plain HTTP.</summary>
+    public bool BuildAllowInsecureRegistry { get; set; }
+
+    /// <summary>Why the builder configuration is unusable, or null (also when builds are off).</summary>
+    public string? BuilderProblem() =>
+        BuilderImage.Length == 0 ? null
+        : !System.Text.RegularExpressions.Regex.IsMatch(BuilderImage, @"^[a-z0-9./_:-]+@sha256:[0-9a-f]{64}\z") ? "Runtime:BuilderImage must be pinned by digest (name@sha256:…)."
+        : BuildMemoryMb < 256 || !double.IsFinite(BuildCpuCores) || BuildCpuCores <= 0 || BuildPids < 64 || BuildDiskMb < 0 || BuildTimeout <= TimeSpan.Zero ? "The limits of image builds (Runtime:Build…) must be positive."
+        : null;
+
     /// <summary>Path to the Caddy admin Unix socket.</summary>
     public string CaddyAdminSocket { get; set; } = "/run/caddy/admin.sock";
 

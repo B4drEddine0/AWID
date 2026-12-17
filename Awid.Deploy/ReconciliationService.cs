@@ -117,6 +117,7 @@ public sealed class ReconciliationService(
         {
             DeploymentId = row.DeploymentId, DeploymentName = row.Name, ImageRef = row.ImageRef, OwnerId = row.UserId.ToString("D"), Port = row.Port,
             MemoryMb = row.MemoryMb, CpuCores = row.CpuCores, DiskMb = row.DiskMb, PidsLimit = DeployEndpoints.RuntimePidsLimit, HealthCheckPath = row.HealthCheckPath, EnvVars = env,
+            Subdomains = row.RoutedSubdomains(time.GetUtcNow()),
         };
 
         try
@@ -223,6 +224,7 @@ public sealed class ReconciliationService(
                         stopped++;
                         var did = await scope.ServiceProvider.GetRequiredService<DeploymentLifecycle>().ReconcileAsync(deployment, ct);
                         if (did is not null) logger.LogInformation("ReconciliationService: stopped deployment {Id}: {What}.", deployment.DeploymentId, did);
+                        if (scope.ServiceProvider.GetService<AddressService>() is { } stoppedAddresses) await stoppedAddresses.SyncAsync(deployment, running: false, ct);
                         continue;
                     }
 
@@ -260,6 +262,13 @@ public sealed class ReconciliationService(
                             await repo.MarkCreationCompletedAsync(deployment.DeploymentId, now, ct);
 
                         if (status.Status == DeploymentStatus.Running) _recoveryAttempts.Remove(deployment.DeploymentId);   // seen healthy: the count starts over
+
+                        // It is served where its row says (a change that was not confirmed, a Runtime Manager that restarted), and a previous address ends when its time is over.
+                        if (deployment.Subdomain is not null && scope.ServiceProvider.GetService<AddressService>() is { } addresses)
+                        {
+                            try { await addresses.SyncAsync(deployment, running: status.Status is not (DeploymentStatus.Stopped or DeploymentStatus.Stopping), ct); }
+                            catch (RuntimeException ex) { logger.LogWarning(ex, "ReconciliationService: the address of {Id} could not be applied; retried at the next pass.", deployment.DeploymentId); }
+                        }
 
                         // The database still wants it and the Runtime Manager reports it STOPPED (its container exists but is not running: a VM or Docker restart, a crash).
                         // Containers have no restart policy, so nobody else will start it. The Deploy API owns "what is wanted" and has everything needed in its row.

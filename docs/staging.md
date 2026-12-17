@@ -76,7 +76,7 @@ The tests in `Awid.Tests/Gateway/StagingHostnameTests.cs` and the `deployment` C
 
 Consequences:
 * Random subdomains (the default for `awid http <port>`) now work over HTTPS on awid.dev.
-* **Anonymous tunnels stay off** on staging: keep `ANONYMOUS_TUNNELS_ENABLED` unset, which is the default. The CLI then answers "This gateway requires an account". Enabling them is a separate decision. Before that, confirm that the gateway sees real client addresses (see `docs/deployment.md`).
+* **Anonymous tunnels** are on for awid.dev (`ANONYMOUS_TUNNELS_ENABLED=true`) and stay off on any other staging gateway: there, keep `ANONYMOUS_TUNNELS_ENABLED` unset, which is the default. The CLI then answers "This gateway requires an account". Enabling them is a separate decision. Before that, confirm that the gateway sees real client addresses (see `docs/deployment.md`).
 * Reserved names (`demo`, …) are first come, first served like any unreserved subdomain. Reserve the ones you use in a dashboard project.
 * Use the dashed form for sslip.io names. `demo.203.0.113.10.sslip.io` resolves to the same IP, but it is a different name and has no certificate.
 * Use a **static** public IP. On Azure, a dynamic IP can change when the VM is deallocated. The sslip.io names and the awid.dev records then point at the wrong place.

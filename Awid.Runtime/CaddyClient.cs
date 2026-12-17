@@ -48,6 +48,47 @@ public sealed class CaddyClient(IHttpClientFactory httpClientFactory, IFirewallG
     // process, before the reconciler adopted what Caddy holds or the Deploy API pushed them again); an empty list, or an ended lease, is a deliberate "none".
     private readonly ConcurrentDictionary<string, Lease> _customHostnames = new(StringComparer.Ordinal);
 
+    // The subdomains of each deployment (current first). Unknown (no entry) means its own name: every deployment whose address was never changed.
+    private readonly ConcurrentDictionary<string, string[]> _subdomains = new(StringComparer.Ordinal);
+
+    /// <summary>A deployment is served at its current subdomain and, for a while after a change, at the one before.</summary>
+    public const int MaxSubdomains = 2;
+
+    /// <summary>The subdomains recorded for a deployment, current first; null when none were (it is served at its name).</summary>
+    public IReadOnlyList<string>? SubdomainsOf(string deploymentId) => _subdomains.TryGetValue(deploymentId, out var names) ? names : null;
+
+    /// <summary>Records a deployment's subdomains (validated with the rules of a deployment name). Does not touch Caddy.</summary>
+    public IReadOnlyList<string> SetSubdomains(string deploymentId, IEnumerable<string> subdomains)
+    {
+        TenantNaming.RequireDeploymentId(deploymentId);
+        var names = subdomains.Distinct(StringComparer.Ordinal).ToArray();
+        if (names.Length is 0 or > MaxSubdomains) throw new ArgumentException($"A deployment has 1 to {MaxSubdomains} subdomains.", nameof(subdomains));
+        foreach (var name in names)
+            if (TenantNaming.DeploymentNameProblem(name) is { } problem) throw new ArgumentException(problem, nameof(subdomains));
+        _subdomains[deploymentId] = names;
+        return names;
+    }
+
+    /// <summary>After a restart of this process: takes the subdomains from what Caddy's route (or else the container's label) still says. Never overrides what is recorded.</summary>
+    public void AdoptSubdomains(string deploymentId, IReadOnlyList<string> routeHosts, string? label)
+    {
+        if (_subdomains.ContainsKey(deploymentId)) return;
+        var suffix = "." + options.Value.PublicDomain;
+        var names = routeHosts.Where(h => h.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).Select(h => h[..^suffix.Length].ToLowerInvariant())
+            .Where(n => TenantNaming.DeploymentNameProblem(n) is null).Distinct(StringComparer.Ordinal).Take(MaxSubdomains).ToArray();
+        if (names.Length == 0 && label is not null && TenantNaming.DeploymentNameProblem(label) is null) names = [label];
+        if (names.Length > 0) _subdomains.TryAdd(deploymentId, names);
+    }
+
+    internal void RestoreSubdomains(string deploymentId, IReadOnlyList<string>? previous)
+    {
+        if (previous is null) _subdomains.TryRemove(deploymentId, out _);
+        else _subdomains[deploymentId] = [.. previous];
+    }
+
+    /// <summary>The public URL of a deployment: its current subdomain.</summary>
+    public string PublicUrlOf(string deploymentId, string deploymentName) => $"https://{HostsFor(deploymentId, deploymentName)[0]}";
+
     /// <summary>The suffixes no custom host name may have: the public domain (and its apex).</summary>
     private string[] ReservedSuffixes => [options.Value.PublicDomain];
 
@@ -95,7 +136,11 @@ public sealed class CaddyClient(IHttpClientFactory httpClientFactory, IFirewallG
     public bool CarriesCustomHostname(string hostname) => _customHostnames.Keys.Any(id => CustomHostnamesOf(id)?.Contains(hostname, StringComparer.OrdinalIgnoreCase) == true);
 
     /// <summary>Forgets a deployment's custom host names (it was deleted).</summary>
-    public void ForgetCustomHostnames(string deploymentId) => _customHostnames.TryRemove(deploymentId, out _);
+    public void ForgetCustomHostnames(string deploymentId)
+    {
+        _customHostnames.TryRemove(deploymentId, out _);
+        _subdomains.TryRemove(deploymentId, out _);
+    }
 
     /// <summary>Restores a previous state after a failed route change (null: unknown again).</summary>
     internal void RestoreLease(string deploymentId, Lease? previous)
@@ -104,13 +149,12 @@ public sealed class CaddyClient(IHttpClientFactory httpClientFactory, IFirewallG
         else _customHostnames[deploymentId] = previous;
     }
 
-    /// <summary>Every host a deployment's route matches: its own name first, then its custom host names.</summary>
+    /// <summary>Every host a deployment's route matches: its current subdomain first, then one it was recently moved from, then its custom host names.</summary>
     public IReadOnlyList<string> HostsFor(string deploymentId, string deploymentName)
     {
-        var own = $"{deploymentName}.{options.Value.PublicDomain}";
-        var hosts = new List<string> { own };
+        var hosts = (SubdomainsOf(deploymentId) ?? [deploymentName]).Select(name => $"{name}.{options.Value.PublicDomain}").ToList();
         foreach (var h in CustomHostnamesOf(deploymentId) ?? [])
-            if (!string.Equals(h, own, StringComparison.OrdinalIgnoreCase) && CustomHostname.IsNormalized(h, ReservedSuffixes)) hosts.Add(h);
+            if (!hosts.Contains(h, StringComparer.OrdinalIgnoreCase) && CustomHostname.IsNormalized(h, ReservedSuffixes)) hosts.Add(h);
         return hosts;
     }
 
@@ -125,8 +169,8 @@ public sealed class CaddyClient(IHttpClientFactory httpClientFactory, IFirewallG
         if (!IPNetwork.Parse(options.Value.TenantAddressPool).Contains(ip))
             throw new ArgumentException($"Upstream {containerIp} is outside the tenant address pool {options.Value.TenantAddressPool}.", nameof(containerIp));
 
-        var hostname = $"{deploymentName}.{options.Value.PublicDomain}";
         var hosts = HostsFor(deploymentId, deploymentName);
+        var hostname = hosts[0];
         // X-Forwarded-Host: the deployment's own name when that is the only host (exactly as before custom domains); with custom domains, the host the request was
         // matched on - the host matcher has already limited it to this deployment's own names, so a client cannot choose another value.
         var forwardedHost = hosts.Count == 1 ? hostname : "{http.request.host}";
@@ -165,8 +209,8 @@ public sealed class CaddyClient(IHttpClientFactory httpClientFactory, IFirewallG
     {
         var route = BuildRoute(deploymentId, deploymentName, containerIp, port);
         var routeId = RouteId(deploymentId);
-        var hostname = $"{deploymentName}.{options.Value.PublicDomain}";
         var hosts = HostsFor(deploymentId, deploymentName);
+        var hostname = hosts[0];
         var client = httpClientFactory.CreateClient("caddy-admin");
 
         // Check and write are ONE critical section per hostname: two deployments cannot both pass the check and then both insert,

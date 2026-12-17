@@ -133,6 +133,19 @@ export interface EnvironmentView { variables: EnvironmentVariable[]; max: number
  * value, and when a secret is made plain; `secret` omitted keeps an existing variable's flag (a new one is secret).
  */
 export interface EnvironmentChange { set?: { name: string; value?: string; secret?: boolean }[]; remove?: string[] }
+/** The public address of a deployment. The previous one keeps serving the app until `previousUntil` after a change. */
+export interface DeploymentAddressInfo { subdomain: string; publicUrl: string; domain: string; previousUrl: string | null; previousUntil: string | null }
+export interface SubdomainAvailability { subdomain: string; available: boolean; reason: string | null }
+
+export interface ImageBuild { id: string; status: "queued" | "building" | "deploying" | "succeeded" | "failed" | "canceled"; error: string | null; createdAt: string; startedAt: string | null; finishedAt: string | null }
+/** `used`: the Dockerfile of the saved source declares it (null: not known). `overridesPush`: it replaces a value the last push was built with. */
+export interface BuildVariable extends EnvironmentVariable { used: boolean | null; overridesPush: boolean }
+/** `automatic`: whether a change builds the image by itself, and why not. `pending`: the running image does not have the latest variables. */
+export interface BuildVariablesInfo {
+  variables: BuildVariable[]; max: number; automatic: { state: "ready" | "no_source" | "stale_source" | "missing_secrets" | "stopped" | "unavailable"; message: string | null };
+  pending: boolean; source: { savedAt: string; sizeBytes: number } | null; builds: ImageBuild[];
+}
+export interface BuildVariablesChangeResult { changed: boolean; buildId: string | null; message: string }
 export interface EnvironmentChangeResult {
   changed: boolean; added: string[]; updated: string[]; removed: string[]; notFound: string[]; nowPlain: string[]; nowSecret: string[]; status?: string; message?: string | null;
 }
@@ -264,6 +277,18 @@ export const api = {
   deploymentEnvironment: (id: string) => request<EnvironmentView>("GET", `/deploy/deployments/${encodeURIComponent(id)}/env`),
   /** Applies a change to the environment as ONE update. The same answers, and the same unknown outcome, as an update. */
   changeDeploymentEnvironment: (id: string, change: EnvironmentChange) => request<EnvironmentChangeResult>("POST", `/deploy/deployments/${encodeURIComponent(id)}/env`, change),
+  deploymentAddress: (id: string) => request<DeploymentAddressInfo>("GET", `/deploy/deployments/${encodeURIComponent(id)}/address`),
+  /** Moves a deployment to another subdomain: routing only, nothing is rebuilt or restarted. */
+  changeDeploymentAddress: (id: string, subdomain: string) => request<DeploymentAddressInfo>("PUT", `/deploy/deployments/${encodeURIComponent(id)}/address`, { subdomain }),
+  subdomainAvailability: (name: string, deploymentId: string) =>
+    request<SubdomainAvailability>("GET", `/deploy/subdomains/${encodeURIComponent(name)}?deployment=${encodeURIComponent(deploymentId)}`),
+  buildVariables: (id: string) => request<BuildVariablesInfo>("GET", `/deploy/deployments/${encodeURIComponent(id)}/build-variables`),
+  /** Saves build variables; when the platform has the source it also builds the image and deploys it (`buildId`). */
+  changeBuildVariables: (id: string, change: EnvironmentChange) => request<BuildVariablesChangeResult>("POST", `/deploy/deployments/${encodeURIComponent(id)}/build-variables`, change),
+  startBuild: (id: string) => request<{ buildId: string }>("POST", `/deploy/deployments/${encodeURIComponent(id)}/builds`),
+  imageBuild: (id: string, buildId: string) => request<{ build: ImageBuild; log: string | null }>("GET", `/deploy/deployments/${encodeURIComponent(id)}/builds/${encodeURIComponent(buildId)}`),
+  cancelBuild: (id: string, buildId: string) => request<void>("DELETE", `/deploy/deployments/${encodeURIComponent(id)}/builds/${encodeURIComponent(buildId)}`),
+  removeSource: (id: string) => request<void>("DELETE", `/deploy/deployments/${encodeURIComponent(id)}/source`),
   /** Restarts a deployment: a new container from the same image and settings (environment variables kept). The same answers, and the same unknown outcome, as an update. */
   restartDeployment: (id: string) => request<Deployment>("POST", `/deploy/deployments/${encodeURIComponent(id)}/restart`),
   /** Stops a deployment WITHOUT deleting it ("stopping": recorded, the platform is completing it). Start runs it again with the same configuration. */

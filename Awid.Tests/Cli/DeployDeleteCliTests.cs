@@ -192,8 +192,9 @@ public sealed class DeployDeleteCliTests : IDisposable
         Assert.Equal(ExitCodes.Success, code);
         var help = _out.ToString();
         Assert.DoesNotContain("ghcr.io", help);
-        Assert.Contains("<registry>.azurecr.io/<your-user-id>/myapp@sha256:<64 hex digits>", help);
-        Assert.Contains("myregistry.azurecr.io/<your-user-id>/my-app", help);               // the init example
+        Assert.DoesNotContain("azurecr", help);                                             // nor where the platform's own registry lives
+        Assert.Contains("AWID managed registry", help);
+        Assert.Contains("<your image path>/myapp@sha256:<64 hex digits>", help);
         Assert.Contains("HTTP 202", help);                                                  // and how a pending delete is shown
         Assert.Contains("HTTP 204", help);
     }

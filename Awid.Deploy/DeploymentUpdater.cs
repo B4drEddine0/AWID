@@ -332,7 +332,7 @@ public sealed class DeploymentUpdater(
                     // The Runtime Manager does not hold the deployment (its container was removed by the interrupted replacement and nothing replaced it, or it restarted and lost it):
                     // there is nothing to replace, so the previous configuration is STARTED. Without this the ordinary rule for a deployment the Runtime Manager does not know would delete it.
                     logger.LogWarning("Interrupted update of deployment {DeploymentId}: the Runtime Manager does not hold it; starting the previous configuration.", id);
-                    await runtime.StartAsync(request, ct);
+                    await runtime.StartAsync(request with { Subdomains = row.RoutedSubdomains(now: time.GetUtcNow()) }, ct);
                 }
                 else
                 {

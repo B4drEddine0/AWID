@@ -38,6 +38,14 @@ public static class DeploymentEventTypes
     public const string Restarted = "restarted";
     public const string RestartFailed = "restart_failed";
     public const string EnvironmentChanged = "environment_changed";
+    /// <summary>The deployment was moved to another subdomain (the message names both).</summary>
+    public const string AddressChanged = "address_changed";
+    /// <summary>The owner changed the build variables (counts only, never a name or a value).</summary>
+    public const string BuildVariablesChanged = "build_variables_changed";
+    // An automatic rebuild of the image (see BuildWorker). The deployment of what it built is then an ordinary update.
+    public const string BuildStarted = "build_started";
+    public const string BuildFailed = "build_failed";
+    public const string BuildSucceeded = "build_succeeded";
     public const string StopRequested = "stop_requested";
     public const string Stopped = "stopped";
     public const string StopFailed = "stop_failed";
@@ -73,7 +81,7 @@ public static class DeploymentEventTypes
     /// <summary>The kinds a user is NOTIFIED of in the dashboard (the rest only appear in the timeline): failures, successful updates, stops and recoveries, and a custom domain that starts or stops being served.</summary>
     public static readonly IReadOnlySet<string> Notable = new HashSet<string>(StringComparer.Ordinal)
     {
-        CreateFailed, Updated, UpdateFailed, RolledBack, RestartFailed, Stopped, StopFailed, Started, StartFailed, Recovered, CrashLooping, Failed, TakenDown,
+        CreateFailed, Updated, UpdateFailed, BuildFailed, RolledBack, RestartFailed, Stopped, StopFailed, Started, StartFailed, Recovered, CrashLooping, Failed, TakenDown,
         AccessLapsed, AccessRestored,
         DomainActivated, DomainDeactivated, DomainRemoved, DomainSuspended, DomainResumed,
     };
@@ -81,7 +89,7 @@ public static class DeploymentEventTypes
     /// <summary>The kinds that are failures (the dashboard shows them as errors).</summary>
     public static readonly IReadOnlySet<string> Failures = new HashSet<string>(StringComparer.Ordinal)
     {
-        CreateFailed, UpdateFailed, RestartFailed, StopFailed, StartFailed, CrashLooping, Failed,
+        CreateFailed, UpdateFailed, RestartFailed, StopFailed, StartFailed, CrashLooping, Failed, BuildFailed,
     };
 }
 

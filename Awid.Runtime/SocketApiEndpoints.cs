@@ -174,7 +174,7 @@ public static class SocketApiEndpoints
                 DeploymentName = state.StartRequest.DeploymentName,
                 Status = state.Status,
                 ContainerId = string.IsNullOrEmpty(state.ContainerId) ? null : state.ContainerId,   // a start still in flight has no container yet
-                PublicUrl = $"https://{state.StartRequest.DeploymentName}.{options.Value.PublicDomain}",
+                PublicUrl = deployments.PublicUrlOf(state),
                 StartedAt = state.StartedAt,
                 RestartCount = state.RestartCount,
                 LastError = state.LastError,
@@ -239,6 +239,27 @@ public static class SocketApiEndpoints
             {
                 logger.LogError(ex, "Setting the custom host names of {DeploymentId} failed", id);
                 return Results.Problem("The custom host names could not be applied; retry.", statusCode: 500);
+            }
+        });
+
+        // PUT /deployments/{id}/subdomains  {"subdomains": ["new", "old"]}  — where the deployment is served under the public domain, the current subdomain first. The route is
+        // rewritten in place; the container is not touched. Same answers as the custom host names above.
+        app.MapPut("/deployments/{id}/subdomains", async (string id, SubdomainsRequest request, CancellationToken ct) =>
+        {
+            if (!TenantNaming.IsValidDeploymentId(id)) return Results.BadRequest(new { error = "Invalid deployment ID" });
+            try
+            {
+                var applied = await deployments.SetSubdomainsAsync(id, request.Subdomains ?? [], ct);
+                return Results.Ok(new { applied });
+            }
+            catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            catch (CaddyClient.HostnameInUseException ex) { return Results.Problem(ex.Message, statusCode: 409); }
+            catch (Exception ex) when (ex is DeploymentStoppingException or DeploymentNotReplaceableException) { return Results.Conflict(new { error = ex.Message }); }
+            catch (FirewallNotVerifiedException ex) { return Results.Problem(ex.Message, statusCode: 503); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Setting the subdomains of {DeploymentId} failed", id);
+                return Results.Problem("The subdomain could not be applied; retry.", statusCode: 500);
             }
         });
 

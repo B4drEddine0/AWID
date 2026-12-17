@@ -11,6 +11,22 @@ part of any CLI release.
 
 ## Unreleased
 
+### CLI
+
+* **Tunnels without an account on awid.dev.** `awid http 3000` works right after installing: no login, a random HTTPS address, limits per network, two hours per tunnel.
+  Accounts keep their own limits and reserved subdomains.
+* **The platform's registry account is no longer shown.** Images are named `<name>@sha256:…`, the registry is `registry.awid.dev`.
+  `awid deploy create --image <name>@sha256:…` is enough. Full references from before still work.
+* **Build variables from the dashboard** are used by `awid deploy push`. Order: `--build-arg`, the dashboard, `awid.toml` `[build.args]`, the Dockerfile's default.
+  The push says when one replaces another. Secrets are never sent back to your computer: the push reads them from your shell.
+* **`awid deploy push --save-source`** saves the source (encrypted; what `.dockerignore` leaves in) so that the dashboard can build a new image when a build variable changes.
+
+### AWID Deploy
+
+* **Change the subdomain** of a deployment on its page, with an availability check. No rebuild and no restart; the old address keeps working for a while.
+* **Build variables** in the dashboard: add, edit, delete, secrets, build status and log. With the source saved, a change builds and deploys a new image by itself.
+* **Runtime variables**: import a `.env` file, values with several lines, empty values. After every change the new container is checked to have the saved values.
+
 ### Dashboard
 
 * **Home page: a three-minute video in the hero**, in place of the Tunnel and Deploy comparison table. It loads only when a visitor presses play.

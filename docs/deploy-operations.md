@@ -220,6 +220,24 @@ Not an operator procedure but the supported way to start one again: `awid deploy
 
 ---
 
+### A deployment's address
+
+An owner changes the subdomain on the deployment's page (`GET|PUT /api/deploy/deployments/{id}/address`, `GET /api/deploy/subdomains/{name}` for availability). Nothing is rebuilt or restarted: the Runtime Manager adds the new host name to the deployment's Caddy route, checks it, and only then is the new name the public one. The old name keeps answering for a while, and no one else can take it in that time. Names are unique across deployments (a database constraint, not only a check). The reconciler writes the same names back after a restart of Caddy or the Runtime Manager. Custom domains are not touched.
+
+### Automatic image builds
+
+A change of a **runtime** variable recreates the container with the same image. A change of a **build** variable needs a new image. If the owner saved the source (`awid deploy push --save-source`), the Deploy VM builds it:
+
+1. The Deploy API stores the build variables (encrypted; a secret is never returned) and queues one build per deployment.
+2. The Runtime Manager starts the builder ([kaniko](https://github.com/osscontainertools/kaniko), `Runtime__BuilderImage`, pinned by digest) with the source archive, the build arguments and the secrets. It has no Docker socket and no privilege, sits behind the same firewall rules as a tenant, and has its own limits (`Runtime__BuildMemoryMb`, `BuildCpuCores`, `BuildDiskMb`, `BuildTimeout`). One build runs at a time.
+3. The image is pushed with a push credential for the owner's namespace only, and deployed like any update: if the new version is not healthy, the previous one stays.
+
+Build secrets are files for `RUN --mount=type=secret`, not build arguments: they are not in the image, its layers or its history. The build log replaces their values with `***`.
+
+To switch it on: `docker pull` the builder by digest, set `Runtime__BuilderImage`, restart `awid-runtime`. To switch it off: remove the line and restart. Build variables then apply at the owner's next push. Source archives are in `/var/lib/awid-deploy/sources`, encrypted with the key ring; they can be lost (the owner pushes again) and are not in the backups.
+
+**Which value wins.** At runtime: the dashboard's and `awid deploy env`'s variables are the same list, and replace the image's `ENV` and what the framework reads from its files. `awid.toml` `[env]` is used once, when the deployment is created. At build time: `--build-arg`, then the dashboard, then `awid.toml` `[build.args]`, then the Dockerfile's default. A push prints which source replaced which. `.env` files are never read by a push and never enter the image; `awid deploy env set --from-file .env` or the dashboard's import transfers them.
+
 ## 6. Monitoring, alerting and diagnostics
 
 ### Signals that exist in the repository

@@ -42,7 +42,7 @@ public sealed class RegistryConfigPinTests
     }
 
     /// <summary>The settings deliberately not exposed through the environment (fixed approved values; see the runbook).</summary>
-    private static readonly string[] NotExposed = ["PendingTimeout", "ExpiryGrace", "JanitorInterval", "ReconcileInterval", "IssueDeadline"];
+    private static readonly string[] NotExposed = ["PendingTimeout", "ExpiryGrace", "JanitorInterval", "ReconcileInterval", "IssueDeadline", "MaxLayerBytes", "UserFacingHost"];
 
     // ---- code defaults ---------------------------------------------------------------------------------------------------------
 
@@ -87,7 +87,7 @@ public sealed class RegistryConfigPinTests
         var expected = new Dictionary<string, string>
         {
             ["Enabled"] = "REGISTRY_ENABLED", ["SubscriptionId"] = "REGISTRY_SUBSCRIPTION_ID", ["ResourceGroup"] = "REGISTRY_RESOURCE_GROUP", ["RegistryName"] = "REGISTRY_NAME",
-            ["LoginServer"] = "REGISTRY_LOGIN_SERVER", ["ManagedIdentityClientId"] = "REGISTRY_MANAGED_IDENTITY_CLIENT_ID", ["CredentialLifetime"] = "REGISTRY_CREDENTIAL_LIFETIME",
+            ["LoginServer"] = "REGISTRY_LOGIN_SERVER", ["PublicHost"] = "REGISTRY_PUBLIC_HOST", ["ManagedIdentityClientId"] = "REGISTRY_MANAGED_IDENTITY_CLIENT_ID", ["CredentialLifetime"] = "REGISTRY_CREDENTIAL_LIFETIME",
             ["IssuancesPerUserPerHour"] = "REGISTRY_ISSUANCES_PER_USER_PER_HOUR", ["MaxLiveCredentials"] = "REGISTRY_MAX_LIVE_CREDENTIALS", ["RemoveUnknownResources"] = "REGISTRY_REMOVE_UNKNOWN_RESOURCES",
         };
         Assert.Equal(expected.OrderBy(p => p.Key), composeSettings.Select(p => KeyValuePair.Create(p.Key, p.Value.Variable)).OrderBy(p => p.Key));

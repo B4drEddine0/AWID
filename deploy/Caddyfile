@@ -35,7 +35,23 @@
 		respond 405
 	}
 
+	# The managed registry (docs/registry-operations.md): image layers are larger than any other request. The gateway serves this name and enforces the limit per layer.
+	@registry host registry.{$PUBLIC_DOMAIN}
+	handle @registry {
+		request_body {
+			max_size 2GB
+		}
+		reverse_proxy gateway:8080 {
+			flush_interval -1
+			stream_close_delay 5m
+		}
+	}
+
 	handle {
+		# Generous upper bound; the gateway enforces the real per-request limits.
+		request_body {
+			max_size 64MB
+		}
 		reverse_proxy gateway:8080 {
 			health_uri /ready
 			health_interval 15s
@@ -48,11 +64,6 @@
 			flush_interval -1
 			stream_close_delay 5m
 		}
-	}
-
-	# Generous upper bound; the gateway enforces the real per-request limits.
-	request_body {
-		max_size 64MB
 	}
 
 	log {

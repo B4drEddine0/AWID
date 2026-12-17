@@ -82,6 +82,8 @@ public sealed class GatewayOptions
         "health", "monitor", "metrics", "cdn", "assets", "media", "files",
         // Operations
         "ops", "internal",
+        // The managed registry (Registry:PublicHost)
+        "registry",
     ];
 
     /// <summary>
@@ -256,6 +258,18 @@ public sealed class RegistryOptions
 
     /// <summary>The registry's login server, for example <c>awiddeploy.azurecr.io</c>. Must equal the Deploy API's <c>Deploy:AcrHostname</c>, or users would push where nothing pulls.</summary>
     public string LoginServer { get; set; } = "";
+
+    /// <summary>
+    /// The name users know the registry by, for example <c>registry.awid.dev</c> (a host under <c>Gateway:PublicDomain</c>): <see cref="RegistryProxyMiddleware"/> serves it and forwards to
+    /// <see cref="LoginServer"/>, which then appears in no answer. Must equal the Deploy API's <c>Deploy:PublicRegistryHost</c>, which must be set FIRST. Empty: users are given the login server.
+    /// </summary>
+    public string PublicHost { get; set; } = "";
+
+    /// <summary>The largest single layer the public registry host accepts.</summary>
+    public long MaxLayerBytes { get; set; } = 2L * 1024 * 1024 * 1024;
+
+    /// <summary>The host name given to users.</summary>
+    public string UserFacingHost => PublicHost.Length > 0 ? PublicHost : LoginServer;
 
     /// <summary>Client id (a GUID) of the user-assigned managed identity that holds the issuer role. Always sent explicitly, so a VM that ever gains a second identity cannot pick the wrong one.</summary>
     public string ManagedIdentityClientId { get; set; } = "";

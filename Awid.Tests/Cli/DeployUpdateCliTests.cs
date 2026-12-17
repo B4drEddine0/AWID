@@ -69,7 +69,7 @@ public sealed class DeployUpdateCliTests
         public int Lists => _lists;
         public IEnumerable<GatewayRequest> Puts => Gateway.To("PUT", Item);
         public IEnumerable<GatewayRequest> Posts => Gateway.To("POST", List);
-        public IEnumerable<GatewayRequest> Polls => Gateway.To("GET", Item);
+        public IEnumerable<GatewayRequest> Polls => Gateway.To("GET", Item).Where(r => !r.Path.EndsWith("/build-variables", StringComparison.Ordinal));
         public IEnumerable<DockerCall> Builds => Docker.Verb("build");
 
         /// <summary>Scripts the deployment endpoints by the n-th (1-based) call of each kind; anything not scripted keeps the default.</summary>
@@ -231,7 +231,7 @@ public sealed class DeployUpdateCliTests
         late.Script(list: n => n == 1 ? Ok("[]") : Problem(503, "Runtime unavailable"));
         Assert.Equal(ExitCodes.Error, await late.PushAsync());
         Assert.Empty(late.Posts);
-        Assert.Contains($"The image was pushed ({late.Digest})", late.Err.ToString());
+        Assert.Matches(@"The image was pushed \([a-z0-9-]+@sha256:[0-9a-f]{64}\)", late.Err.ToString());
     }
 
     [Fact]
@@ -972,7 +972,7 @@ public sealed class DeployUpdateCliTests
         var err = rig.Err.ToString();
         Assert.Contains("No confirmation from the platform for the new deployment", err);
         Assert.Contains("may or may not have been created, and it was not created again", err);
-        Assert.Contains(rig.Digest, err);                                                           // the pushed image is not lost
+        Assert.Contains(rig.Digest.Split('@')[^1], err);                                                        // the pushed image is not lost
         Assert.Contains("it updates one that exists instead of creating a second", err);
         Assert.DoesNotContain("   at ", err);
         Assert.Single(rig.Posts);                                                                   // never sent twice

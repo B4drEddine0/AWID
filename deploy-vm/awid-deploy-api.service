@@ -49,6 +49,8 @@ PrivateDevices=true
 ProtectSystem=strict
 # The Data Protection key ring (docs/deploy-operations.md, "Environment variable protection"). Owner-only (0700, awid-deploy-api): created by awid-deploy.tmpfiles.conf.
 ReadWritePaths=/var/lib/awid-deploy/keys
+# The source archives owners saved for automatic builds (encrypted). "-": no error on a host where the directory does not exist yet.
+ReadWritePaths=-/var/lib/awid-deploy/sources
 ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true

@@ -231,6 +231,10 @@ cmd_check() {
       done
     fi
   fi
+  local builder; builder="$(env_value "${renv}" Runtime__BuilderImage)"
+  if [ -n "${builder}" ]; then
+    if [[ "${builder}" =~ @sha256:[0-9a-f]{64}$ ]]; then ok "Runtime__BuilderImage is pinned by digest"; else fail "Runtime__BuilderImage must be pinned by digest (…@sha256:<64 hex digits>)"; fi
+  fi
   if [ -f "${UNITDIR}/awid-runtime.service" ] && grep -q '^LoadCredential=acr-credential:' "${UNITDIR}/awid-runtime.service"; then
     credential_file "${ETC}/acr-credential" "registry credential" || true
   fi
@@ -255,6 +259,10 @@ cmd_check() {
     if [ -z "${v}" ] || is_placeholder "${v}" || ! is_host "${v}"; then fail "Deploy__AcrHostname is missing, still the placeholder, or not a lower-case host name"
     elif [ -n "${acr}" ] && [ "${v}" != "${acr}" ]; then fail "Deploy__AcrHostname differs from Runtime__AcrHostname (they must be the same registry)"
     else ok "Deploy__AcrHostname is set and equals the Runtime Manager's"; fi
+    v="$(env_value "${denv}" Deploy__PublicRegistryHost)"
+    if [ -z "${v}" ]; then warn "Deploy__PublicRegistryHost is not set: users are shown the registry's own name"
+    elif is_placeholder "${v}" || ! is_host "${v}"; then fail "Deploy__PublicRegistryHost is still the placeholder or not a lower-case host name"
+    else ok "Deploy__PublicRegistryHost is set"; fi
     for k in Deploy__DeployCoreServiceSecret ConnectionStrings__AwidDeploy; do
       env_has "${denv}" "${k}" && fail "${k} is in deploy-api.env: secrets are systemd credentials only (remove the line and create the credential file)" || ok "${k} is not in deploy-api.env"
     done
@@ -266,6 +274,7 @@ cmd_check() {
   private_dir "${ROOT}/var/lib/awid-deploy" "/var/lib/awid-deploy"
   private_dir "${ROOT}/var/lib/awid-deploy/keys" "/var/lib/awid-deploy/keys" optional
   private_dir "${ROOT}/var/lib/awid-deploy/cert" "/var/lib/awid-deploy/cert" optional
+  private_dir "${ROOT}/var/lib/awid-deploy/sources" "/var/lib/awid-deploy/sources" optional
 
   say "== directories, units, binaries"
   [ -d "${ROOT}/run/awid-runtime" ] && ok "/run/awid-runtime exists" || fail "/run/awid-runtime does not exist (systemd-tmpfiles --create creates it from /etc/tmpfiles.d/awid-deploy.conf)"

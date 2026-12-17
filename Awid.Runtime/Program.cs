@@ -33,6 +33,7 @@ public static class Program
         {
             new("resource limits are configured consistently", _ => Task.FromResult(Report(logger, options.LimitsProblem()))),
             new("image policy is configured (Runtime:AcrHostname)", _ => Task.FromResult(Report(logger, options.ImagePolicyProblem()))),
+            new("image builds are off, or configured with a pinned builder", _ => Task.FromResult(Report(logger, options.BuilderProblem()))),
             new("capacity configuration", _ =>
             {
                 // Not fatal: the Runtime Manager still serves status, deletes and reconciliation, but admits no tenant (Enforced mode).

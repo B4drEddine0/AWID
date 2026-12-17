@@ -9,7 +9,7 @@ namespace Awid.Deploy;
 /// HTTP client for the Core private API endpoints exposed by the AWID Gateway.
 /// Used to validate user tokens and check entitlements.
 /// </summary>
-public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions<DeployOptions> options)
+public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions<DeployOptions> options) : IPushCredentials
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -81,6 +81,37 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
 
         using var response = await client.SendAsync(request, ct);
         response.EnsureSuccessStatusCode();
+    }
+
+    /// <summary>A push credential for the images of <paramref name="userId"/>, under the Core's own gates and limits (an active plan, one at a time, so many per hour).</summary>
+    public async Task<PushCredential> IssueAsync(Guid userId, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{options.Value.CoreUrl}/api/internal/users/{userId}/registry-credentials");
+        request.Headers.Add("Authorization", $"Bearer {options.Value.DeployCoreServiceSecret}");
+        HttpResponseMessage response;
+        try { response = await httpClientFactory.CreateClient("core-api").SendAsync(request, ct); }
+        catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException && !ct.IsCancellationRequested) { throw new PushCredentialException("The registry could not be reached. Try again.", retry: true); }
+
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+                return await response.Content.ReadFromJsonAsync<PushCredential>(JsonOptions, ct) ?? throw new PushCredentialException("The registry did not answer properly. Try again.", retry: true);
+            throw (int)response.StatusCode switch
+            {
+                409 => new PushCredentialException("A push of yours is using the registry. The build starts when it has finished.", retry: true),
+                429 => new PushCredentialException("Too many pushes in the last hour. Try again later.", retry: true),
+                403 => new PushCredentialException("AWID Deploy needs an active Starter, Pro or Business subscription.", retry: false),
+                _ => new PushCredentialException("The registry is temporarily unavailable. Try again.", retry: true),
+            };
+        }
+    }
+
+    public async Task RevokeAsync(Guid userId, Guid credentialId, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, $"{options.Value.CoreUrl}/api/internal/users/{userId}/registry-credentials/{credentialId}");
+        request.Headers.Add("Authorization", $"Bearer {options.Value.DeployCoreServiceSecret}");
+        using var response = await httpClientFactory.CreateClient("core-api").SendAsync(request, ct);
+        if (response.StatusCode != System.Net.HttpStatusCode.NotFound) response.EnsureSuccessStatusCode();
     }
 
     private sealed record EntitlementsResponse(DeployEntitlements? Deploy, string? Access = null);

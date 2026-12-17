@@ -8,7 +8,7 @@ namespace Awid.Runtime;
 /// A source that cannot be read is skipped (the list is then shorter, never longer); Docker itself being unreadable is an error, so the caller does not
 /// mistake "could not look" for "nothing there".
 /// </summary>
-public sealed class DeploymentInventory(ContainerManager containers, NetworkManager networks, CaddyClient caddy, DeploymentRegistry registry, ILogger<DeploymentInventory> logger)
+public sealed class DeploymentInventory(ContainerManager containers, NetworkManager networks, CaddyClient caddy, DeploymentRegistry registry, ILogger<DeploymentInventory> logger, ImageBuilder? builds = null)
 {
     public async Task<IReadOnlyList<string>> ListAsync(CancellationToken ct)
     {
@@ -26,6 +26,6 @@ public sealed class DeploymentInventory(ContainerManager containers, NetworkMana
         foreach (var state in registry.GetAll()) ids.Add(state.DeploymentId);
         foreach (var id in registry.StoppingIds()) ids.Add(id);
 
-        return [.. ids.Where(TenantNaming.IsValidDeploymentId).OrderBy(i => i, StringComparer.Ordinal)];
+        return [.. ids.Where(i => TenantNaming.IsValidDeploymentId(i) && builds?.IsBuild(i) != true).OrderBy(i => i, StringComparer.Ordinal)];
     }
 }

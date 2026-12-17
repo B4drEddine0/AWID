@@ -47,7 +47,7 @@ function gateway(routes: Record<string, Handler>) {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     const handler = routes[key];
     // A platform that predates the environment API (the Environment card says so quietly): these tests are about something else unless they route it.
-    if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/env$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
+    if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/(env|address|build-variables)$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
     // Likewise a platform that predates custom domains (the Domains card says so quietly).
     if (!handler && key.startsWith("GET ") && /\/api\/deploy\/deployments\/[^/]+\/domains$/.test(String(input))) return new Response(JSON.stringify({ title: "Not Found", status: 404 }), { status: 404, headers: { "Content-Type": "application/json" } });
     if (!handler) throw new Error(`unexpected request: ${key}`);
@@ -325,7 +325,7 @@ describe("Deployment page: configuration and state", () => {
   it("says when there are no environment variables, and omits the configuration an older server did not send", async () => {
     gateway(base(() => configured()));
     renderPage(path);
-    expect(await screen.findByText("No environment variables.", {}, slow)).toBeTruthy();
+    expect(await screen.findByText("None.", {}, slow)).toBeTruthy();
     cleanup();
 
     gateway(base(() => bare()));
@@ -400,8 +400,8 @@ describe("Deployment page: updating a deployment", () => {
 
     expect(calls(spy, "GET /api/me/deploy")).toHaveLength(1);
     expect(field(/^Name/).value).toBe("my-app");
-    expect(field(/^Name/).readOnly).toBe(true);                                                 // the name, and so the address, cannot change
-    expect(screen.getByText(/cannot be changed. To use another name, create a new deployment/)).toBeTruthy();
+    expect(field(/^Name/).readOnly).toBe(true);                                                 // the name cannot change (the address can, elsewhere on the page)
+    expect(screen.getByText(/The name cannot be changed. The address can/)).toBeTruthy();
     expect(field(/^Image/).value).toBe(OLD_SHORT);
     expect(field(/^Port/).value).toBe("3000");
     expect(field(/^Health check path/).value).toBe("/ready");

@@ -1,0 +1,22 @@
+[
+  { "what": "plain", "text": "A=1\nB=two words\n", "values": { "A": "1", "B": "two words" } },
+  { "what": "quotes are not part of the value", "text": "A=\"postgres://u:p@h/db\"\nB='single'\nC=`tick`", "values": { "A": "postgres://u:p@h/db", "B": "single", "C": "tick" } },
+  { "what": "spaces around the equals sign", "text": "A = 1\n  B= \" x \" ", "values": { "A": "1", "B": " x " } },
+  { "what": "export", "text": "export A=1\nexport B=\"2\"", "values": { "A": "1", "B": "2" } },
+  { "what": "windows line ends and a byte order mark", "text": "\ufeffA=1\r\nB=\"2\"\r\n\r\n", "values": { "A": "1", "B": "2" } },
+  { "what": "comments", "text": "# note\nA=1 # why\nB=a#b\nC=#fff\nD= # nothing\nE=\"x # y\" # note", "values": { "A": "1", "B": "a#b", "C": "#fff", "D": "", "E": "x # y" } },
+  { "what": "empty values", "text": "A=\nB=\"\"\nC=''", "values": { "A": "", "B": "", "C": "" } },
+  { "what": "equals signs, json and special characters", "text": "A=a=b==\nB={\"k\":\"v\",\"n\":[1,2]}\nC='p$w&d!%^*()<>|;'\nD=héllo ✓", "values": { "A": "a=b==", "B": "{\"k\":\"v\",\"n\":[1,2]}", "C": "p$w&d!%^*()<>|;", "D": "héllo ✓" } },
+  { "what": "escapes in double quotes only", "text": "A=\"x\\ny\\tz \\\"q\\\" \\\\ \\$5\"\nB='x\\ny'\nC=x\\ny", "values": { "A": "x\ny\tz \"q\" \\ $5", "B": "x\\ny", "C": "x\\ny" } },
+  { "what": "an unknown escape keeps its backslash", "text": "A=\"C:\\Users\\Me\\app\"\nB=C:\\new", "values": { "A": "C:\\Users\\Me\\app", "B": "C:\\new" } },
+  { "what": "a quoted value over several lines", "text": "KEY=\"-----BEGIN KEY-----\nabc\ndef==\n-----END KEY-----\"\nNEXT=1\nRAW='a\nb'", "values": { "KEY": "-----BEGIN KEY-----\nabc\ndef==\n-----END KEY-----", "NEXT": "1", "RAW": "a\nb" } },
+  { "what": "references are kept and reported", "text": "A=${HOME}/x\nB=\"$B1-c\"\nC='${D}'\nE=cost$5", "values": { "A": "${HOME}/x", "B": "$B1-c", "C": "${D}", "E": "cost$5" }, "references": ["A", "B"] },
+  { "what": "a repeated name is a problem, the first stays", "text": "A=1\nB=2\nA=3", "values": { "A": "1", "B": "2" }, "problems": ["line 3: 'A' is already set on line 1."] },
+  { "what": "names that are not valid", "text": "1A=x\nnope\nConnectionStrings:Db=x\nspring.datasource.url=y\nOK=1", "values": { "OK": "1" }, "problems": [
+    "line 1: the name is not valid (letters, digits and '_', not starting with a digit).",
+    "line 2: expected NAME=value.",
+    "line 3: the name is not valid (letters, digits and '_', not starting with a digit). Write '__' instead of ':' (ASP.NET Core reads it the same).",
+    "line 4: the name is not valid (letters, digits and '_', not starting with a digit). Write '_' instead of '.', in capitals (Spring Boot reads it the same)."] },
+  { "what": "a quote that is not closed", "text": "A=\"x\nB=1", "values": { "B": "1" }, "problems": ["line 1: the quote is not closed."] },
+  { "what": "text after the closing quote, line numbers after a long value", "text": "A='1\n2'\nB=\"x\" y\nC=3", "values": { "A": "1\n2", "C": "3" }, "problems": ["line 3: unexpected text after the closing quote."] }
+]

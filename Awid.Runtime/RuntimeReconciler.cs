@@ -95,7 +95,9 @@ public sealed class RuntimeReconciler(
 
             try
             {
-                await ReconcileOneAsync(id, managed.FirstOrDefault(m => m.DeploymentId == id), routes?.FirstOrDefault(r => r.DeploymentId == id), routes is not null, verdict.Ok, report, ct);
+                await ReconcileOneAsync(id, managed.FirstOrDefault(m => m.DeploymentId == id),
+                    managed.Where(m => m.DeploymentId != id && m.DeploymentName is not null).Select(m => $"{m.DeploymentName}.{options.Value.PublicDomain}").ToHashSet(StringComparer.OrdinalIgnoreCase),
+                    routes?.FirstOrDefault(r => r.DeploymentId == id), routes is not null, verdict.Ok, report, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -111,7 +113,7 @@ public sealed class RuntimeReconciler(
     }
 
     /// <summary>One deployment; its lock is held by the caller.</summary>
-    private async Task ReconcileOneAsync(string id, ManagedContainer? container, CaddyClient.RouteInfo? route, bool caddyReadable, bool mayExpose, ReconcileReport report, CancellationToken ct)
+    private async Task ReconcileOneAsync(string id, ManagedContainer? container, IReadOnlySet<string> othersNames, CaddyClient.RouteInfo? route, bool caddyReadable, bool mayExpose, ReconcileReport report, CancellationToken ct)
     {
         // 1. A delete that was interrupted is finished, not repaired.
         if (registry.IsStopping(id))
@@ -160,6 +162,10 @@ public sealed class RuntimeReconciler(
 
             if (!caddyReadable) return;
 
+            // After a restart of this process the subdomains are unknown: the route Caddy still has says them (a change never touches the container, so its label may be older).
+            // A host that is another deployment's name is not this one's, whatever the route says: a name belongs to its deployment for as long as that exists.
+            caddy.AdoptSubdomains(id, [.. (route?.Hosts ?? []).Where(h => !othersNames.Contains(h))], container.Subdomain);
+
             // After a restart of this process the custom host names are unknown. Those Caddy's route still carries are kept for a short grace (under this
             // deployment's lock, so a list the Deploy API sends meanwhile always wins), so a route rebuilt now keeps them until the Deploy API confirms its list.
             if (route is { Hosts.Count: > 1 } && caddy.CustomHostnamesOf(id) is null && caddy.AdoptCustomHostnames(id, route.Hosts.Skip(1)))
@@ -167,7 +173,7 @@ public sealed class RuntimeReconciler(
             if (caddy.LeaseEnded(id) && route is { Hosts.Count: > 1 })
                 report.Problems.Add($"{id}: the Deploy API has not confirmed its custom host names for {options.Value.CustomHostnameLease.TotalHours:0} hours; they are taken off its route");
 
-            var host = $"{container.DeploymentName}.{options.Value.PublicDomain}";
+            var host = caddy.HostsFor(id, container.DeploymentName!)[0];
             var correct = route is not null
                 && string.Equals(route.Host, host, StringComparison.OrdinalIgnoreCase)
                 && route.Hosts.Select(h => h.ToLowerInvariant()).Order(StringComparer.Ordinal)

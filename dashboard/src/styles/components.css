@@ -335,6 +335,11 @@ tr.inactive td { color: var(--text-muted); }
 p.banner { margin: 0; }
 
 /* Deploy: deployment logs, a scrollable snapshot of recent output. */
+/* A secret typed over several lines: shown as dots, like a password input. */
+.secret-text {
+  -webkit-text-security: disc;
+}
+
 .log-output {
   max-height: 24rem;
   overflow: auto;

@@ -34,7 +34,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 describe("the Domains card", () => {
   it("shows the exact DNS records of a pending domain and what to fix", async () => {
     gateway({ [listKey]: () => json(list([domain({ problem: "No TXT record _awid-challenge.shop.example.com with the verification value was found yet." })])) });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     expect(await screen.findByText("Waiting for the TXT record")).toBeTruthy();
     expect(screen.getByText("_awid-challenge.shop.example.com")).toBeTruthy();
     expect(screen.getByText("awid-domain-verification=tok123")).toBeTruthy();
@@ -46,7 +46,7 @@ describe("the Domains card", () => {
 
   it("links the domain only once a trusted certificate is served", async () => {
     gateway({ [listKey]: () => json(list([domain({ status: "active", certificateStatus: "pending", certificateDetail: "The certificate is being obtained; this usually takes under a minute." })])) });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(screen.getByText(/being obtained/)).toBeTruthy();
     expect(screen.queryByRole("link", { name: "shop.example.com" })).toBeNull();
@@ -54,7 +54,7 @@ describe("the Domains card", () => {
     cleanup();
 
     gateway({ [listKey]: () => json(list([domain({ status: "active", certificateStatus: "issued", certificateNotAfter: "2027-03-01T00:00:00Z", httpsReady: true, url: "https://shop.example.com" })])) });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     const link = await screen.findByRole("link", { name: "shop.example.com" });
     expect(link.getAttribute("href")).toBe("https://shop.example.com");
   });
@@ -78,7 +78,7 @@ describe("the Domains card", () => {
         return json(domain(), 201);
       },
     });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     fireEvent.change(await screen.findByLabelText("Domain"), { target: { value: "shop.example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Add domain" }));
     expect(await screen.findByText("Waiting for the TXT record")).toBeTruthy();
@@ -95,7 +95,7 @@ describe("the Domains card", () => {
       [listKey]: () => json(list([domain({ status: checks > 0 ? "active" : "pending_verification" })])),
       [`POST /api/deploy/deployments/${ID}/domains/d1/verify`]: () => { checks++; return json(domain({ status: "active" })); },
     });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     fireEvent.click(await screen.findByRole("button", { name: "Check DNS now" }));
     await waitFor(() => expect(checks).toBe(1));
     expect(await screen.findByText("Connected")).toBeTruthy();
@@ -110,7 +110,7 @@ describe("the Domains card", () => {
       })])),
       [`POST /api/deploy/deployments/${ID}/domains/d1/resume`]: () => { resumed++; return json(domain({ status: "active" })); },
     });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     expect(await screen.findByText("Suspended (not served)")).toBeTruthy();
     expect(screen.getByText(/Beyond your plan's allowance/)).toBeTruthy();
     expect(screen.getByText(/kept with all its settings/)).toBeTruthy();
@@ -130,7 +130,7 @@ describe("the Domains card", () => {
       ])),
       [`POST /api/deploy/deployments/${ID}/domains/d1/resume`]: () => json({ title: "Custom domain limit reached", detail: "Your plan includes up to 1 custom domain, and that many are in use. Suspend or remove another one first; this one stays suspended.", status: 409 }, 409),
     });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     expect(await screen.findByText(/Suspended by you/)).toBeTruthy();
     expect(screen.getByText(/Ownership record missing/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Resume" })).toHaveLength(1);   // the missing record has to come back first
@@ -144,7 +144,7 @@ describe("the Domains card", () => {
       [listKey]: () => json(list([domain({ status: "active", verifiedAt: "2026-12-01T10:05:00Z" })])),
       [`POST /api/deploy/deployments/${ID}/domains/d1/suspend`]: () => { suspended.push("d1"); return json(domain({ status: "suspended", suspension: "owner" })); },
     });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
     fireEvent.click(await screen.findByRole("button", { name: "Suspend domain" }));
     await waitFor(() => expect(suspended).toEqual(["d1"]));
@@ -152,18 +152,18 @@ describe("the Domains card", () => {
 
   it("explains a plan without custom domains, an unverified email and a platform without the feature", async () => {
     gateway({ [listKey]: () => json(list([], { max: 0, used: 0 })) });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     expect(await screen.findByText("Your plan does not include custom domains.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Add domain" }) as HTMLButtonElement).disabled).toBe(true);
     cleanup();
 
     gateway({ [listKey]: () => json(list([])) });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified={false} />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified={false} />);
     expect(await screen.findByText("Verify your email address to add a domain.")).toBeTruthy();
     cleanup();
 
     gateway({ [listKey]: () => json(list([], { available: false })) });
-    render(<DomainsSection deploymentId={ID} deploymentName="my-app" emailVerified />);
+    render(<DomainsSection deploymentId={ID} publicUrl="https://my-app.awid.tech" emailVerified />);
     expect(await screen.findByText(/not available on this platform yet/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add domain" })).toBeNull();
   });

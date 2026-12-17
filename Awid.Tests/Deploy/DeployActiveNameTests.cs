@@ -88,7 +88,7 @@ public sealed class DeployActiveNameTests
     };
 
     [PostgresFact]
-    public async Task The_repository_refuses_a_second_active_name_and_accepts_it_for_another_user_or_after_the_first_is_stopped()
+    public async Task The_repository_refuses_a_second_active_name_and_accepts_it_after_the_first_is_deleted()
     {
         var testDb = await PostgresTestDatabase.CreateAsync();
         try
@@ -99,7 +99,7 @@ public sealed class DeployActiveNameTests
 
             Assert.True(await repo.TryCreateAsync(Live(UserA, "a1", "web"), 5, default));
             await Assert.ThrowsAsync<DeploymentNameInUseException>(() => repo.TryCreateAsync(Live(UserA, "a2", "web"), 5, default));
-            Assert.True(await repo.TryCreateAsync(Live(UserB, "b1", "web"), 5, default));          // another user: the index is per user (hostnames are guarded by the Runtime Manager)
+            await Assert.ThrowsAsync<AddressInUseException>(() => repo.TryCreateAsync(Live(UserB, "b1", "web"), 5, default));   // another user: one address serves one app
             Assert.True(await repo.TryCreateAsync(Live(UserA, "a3", "api"), 5, default));
 
             await repo.RequestDeletionAsync("a1", T0, DeploymentRepository.StatusDeleting, null, default);

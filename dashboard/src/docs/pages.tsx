@@ -533,8 +533,8 @@ export const docPages: DocPage[] = [
               <li>A container image that listens on one port and answers an HTTP health path with a success status. The defaults are port 8080 and <code>/health</code>.</li>
               <li>Docker on your machine, to build and push an image with <code>awid deploy push</code>.</li>
             </ol>
-            <p>The image reference must be pinned by digest and live under your own user ID in the platform's container registry. The server rejects tags, other registries and other users' namespaces:</p>
-            <Output label="Image reference">{`<registry>.azurecr.io/<your-user-id>/my-app@sha256:<64 hex digits>`}</Output>
+            <p>Images are kept in your own space of the <strong>AWID managed registry</strong>, where the push puts them: there is nothing to configure. A deployment always uses one exact image, named by its digest. The server rejects tags, other registries and other users' images:</p>
+            <Output label="Image">{`my-app@sha256:<64 hex digits>`}</Output>
           </>
         ),
       },
@@ -549,10 +549,10 @@ export const docPages: DocPage[] = [
             <p><code>awid deploy init</code> reads your project files (it runs nothing from the project), says what it found, and creates <code>awid.toml</code>, a <code>Dockerfile</code> and a <code>.dockerignore</code>. It only ever creates files: nothing that exists is overwritten, and a Dockerfile you already have is used as it is.</p>
             <p><code>awid deploy push</code> builds the image for linux/amd64 from the Dockerfile in the folder, pushes it, and deploys it. The first push creates the deployment and prints its id and address:</p>
             <Output label="awid deploy push">{`No deployment named 'my-app' yet: this push creates it.
-Building <registry>.azurecr.io/<your-user-id>/my-app:latest for linux/amd64...
-Pushing <registry>.azurecr.io/<your-user-id>/my-app:latest...
+Building 'my-app' for linux/amd64...
+Pushing to the AWID managed registry...
 Resolving image digest...
-  → <registry>.azurecr.io/<your-user-id>/my-app@sha256:<digest>
+  → my-app@sha256:<digest>
 
 Deploying 'my-app'...
 Deployment created!
@@ -571,7 +571,7 @@ Deployment created!
           <ul className="doc-list">
             <li><Link to="/docs/deploy-projects">Projects and awid.toml</Link>: supported projects, the file's keys, build arguments and build secrets.</li>
             <li><Link to="/docs/deploy-manage">Managing deployments</Link>: status, logs, updates, restart, stop, start and delete, from the CLI or the dashboard.</li>
-            <li><Link to="/docs/deploy-environment">Environment variables</Link>: secret and plain runtime variables.</li>
+            <li><Link to="/docs/deploy-environment">Runtime and build variables</Link>: what your app and your build read, and moving a .env file.</li>
             <li><Link to="/docs/deploy-plans">Plans and capacity</Link>: what each plan allows.</li>
           </ul>
         ),
@@ -618,19 +618,20 @@ Deployment created!
         title: "The awid.toml file",
         body: (
           <>
-            <p><code>awid deploy init</code> writes a commented <code>awid.toml</code>. It has no <code>[env]</code> section: runtime variables are managed with <code>awid deploy env</code> and in the dashboard (see <Link to="/docs/deploy-environment">Environment variables</Link>). Its keys:</p>
-            <Output label="awid.toml">{`name = "my-app"\nimage = "<registry>.azurecr.io/<your-user-id>/my-app"\nport = 8080\nmemory = 256\ncpu = 0.25\ndisk = 512\nhealth_check_path = "/health"`}</Output>
+            <p><code>awid deploy init</code> writes a commented <code>awid.toml</code>. It has no <code>[env]</code> section: runtime variables are managed with <code>awid deploy env</code> and in the dashboard (see <Link to="/docs/deploy-environment">Runtime and build variables</Link>). Its keys:</p>
+            <Output label="awid.toml">{`name = "my-app"\nport = 8080\nmemory = 256\ncpu = 0.25\ndisk = 512\nhealth_check_path = "/health"`}</Output>
             <Ref head={["Key", "Meaning"]} rows={[
-              [<code>name</code>, "The deployment's name, 3 to 63 lowercase letters, digits and hyphens. It is part of the address and cannot be changed."],
-              [<code>image</code>, "The image repository without a tag or digest. A push adds the digest of what it just pushed."],
+              [<code>name</code>, "The deployment's name, 3 to 63 lowercase letters, digits and hyphens. A push finds the deployment by it, so keep it. It is the first address (https://<name>.awid.tech), which you can change on the deployment's page."],
+              [<code>image</code>, "Optional, and only for a self-hosted platform without its own registry. Leave it out: the push uses the AWID managed registry. A file from an earlier version that names the registry still works."],
               [<code>port</code>, "The port the container listens on. Default 8080."],
               [<code>memory</code>, "Memory limit in MB. Default 256."],
               [<code>cpu</code>, "CPU limit in cores. Default 0.25."],
               [<code>disk</code>, "Disk limit in MB. Default 512."],
               [<code>health_check_path</code>, "The path AWID requests to decide whether the container is healthy. Default /health."],
               [<code>dockerfile</code>, "Optional. The Dockerfile to build when it is not ./Dockerfile. It must be inside the project folder."],
-              [<code>[build.args]</code>, "Optional build-time values (not secrets), passed to docker build as --build-arg, for example NEXT_PUBLIC_* and VITE_*. They are compiled into your app, so changing one needs a new push."],
+              [<code>[build.args]</code>, "Optional build-time values (not secrets), passed to docker build as --build-arg, for example NEXT_PUBLIC_* and VITE_*. A build variable of the same name in the dashboard replaces it, and the push says so. See Runtime and build variables."],
               [<code>build_secrets</code>, "Optional list of names. Each is read from your shell's environment and given to the build as a BuildKit secret that your Dockerfile mounts with the same id: it never enters the image or its history."],
+              [<code>save_source</code>, "Optional. true: every push also saves your source (encrypted), as with --save-source, so that a change of a build variable in the dashboard builds and deploys by itself."],
               [<code>[env]</code>, "Optional and still supported: the deployment's COMPLETE set of runtime variables. A push with one asks before it removes variables it does not list (see Updates)."],
             ]} />
             <p>Resource values must fit your plan (see <Link to="/docs/deploy-plans">Plans and capacity</Link>); a value above it is refused, and nothing is created or changed.</p>
@@ -643,8 +644,9 @@ Deployment created!
         body: (
           <Ref head={["Option", "What it does"]} rows={[
             [<code>--tag &lt;tag&gt;</code>, "The image tag to push (default latest). The deployment always uses the pushed digest."],
-            [<code>--build-arg K=V</code>, "A Docker build argument (repeatable), passed with those from [build.args]."],
+            [<code>--build-arg K=V</code>, "A Docker build argument (repeatable), passed with those from [build.args]. It wins over every other source of the same name."],
             [<code>--build-secret NAME</code>, "A BuildKit secret read from your environment (repeatable)."],
+            [<code>--save-source</code>, "Also saves your source on AWID (encrypted, at most 50 MB, without what .dockerignore excludes), so that a change of a build variable in the dashboard builds and deploys a new image by itself."],
             [<code>--no-cache</code>, "Builds without Docker's cache."],
             [<code>--allow-env-removal</code>, "Lets an [env] section remove variables it does not list, without asking (for scripts)."],
           ]} />
@@ -656,7 +658,7 @@ Deployment created!
         body: (
           <>
             <p>If you build and push images yourself (for example in CI), create a deployment from one that is already in your registry namespace:</p>
-            <Cmd>{`awid deploy create --name my-app --image <registry>.azurecr.io/<your-user-id>/my-app@sha256:<digest>`}</Cmd>
+            <Cmd>{`awid deploy create --name my-app --image my-app@sha256:<digest>`}</Cmd>
             <p>Optional: <code>--port</code>, <code>--memory</code>, <code>--cpu</code> and <code>--health-path</code>, with the same defaults as awid.toml. The dashboard's <strong>Deploy</strong> page can create one from such an image too. Set its variables afterwards with <code>awid deploy env set</code>.</p>
           </>
         ),
@@ -684,7 +686,7 @@ Deployment created!
               [<code>awid deploy stop [&lt;id&gt;]</code>, "Stops the deployment without deleting it: it stops answering and uses no resources; its configuration, environment variables and address are kept."],
               [<code>awid deploy start [&lt;id&gt;]</code>, "Starts a stopped deployment again from its saved configuration. If the start fails it stays stopped, and the error says why."],
               [<code>awid deploy delete &lt;id&gt;</code>, "Stops and removes the deployment for good. It prints Deployment deleted. only when the platform has confirmed it."],
-              [<code>awid deploy env list|set|remove</code>, <>Manages the runtime environment variables. Saving restarts the deployment once. See <Link to="/docs/deploy-environment">Environment variables</Link>.</>],
+              [<code>awid deploy env list|set|remove</code>, <>Manages the runtime environment variables. Saving restarts the deployment once. See <Link to="/docs/deploy-environment">Runtime and build variables</Link>.</>],
               [<code>awid deploy domains list|add|verify|remove|suspend|resume</code>, <>Custom domains. See <Link to="/docs/custom-domains">Custom domains</Link>.</>],
               [<code>awid deploy registry status</code>, "Shows your registry namespace and any active push credential."],
               [<code>awid deploy registry revoke</code>, "Revokes your active push credential now."],
@@ -702,8 +704,9 @@ Deployment created!
               <li>its status and what to do about it, its address, image, resources and restarts;</li>
               <li><strong>Restart</strong>, <strong>Stop</strong> and <strong>Start</strong>, and <strong>Delete deployment</strong> (after a confirmation);</li>
               <li>an update to another image you pushed, with the same health check and rollback as a push;</li>
-              <li>its environment variables (secret values are never shown), its custom domains, its recent logs and a timeline of what happened.</li>
+              <li>its runtime variables and its build variables (secret values are never shown), its custom domains, its recent logs and a timeline of what happened.</li>
             </ul>
+            <p><strong>Change subdomain</strong> moves the app to another free name under <code>awid.tech</code>. Only the address changes: nothing is rebuilt or restarted, HTTPS works at once, and the previous address keeps working for 24 hours. Custom domains are not affected; a CNAME record that points to the old address should be changed to the new one. The name in <code>awid.toml</code> stays the same, so the next push finds the deployment as before.</p>
             <p>The CLI and the dashboard act on the same deployment: a change made in one appears in the other.</p>
           </>
         ),
@@ -750,16 +753,31 @@ Deployment created!
   {
     slug: "deploy-environment",
     group: "AWID Deploy",
-    title: "Environment variables",
-    summary: "A deployment's runtime variables: secret or plain, how values are given, and what saving does.",
+    title: "Runtime and build variables",
+    summary: "Variables your app reads when it starts, variables your build needs, moving a .env file, precedence, and what each technology does with them.",
     sections: [
       {
-        id: "environment",
-        title: "Manage them",
+        id: "which",
+        title: "Runtime or build?",
         body: (
           <>
+            <ul className="doc-list">
+              <li><strong>Runtime variables:</strong> Used when your application starts. Changes restart the running container and do not require rebuilding the image.</li>
+              <li><strong>Build variables:</strong> Used when your application is built. Changes require a new image build and deployment.</li>
+            </ul>
+            <p>Most variables are runtime variables: database addresses, API keys, feature switches, anything server code reads. Build variables are for what a build needs: values compiled into browser code (<code>NEXT_PUBLIC_*</code>, <code>VITE_*</code>, <code>REACT_APP_*</code>) and tokens for private packages. The two are kept apart: a build variable is not given to the running app, and a runtime variable is not given to the build. If both need a value, add it to both.</p>
+          </>
+        ),
+      },
+      {
+        id: "environment",
+        title: "Runtime variables",
+        body: (
+          <>
+            <p>On the deployment's page in the dashboard under <strong>Runtime variables</strong>, or with the CLI in the folder with <code>awid.toml</code> (or give the deployment's id first, <code>awid deploy env list &lt;id&gt;</code>):</p>
             <Cmd>{`awid deploy env list\nawid deploy env set DATABASE_URL\nawid deploy env set LOG_LEVEL=debug --plain\nawid deploy env remove OLD_KEY`}</Cmd>
-            <p>Run them in the folder with <code>awid.toml</code>, or give the deployment's id first (<code>awid deploy env list &lt;id&gt;</code>). The dashboard's deployment page manages the same variables.</p>
+            <p>They are set on the container itself, so every process in it sees them: the app, an entrypoint script, a shell, a JVM. No SDK and no change to your code is needed. <strong>Saving restarts the deployment once</strong>, however many variables change. AWID checks that the new container really has the new values, and it has 45 seconds to pass its health check; if it does not, the previous version and its previous variables are restored. The CLI asks before it applies (<code>--yes</code> to skip). A deployment can have at most 128.</p>
+            <p>Values never travel on the command line: <code>env set NAME</code> asks at a hidden prompt, or use <code>--stdin</code> (keys and certificates over several lines), <code>--from-env</code> or <code>--from-file</code>. <code>NAME=VALUE</code> is accepted only for a plain variable. Names have letters, digits and underscores. A value is passed exactly as it is, also when it is empty or has quotes, spaces, <code>$</code> or line breaks.</p>
           </>
         ),
       },
@@ -767,23 +785,80 @@ Deployment created!
         id: "kinds",
         title: "Secret or plain",
         body: (
-          <p>Each variable is <strong>secret</strong> or <strong>plain</strong>. Secret values are never shown, by the CLI or the dashboard: they can only be replaced or removed. Names that look like credentials, and any name AWID is unsure about, default to secret; override with <code>--secret</code> or <code>--plain</code>. A secret becomes plain only when you enter its value again. Values are stored encrypted.</p>
+          <p>Each variable is <strong>secret</strong> or <strong>plain</strong>. Secret values are never shown, by the CLI or the dashboard: they can only be replaced or removed. Names that look like credentials, and any name AWID is unsure about, default to secret; override with <code>--secret</code> or <code>--plain</code>. A secret becomes plain only when you enter its value again. All values are stored encrypted.</p>
         ),
       },
       {
-        id: "values",
-        title: "Giving a value",
-        body: (
-          <p>Values never travel on the command line: <code>env set NAME</code> asks at a hidden prompt, or use <code>--stdin</code>, <code>--from-env</code> or <code>--from-file .env.production</code>. <code>NAME=VALUE</code> is accepted only for a plain variable.</p>
-        ),
-      },
-      {
-        id: "saving",
-        title: "What saving does",
+        id: "dotenv",
+        title: "Move a .env file to AWID",
         body: (
           <>
-            <p><strong>Saving restarts the deployment once</strong>, however many variables change, and the new version has 45 seconds to pass its health check; if it does not, the previous version and its previous variables are restored. The CLI asks before it applies (<code>--yes</code> to skip), and the dashboard shows the same on the deployment's page. A deployment can have at most 128 variables.</p>
-            <Note>Values compiled into browser code at build time (<code>NEXT_PUBLIC_*</code>, <code>VITE_*</code>) are not runtime variables: put them under <code>[build.args]</code> in awid.toml and push again (see <Link to="/docs/deploy-projects#awid-toml">awid.toml</Link>).</Note>
+            <p>A <code>.env</code> file stays on your machine: no push reads it, and the generated <code>.dockerignore</code> keeps it out of the image. To give its variables to your deployment, import it once: <strong>Import from .env…</strong> under Runtime variables (paste it or choose the file), or:</p>
+            <Cmd>awid deploy env set --from-file .env</Cmd>
+            <p>It is read as on your machine: quotes around a value are not part of it, <code>export</code> and comments are skipped, quoted values may span lines, and <code>NAME=</code> is an empty value. Two things to check:</p>
+            <ul className="doc-list">
+              <li>A value that uses another variable (<code>{"${HOST}/db"}</code>) is <strong>not</strong> expanded. AWID names such variables: write the full value.</li>
+              <li><code>localhost</code> in a value means the container itself once deployed, not your machine. A database needs an address that AWID can reach.</li>
+            </ul>
+            <p><code>NEXT_PUBLIC_*</code>, <code>VITE_*</code> and similar names belong under <strong>Build variables</strong>, where the same import works.</p>
+          </>
+        ),
+      },
+      {
+        id: "build",
+        title: "Build variables",
+        body: (
+          <>
+            <p>Manage them on the deployment's page under <strong>Build variables</strong>. Your Dockerfile must ask for each one, in the stage that uses it:</p>
+            <Output label="Dockerfile">{`# a plain build variable: recorded in the image, so never a password
+ARG VITE_API_URL
+RUN npm run build
+
+# a secret one: available to this step only, stored nowhere
+RUN --mount=type=secret,id=NPM_TOKEN \\
+    NPM_TOKEN="$(cat /run/secrets/NPM_TOKEN)" npm ci`}</Output>
+            <p>A <strong>plain</strong> variable is a Docker build argument; a <strong>secret</strong> one is a Docker build secret, which is not stored in the image, its layers or its history, and is hidden in the build log. A name that looks like a credential must be secret, and a public one (<code>VITE_*</code>) cannot be. A command in your Dockerfile that writes a secret into a file puts it in the image: AWID cannot prevent that.</p>
+            <p><strong>Saving a change builds a new image and deploys it</strong>, if AWID has your source. Save it with a push:</p>
+            <Cmd>awid deploy push --save-source</Cmd>
+            <p>(or <code>save_source = true</code> in awid.toml). The source is stored encrypted, without what <code>.dockerignore</code> excludes; files that look like credentials are refused. You can delete it on the same page. Without it, the variables are kept and your next <code>awid deploy push</code> uses them. While AWID builds, your app keeps serving the current version; if the build or the health check fails, nothing changes and the page shows the log.</p>
+            <p>A build by AWID has 2 GB of memory, 1 CPU and 20 minutes, and runs without a Docker daemon. A Dockerfile that needs more, or that builds for another platform, is built with <code>awid deploy push</code> on your machine.</p>
+          </>
+        ),
+      },
+      {
+        id: "precedence",
+        title: "Which value wins",
+        body: (
+          <>
+            <p>Runtime: the running app gets the deployment's <strong>runtime variables</strong>. They replace a value of the same name that the image sets with <code>ENV</code>. A push without an <code>[env]</code> section in awid.toml leaves them as they are; one with <code>[env]</code> states the complete set and asks before it removes anything.</p>
+            <p>Build: the first of these that sets a name wins.</p>
+            <ol className="doc-steps">
+              <li><code>--build-arg</code> on the command line, for that push only.</li>
+              <li>The deployment's <strong>build variables</strong> in the dashboard.</li>
+              <li><code>[build.args]</code> in <code>awid.toml</code>.</li>
+              <li>The default in the Dockerfile (<code>ARG NAME=value</code>).</li>
+            </ol>
+            <p>Nothing is replaced silently: a push prints which source replaced which name, and the dashboard marks such a variable. <code>.env</code> is in neither list. A push reads secret build variables from your shell (<code>build_secrets</code> or <code>--build-secret</code>), because AWID never sends a secret back; a build by AWID uses the ones you saved in the dashboard.</p>
+          </>
+        ),
+      },
+      {
+        id: "technologies",
+        title: "By technology",
+        body: (
+          <>
+            <p>The variables reach every technology the same way, as environment variables of the process. What the framework then does with them differs:</p>
+            <Ref head={["Technology", "What to know"]} rows={[
+              ["ASP.NET Core", <>Environment variables replace <code>appsettings.json</code>. Write a nested key with two underscores: <code>ConnectionStrings__Default</code> for <code>ConnectionStrings:Default</code>.</>],
+              ["Spring Boot", <>Environment variables replace <code>application.properties</code>. Write the property in capitals with underscores, without dashes: <code>SPRING_DATASOURCE_URL</code> for <code>spring.datasource.url</code>, <code>APP_MAXITEMS</code> for <code>app.max-items</code>. JVM options go in <code>JAVA_TOOL_OPTIONS</code>. Spring itself replaces <code>{"${NAME}"}</code> inside a value, and fails when there is no such property; <code>System.getenv</code> returns the value unchanged.</>],
+              ["Node.js, Express", <><code>process.env.NAME</code>. A <code>.env</code> file loaded with <code>dotenv</code> does not replace a variable that is already set.</>],
+              ["Next.js", <>Server code reads them at run time. A page rendered at build time keeps the value it had then, and <code>NEXT_PUBLIC_*</code> is compiled in: use a build variable.</>],
+              ["Vite, React, Vue, Angular and other static sites", <>There is no server code, so runtime variables have no effect. Everything is decided at build time: use build variables.</>],
+              ["Django, Flask, FastAPI", <><code>os.environ["NAME"]</code>, always text: <code>"False"</code> is not false. <code>load_dotenv()</code> does not replace a variable that is already set, unless you pass <code>override=True</code>.</>],
+              ["Laravel, Symfony", <>If <code>php artisan config:cache</code> runs while the image is built, Laravel keeps the values of the build: run it when the container starts. PHP-FPM hides variables unless <code>clear_env = no</code> is set (the official image sets it).</>],
+              ["Go, Ruby on Rails", <><code>os.Getenv("NAME")</code>, <code>ENV["NAME"]</code>. Nothing else to know.</>],
+              ["Any image", <>A start script must keep the environment: <code>env -i</code>, <code>su -</code> and <code>cron</code> start a process without it. If you set <code>PORT</code>, it must be the deployment's port.</>],
+            ]} />
           </>
         ),
       },
@@ -806,7 +881,7 @@ Deployment created!
         id: "address",
         title: "Every deployment's own address",
         body: (
-          <p>Every deployment is served at <code>https://&lt;name&gt;.awid.tech</code>, where the name is the one in <code>awid.toml</code> (or <code>--name</code>). The address comes with HTTPS, stays the same across updates, restarts, stops and starts, and is released when the deployment is deleted. A custom domain is an <strong>extra</strong> name for the same deployment: the awid.tech address keeps working and stays the default.</p>
+          <p>Every deployment is served at <code>https://&lt;name&gt;.awid.tech</code>, where the name is the one in <code>awid.toml</code> (or <code>--name</code>) until you choose another one on the deployment's page (<strong>Change subdomain</strong>). The address comes with HTTPS, stays the same across updates, restarts, stops and starts, and is released when the deployment is deleted. A custom domain is an <strong>extra</strong> name for the same deployment: the awid.tech address keeps working and stays the default.</p>
         ),
       },
       {
@@ -954,7 +1029,7 @@ Deployment created!
           <ul className="doc-list">
             <li><strong>Running</strong> counts deployments that run now; <strong>saved</strong> counts every deployment you keep, running or stopped. Stopping one frees a running slot; deleting it frees its saved place.</li>
             <li>A deployment's memory, CPU and disk are reserved for it and must fit the plan. A request beyond a limit is refused and nothing is created or changed: nothing is ever stopped or deleted because you reached a limit, and there are no usage bills.</li>
-            <li>Images are built on your machine. Up to 5 creations and 5 updates, restarts or starts per minute.</li>
+            <li>Images are built on your machine, or by AWID after a change of a build variable when you saved your source. Up to 5 creations and 5 updates, restarts or starts per minute.</li>
             <li>Logs: the running version's live output, up to the last 5,000 lines; older output is not kept.</li>
           </ul>
         ),

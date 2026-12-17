@@ -86,7 +86,7 @@ describe("the Deploy demo", () => {
     type("awid deploy push");
     await wait(4000);
     expect(out()).toContain("No deployment named 'my-app' yet: this push creates it.");
-    expect(out()).toContain("Building <registry>.azurecr.io/<your-user-id>/my-app:latest for linux/amd64...");
+    expect(out()).toContain("Building 'my-app' for linux/amd64...");
     expect(out()).toContain("Deployment created!");
     expect(out()).toContain(`URL:    ${demoUrl}`);
     expect(status()).toBe("starting");
@@ -112,7 +112,7 @@ describe("the Deploy demo", () => {
     expect(out()).toContain("Listening on port 8080");
     type("awid deploy status not-my-id");
     expect(out()).toContain("Error: Deployment 'not-my-id' not found.");
-    expect(out()).not.toMatch(/[a-z0-9]+\.azurecr\.io/);   // never a real registry
+    expect(out()).not.toMatch(/azurecr/);   // never a real registry
   });
 
   it("pushes again as an update of the same deployment", async () => {

@@ -32,6 +32,8 @@ public sealed class DeployProxy(
     private const string PathPrefix = "/api/deploy";
     private const string DeploymentCreationPath = "/api/deploy/deployments";
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan SourceUploadTimeout = TimeSpan.FromMinutes(10);
+    private const long MaxSourceBytes = 51L * 1024 * 1024;   // the Deploy API's own limit (Deploy:MaxSourceBytes) says it in words
     private static readonly TimeSpan StreamingTimeout = TimeSpan.FromMinutes(30);
     private readonly ILogger _log = loggers.CreateLogger(typeof(DeployProxy).FullName!);
 
@@ -93,6 +95,9 @@ public sealed class DeployProxy(
         var isRestart = HttpMethods.IsPost(method) && IsRestartPath(context.Request.Path);
         var lifecycleAction = HttpMethods.IsPost(method) ? LifecycleAction(context.Request.Path) : null;   // "stop" or "start"
         var isEnvironmentChange = HttpMethods.IsPost(method) && IsEnvironmentPath(context.Request.Path);
+        // A change of address, of the build variables, or a build: the same per-user budget as an update, but it is answered at once (the timeout, the audit and the wording of an update are not its own).
+        var isOtherChange = OtherChange(method, context.Request.Path);
+        var isSourceUpload = HttpMethods.IsPut(method) && SubresourceOf(context.Request.Path) is ["source"];
         var isUpdate = (HttpMethods.IsPut(method) && IsDeploymentItemPath(context.Request.Path)) || isRestart || isEnvironmentChange;   // a restart and an environment save replace the container too: the same budget, wait and answers
         if (HttpMethods.IsPost(method)
             && context.Request.Path.Equals(DeploymentCreationPath, StringComparison.OrdinalIgnoreCase))
@@ -130,7 +135,7 @@ public sealed class DeployProxy(
                 return;
             }
         }
-        else if (isUpdate || lifecycleAction == "start")   // a start uses resources like an update: the same per-user budget (a stop is never throttled: stopping must always work)
+        else if (isUpdate || isOtherChange || isSourceUpload || lifecycleAction == "start")   // a start uses resources like an update: the same per-user budget (a stop is never throttled: stopping must always work)
         {
             using var lease = deployRateLimiter.TryAcquireForUpdate(caller.UserId);
             if (!lease.IsAcquired)
@@ -166,7 +171,7 @@ public sealed class DeployProxy(
         // Detect streaming (SSE / log tails) by content-type hint or Accept: text/event-stream.
         var isStreaming = context.Request.Headers.Accept.ToString().Contains("text/event-stream", StringComparison.OrdinalIgnoreCase);
         var isCreate = HttpMethods.IsPost(method) && context.Request.Path.Equals(DeploymentCreationPath, StringComparison.OrdinalIgnoreCase);
-        var timeout = TimeoutFor(isStreaming, isUpdate || lifecycleAction is not null, opts, isCreate);
+        var timeout = isSourceUpload ? SourceUploadTimeout : TimeoutFor(isStreaming, isUpdate || isOtherChange || lifecycleAction is not null, opts, isCreate);
 
         // Build the upstream request.
         var upstreamPath = context.Request.Path.ToString();
@@ -199,16 +204,18 @@ public sealed class DeployProxy(
         upstream.Headers.Authorization = new AuthenticationHeaderValue("Bearer", rawSecret);
 
         // Forward the request body (cap at 1 MB to prevent large payloads reaching the Deploy API).
-        const long MaxRequestBodyBytes = 1 * 1024 * 1024; // 1 MB
+        // The source of an app (awid deploy push --save-source) is the one exception.
+        var maxRequestBodyBytes = isSourceUpload ? MaxSourceBytes : 1L * 1024 * 1024;
+        if (isSourceUpload && context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodyLimit) bodyLimit.MaxRequestBodySize = maxRequestBodyBytes;
         if (!HttpMethods.IsGet(method) && !HttpMethods.IsHead(method) && !HttpMethods.IsDelete(method))
         {
-            if (context.Request.ContentLength > MaxRequestBodyBytes)
+            if (context.Request.ContentLength > maxRequestBodyBytes)
             {
                 context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
                 return;
             }
 
-            upstream.Content = new StreamContent(new LimitedStream(context.Request.Body, MaxRequestBodyBytes));
+            upstream.Content = new StreamContent(new LimitedStream(context.Request.Body, maxRequestBodyBytes));
             if (context.Request.ContentType is { } ct2)
             {
                 upstream.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(ct2);
@@ -331,6 +338,23 @@ public sealed class DeployProxy(
 
         static bool Is(string segment, string name) => segment.Equals(name, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>What follows <c>/api/deploy/deployments/{id}/</c>, in lower case; empty when the path is something else.</summary>
+    private static string[] SubresourceOf(PathString path)
+    {
+        var value = path.Value;
+        if (value is null || !value.StartsWith(DeploymentCreationPath + "/", StringComparison.OrdinalIgnoreCase)) return [];
+        var parts = value[(DeploymentCreationPath.Length + 1)..].TrimEnd('/').ToLowerInvariant().Split('/');
+        return parts.Length > 1 && parts[0].Length > 0 ? parts[1..] : [];
+    }
+
+    /// <summary><c>PUT …/address</c>, <c>POST …/build-variables</c> and <c>POST …/builds</c>. (Cancelling a build or removing a saved source is never throttled.)</summary>
+    public static bool OtherChange(string method, PathString path) => SubresourceOf(path) switch
+    {
+        ["address"] => HttpMethods.IsPut(method),
+        ["build-variables"] or ["builds"] => HttpMethods.IsPost(method),
+        _ => false,
+    };
 
     /// <summary>Only <c>/api/deploy/deployments/{id}</c>: exactly one non-empty segment after the collection (not <c>/logs</c>, not the collection itself).</summary>
     public static bool IsDeploymentItemPath(PathString path)

@@ -49,7 +49,7 @@ public sealed class BuildSecretSmokeTests
     }
 
     /// <summary>Layers are tar files inside the saved tar, possibly compressed: look in the raw bytes and in every nested tar entry.</summary>
-    private static bool ContainsBytes(string tarPath, byte[] needle)
+    internal static bool ContainsBytes(string tarPath, byte[] needle)
     {
         if (IndexOf(File.ReadAllBytes(tarPath), needle) >= 0) return true;
         using var stream = File.OpenRead(tarPath);

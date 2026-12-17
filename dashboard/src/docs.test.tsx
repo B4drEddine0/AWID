@@ -49,7 +49,7 @@ describe("documentation content", () => {
     const commands = [...allText.matchAll(/\bawid ([a-z][\w-]*)/g)].map((m) => m[1]);
     for (const c of new Set(commands)) expect(["http", "login", "logout", "status", "config", "version", "on", "at", "deploy", "update"], c).toContain(c);
     const options = new Set([...allText.matchAll(/(?<![\w-])--([a-z][a-z-]+)/g)].map((m) => m[1]));
-    for (const o of options) expect(["subdomain", "anonymous", "https", "gateway", "token", "timeout", "no-browser", "paste", "version", "trust", "project", "add-source", "global", "name", "image", "tail", "build-arg", "tech", "print", "regenerate", "toml-only", "secret", "plain", "stdin", "from-env", "from-file", "yes", "allow-env-removal", "check", "port", "memory", "cpu", "health-path", "tag", "no-cache", "build-secret"], o).toContain(o);
+    for (const o of options) expect(["subdomain", "anonymous", "https", "gateway", "token", "timeout", "no-browser", "paste", "version", "trust", "project", "add-source", "global", "name", "image", "tail", "build-arg", "tech", "print", "regenerate", "toml-only", "secret", "plain", "stdin", "from-env", "from-file", "yes", "allow-env-removal", "check", "port", "memory", "cpu", "health-path", "tag", "no-cache", "build-secret", "save-source", "mount"], o).toContain(o);
   });
 
   it("keeps internal infrastructure out of public pages", () => {
@@ -109,7 +109,7 @@ describe("documentation pages", () => {
     const titles = groups.map((g) => document.getElementById(g.getAttribute("aria-labelledby")!)!.textContent);
     expect(titles).toEqual(["Get started", "AWID Tunnel", "AWID Deploy", "Reference"]);
     const deploy = groups[2];
-    for (const name of ["AWID Deploy overview", "Projects and awid.toml", "Managing deployments", "Environment variables", "Custom domains", "Plans and capacity"])
+    for (const name of ["AWID Deploy overview", "Projects and awid.toml", "Managing deployments", "Runtime and build variables", "Custom domains", "Plans and capacity"])
       expect(within(deploy).getByRole("link", { name })).toBeTruthy();
     for (const name of ["Starting and stopping tunnels", "Temporary tunnels", "Custom subdomains and projects", "Access tokens and CI"])
       expect(within(groups[1]).getByRole("link", { name })).toBeTruthy();

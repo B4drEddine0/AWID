@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Deployment } from "../api";
 import { useAuth } from "../auth";
+import { AddressSection } from "../components/Address";
 import { BuildVariablesSection } from "../components/BuildVariables";
 import { EnvironmentSection } from "../components/Environment";
 import { DomainsSection } from "../components/Domains";
@@ -306,16 +307,25 @@ export function DeploymentPage() {
             {deployment.healthCheckPath && (<><dt>Health check</dt><dd><code>{deployment.healthCheckPath}</code></dd></>)}
             {deployment.envVarNames && (
               <>
-                <dt>Environment</dt>
+                <dt>Runtime variables</dt>
                 <dd>
                   {envNames.length === 0
-                    ? "No environment variables."
+                    ? "None."
                     : <>{envNames.map((n, i) => <span key={n}>{i > 0 && ", "}<code>{n}</code></span>)} <span className="small muted">(values are never shown)</span></>}
                 </dd>
               </>
             )}
           </dl>
         </Card>
+      )}
+
+      {!deleted && (
+        <AddressSection
+          deploymentId={deployment.deploymentId}
+          emailVerified={Boolean(user?.emailVerifiedAt)}
+          blockedReason={deleting ? "This deployment is being deleted." : unconfirmed || updating ? "The subdomain can be changed once the update has finished." : null}
+          onChanged={(text) => { setUpdateResult({ ok: true, text }); void reload(); }}
+        />
       )}
 
       {!deleted && !stopped && <Logs id={deployment.deploymentId} />}
@@ -335,6 +345,7 @@ export function DeploymentPage() {
         <EnvironmentSection
           deploymentId={deployment.deploymentId}
           deploymentName={deployment.name}
+          port={deployment.port ?? undefined}
           emailVerified={Boolean(user?.emailVerifiedAt)}
           blockedReason={updateBlocked}
           onApplied={(text) => {
@@ -350,7 +361,15 @@ export function DeploymentPage() {
         />
       )}
 
-      {!deleted && deployment.imageRef && <BuildVariablesSection buildVariables={deployment.buildVariables} />}
+      {!deleted && deployment.imageRef && (
+        <BuildVariablesSection
+          deploymentId={deployment.deploymentId}
+          reported={deployment.buildVariables}
+          emailVerified={Boolean(user?.emailVerifiedAt)}
+          blockedReason={updateBlocked}
+          onDeployed={() => void reload()}
+        />
+      )}
 
       {!deleted && (
         <UpdateSection
@@ -371,7 +390,7 @@ export function DeploymentPage() {
         />
       )}
 
-      {!deleted && <DomainsSection deploymentId={deployment.deploymentId} deploymentName={deployment.name} emailVerified={Boolean(user?.emailVerifiedAt)} />}
+      {!deleted && <DomainsSection deploymentId={deployment.deploymentId} publicUrl={deployment.publicUrl} emailVerified={Boolean(user?.emailVerifiedAt)} />}
 
       {!deleted && !stopped && (
         <Card title="Restart this deployment">

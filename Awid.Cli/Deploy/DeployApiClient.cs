@@ -137,6 +137,27 @@ public sealed class DeployApiClient(HttpClient http)
         return await SendChangeAsync<EnvironmentChangeResultDto>(request, ct);
     }
 
+    /// <summary>The build variables managed in the dashboard. Null: a platform without them (the deployment lookup before tells the two apart).</summary>
+    public async Task<BuildVariableListDto?> GetBuildVariablesAsync(string deploymentId, CancellationToken ct)
+    {
+        using var response = await http.GetAsync($"/api/deploy/deployments/{deploymentId}/build-variables", ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        await EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<BuildVariableListDto>(JsonOptions, ct);
+    }
+
+    /// <summary>Saves the source of the image that runs, for automatic builds.</summary>
+    public async Task SaveSourceAsync(string deploymentId, string archive, CancellationToken ct)
+    {
+        await using var file = File.OpenRead(archive);
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/deploy/deployments/{deploymentId}/source") { Content = new StreamContent(file) };
+        request.Content.Headers.ContentType = new("application/gzip");
+        request.Headers.TryAddWithoutValidation("X-Awid-Csrf", "1");
+        using var response = await http.SendAsync(request, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) throw new DeployException("this platform does not keep sources yet");
+        await EnsureSuccessAsync(response, ct);
+    }
+
     /// <summary>A deployment's custom domains and the account's allowance. Null: no such deployment of yours, or a platform without custom domains (the deployment lookup before tells them apart).</summary>
     public async Task<DomainListDto?> GetDomainsAsync(string deploymentId, CancellationToken ct)
     {
@@ -437,7 +458,24 @@ public sealed record CreateDeploymentDto
     /// <summary>The NAMES of the build-time variables of this image, for the dashboard. NEVER values: not of build arguments, and certainly not of build secrets.</summary>
     [JsonPropertyName("buildVariables")]
     public BuildVariablesDto? BuildVariables { get; init; }
+
+    /// <summary>Which state of the dashboard's build variables this image was built with. Null is left out: none were read.</summary>
+    [JsonPropertyName("buildVariablesRevision")]
+    public string? BuildVariablesRevision { get; init; }
 }
+
+/// <summary>The dashboard's build variables. A secret one has no value here: it is never sent back.</summary>
+public sealed record BuildVariableListDto
+{
+    [JsonPropertyName("variables")] public List<BuildVariableDto> Variables { get; init; } = [];
+    [JsonPropertyName("revision")] public string? Revision { get; init; }
+    [JsonPropertyName("source")] public SavedSourceDto? Source { get; init; }
+}
+
+public sealed record BuildVariableDto(
+    [property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("secret")] bool Secret, [property: JsonPropertyName("value")] string? Value);
+
+public sealed record SavedSourceDto([property: JsonPropertyName("savedAt")] DateTimeOffset SavedAt, [property: JsonPropertyName("sizeBytes")] long SizeBytes);
 
 public sealed record BuildVariablesDto
 {

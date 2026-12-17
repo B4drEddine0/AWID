@@ -25,6 +25,8 @@ public static class DeployEndpoints
         group.MapDelete("/deployments/{id}", DeleteDeploymentAsync);
         group.MapGet("/deployments/{id}/logs", GetDeploymentLogsAsync);
         group.MapPost("/deployments/{id}/restart", RestartDeploymentAsync);
+        AddressEndpoints.Map(group);   // the subdomain it is served at
+        BuildEndpoints.Map(group);     // build variables, image builds, the saved source
         EnvironmentApi.Map(group);   // GET and POST /deployments/{id}/env: names and plain values, and one atomic, health-checked change
         LifecycleEndpoints.Map(group);
         DomainEndpoints.Map(group);   // custom domains: GET/POST /deployments/{id}/domains, GET/DELETE .../{domainId}, POST .../{domainId}/verify   // POST /deployments/{id}/stop|start (never a delete), GET /deployments/{id}/events and /events (the activity history)
@@ -58,6 +60,7 @@ public static class DeployEndpoints
         var identity = ExtractIdentity(http);
         if (identity is null) return Results.Unauthorized();
         if (!identity.EmailVerified) return Results.Forbid();
+        body = body with { ImageRef = new RegistryAlias(options).ToInternal(body.ImageRef) };
 
         // Validate at the boundary, before any record exists: the same field checks the Runtime Manager enforces (names, limits, image policy).
         // The owner is the authenticated user from the trusted gateway headers, in the canonical lower-case form the registry namespace uses.
@@ -111,6 +114,10 @@ public static class DeployEndpoints
         try
         {
             created = await repo.TryCreateAsync(record, entitlements.SavedProjectLimit, entitlements.ActiveDeploymentLimit, ct);
+        }
+        catch (AddressInUseException)
+        {
+            return Results.Problem($"'{body.Name}.{options.Value.PublicDomain}' is already in use. Choose another name. Nothing was created.", statusCode: 409, title: "Name unavailable");
         }
         catch (DeploymentNameInUseException)
         {
@@ -376,6 +383,7 @@ public static class DeployEndpoints
             // Explicit: Results.Forbid() needs an authentication scheme, which this service does not have (it would answer 500).
             return Results.Json(new ProblemDetails { Title = "Email not verified", Detail = "Please verify your email address before updating a deployment.", Status = 403 }, statusCode: 403);
         }
+        body = body with { ImageRef = new RegistryAlias(options).ToInternal(body.ImageRef) };
 
         // The same field checks as a creation, before anything is read or written.
         var ownerId = identity.UserId.ToString("D");
@@ -445,6 +453,9 @@ public static class DeployEndpoints
         // From here on the update runs to its end whatever the caller does; only the shutdown of this process interrupts it.
         var outcome = await updater.UpdateAsync(identity.UserId, id, deployment.Name, next, lifetime.ApplicationStopping, keepEnvironment);
         await RecordOutcomeAsync(history, deployment, outcome, "update", DeploymentActors.Owner);
+        // A push by a CLI that knows the dashboard's build variables says which ones it built with. Unless they changed since, nothing waits for a build any more.
+        if (outcome.Kind == UpdateKind.Updated && body.BuildVariablesRevision is { Length: > 0 } built && built == BuildService.Revision(deployment) && http.RequestServices.GetService<IBuildStore>() is { } builds)
+            await builds.MarkVariablesBuiltAsync(id, deployment.BuildEnvJson, CancellationToken.None);
 
         return await OutcomeResultAsync(outcome, id, deployment, identity.UserId, repo, protector, logger, "update");
     }
@@ -806,6 +817,7 @@ public static class DeployEndpoints
         DeploymentId = d.DeploymentId,
         Name = d.Name,
         PublicUrl = d.PublicUrl,
+        Subdomain = d.CurrentSubdomain,
         Status = status,
         CreatedAt = d.CreatedAt,
         UpdatedAt = d.UpdatedAt,
@@ -860,7 +872,7 @@ public static class DeployEndpoints
     {
         var identity = ExtractIdentity(http);
         if (identity is null) return Results.Unauthorized();
-        var host = options.Value.AcrHostname;
+        var host = new RegistryAlias(options).ToPublic(options.Value.AcrHostname);
         if (string.IsNullOrWhiteSpace(host)) return Results.NotFound();
         return Results.Ok(new { registry = host, userId = identity.UserId.ToString("D"), imagePrefix = $"{host}/{identity.UserId:D}" });
     }
@@ -889,6 +901,9 @@ public sealed record CreateDeploymentRequest
     /// (the dashboard shows them apart from the runtime environment): the platform never receives, stores or uses a build-time value.
     /// </summary>
     public BuildVariablesDto? BuildVariables { get; init; }
+
+    /// <summary>The <c>revision</c> of the dashboard's build variables that this image was built with (the CLI read them for this push).</summary>
+    public string? BuildVariablesRevision { get; init; }
 }
 
 public sealed record DeploymentResponse
@@ -896,6 +911,9 @@ public sealed record DeploymentResponse
     public required string DeploymentId { get; init; }
     public required string Name { get; init; }
     public required string PublicUrl { get; init; }
+
+    /// <summary>The subdomain it is served at (the first label of <see cref="PublicUrl"/>); its name until its owner changed it.</summary>
+    public string? Subdomain { get; init; }
     public required string Status { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
 

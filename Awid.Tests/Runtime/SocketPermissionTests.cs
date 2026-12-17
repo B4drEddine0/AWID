@@ -96,7 +96,7 @@ public sealed class SocketPermissionTests
     // ---- the service refuses to start -------------------------------------------------------------------------------------------------
 
     private static SocketApi ApiFor(string socketPath, Rig rig) =>
-        new(rig.Deployments, rig.Containers, rig.Registry, rig.Inventory, rig.Diagnostics, rig.Gate,
+        new(rig.Deployments, rig.Containers, rig.Registry, rig.Inventory, rig.Diagnostics, rig.Builds, rig.Gate,
             Options.Create(new RuntimeOptions { RuntimeSocketPath = socketPath }), NullLogger<SocketApi>.Instance);
 
     /// <summary>Starts the hosted service and returns the exception that stops it. Depending on the host version a startup failure surfaces

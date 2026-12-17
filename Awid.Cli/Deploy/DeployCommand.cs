@@ -30,7 +30,8 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         Usage:
           awid deploy list                        List your active deployments
           awid deploy create --name <name>        Deploy a new container
-                             --image <image-ref>  Image pinned by digest, in your own namespace of the registry (required)
+                             --image <image-ref>  Image pinned by digest, in your own namespace of the registry (required):
+                                                  <name>@sha256:<digest>, as a push prints it
                              [--port <n>]         Port the container listens on (default 8080)
                              [--memory <mb>]      Memory limit in MB (default 256)
                              [--cpu <cores>]      CPU limit in cores (default 0.25)
@@ -52,7 +53,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
           awid deploy domains list|add|verify|remove|suspend|resume   Serve a deployment at your own domain too (see 'awid deploy domains')
           awid deploy init [--name <name>]        Recognise the project in the current directory and write awid.toml, plus a
                                                   Dockerfile and .dockerignore unless it has them. Only creates files.
-                           [--image <repo>]       Image repository base (e.g. myregistry.azurecr.io/<your-user-id>/my-app); default: yours, when logged in
+                           [--image <repo>]       Image repository, only for a platform without its own registry. Leave it out: a push uses the AWID managed registry
                            [--tech <name>]        Choose a technology when AWID cannot decide
                            [--print]              Show what would be written, write nothing
                            [--regenerate]         Refresh generated files you have not edited
@@ -62,6 +63,8 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                            [--build-arg K=V]      Pass a Docker build argument (repeatable)
                            [--no-cache]           Disable Docker build cache
                            [--build-secret NAME]  Give the build a BuildKit secret read from your environment (repeatable)
+                           [--save-source]        Keep the source (encrypted) on AWID after this push, so that changing a build variable in the
+                                                  dashboard builds and deploys the image by itself (or save_source = true in awid.toml)
                            [--allow-env-removal]  Allow an [env] section to remove variables it does not list (scripts)
           awid deploy registry status             Show your registry namespace, access and any active push credential
           awid deploy registry revoke             Revoke your active push credential now
@@ -70,10 +73,10 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
           --gateway <url>    Override the gateway URL
           --token <token>    Use this token instead of the stored credential
 
-        The image reference for 'create' must be pinned by digest, come from the platform's
-        container registry and live under your own user ID (the server rejects tags, other
-        registries and other users' namespaces):
-          <registry>.azurecr.io/<your-user-id>/myapp@sha256:<64 hex digits>
+        The image reference for 'create' must be pinned by digest, come from the AWID managed
+        registry and live under your own user ID (the server rejects tags, other registries and
+        other users' namespaces). 'awid deploy registry status' shows your image path:
+          <your image path>/myapp@sha256:<64 hex digits>
 
         'awid deploy delete' prints "Deployment deleted." only when the platform has confirmed
         that the deployment is gone (HTTP 204). If the confirmation is still pending (HTTP 202)
@@ -81,7 +84,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         'awid deploy status <id>' or repeat the command.
 
         'awid deploy push' reads awid.toml in the current directory, builds the Docker image
-        for linux/amd64, pushes it to the configured registry, and deploys it. Requires 'docker'
+        for linux/amd64, pushes it to the AWID managed registry, and deploys it. Requires 'docker'
         on PATH. The 'name' in awid.toml identifies the deployment:
           * no deployment of that name yet: the first push creates it;
           * one exists: every later push updates THAT deployment in place. Its id, name and URL
@@ -95,6 +98,10 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         read back: an awid.toml WITH an [env] section (or --env) states the deployment's complete
         set, which replaces the old one (an empty [env] removes them all); an awid.toml WITHOUT
         an [env] section leaves the deployment's variables exactly as they are.
+
+        Build variables are used while the image is built, and only then. When several places set the same
+        one, the first of these wins, and the push says so: --build-arg, the dashboard (Build variables),
+        [build.args] in awid.toml, the default in the Dockerfile. Nothing is read from a .env file.
 
         An update can take a minute or more (image pull, restart). If the platform does not answer
         in time or the connection drops, the update may still be running: 'awid deploy push' then
@@ -276,7 +283,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
         var imageRef = command.Get("image");
         if (string.IsNullOrEmpty(imageRef))
-            return Usage("--image is required. Example: --image myregistry.azurecr.io/<your-user-id>/myapp@sha256:<64 hex digits>");
+            return Usage("--image is required. Example: --image my-app@sha256:<64 hex digits> (as 'awid deploy push' prints it).");
 
         if (!System.Text.RegularExpressions.Regex.IsMatch(imageRef, @"@sha256:[0-9a-f]{64}\z"))
             return Usage("--image must end with an immutable digest (…@sha256:<64 hex digits>). Tags are not accepted.");
@@ -319,6 +326,14 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
         try
         {
+            // "my-app@sha256:…", as a push prints it: an image in the user's own space of the platform's registry.
+            if (!imageRef.Contains('/'))
+            {
+                if (await client.GetRegistryInfoAsync(ct) is not { Registry.Length: > 0, UserId.Length: > 0 } registry)
+                    return Usage("This platform does not say which registry it uses: give the full image reference (<registry>/<namespace>/<name>@sha256:<64 hex digits>).");
+                imageRef = $"{registry.Registry}/{registry.UserId}/{imageRef}";
+            }
+
             output.WriteLine($"Creating deployment '{name}'...");
 
             var deployment = await client.CreateAsync(new CreateDeploymentDto
@@ -821,7 +836,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                 : "";
             return $"Build argument '{name}' looks like a credential. {published}Build arguments are recorded in the image's history, so anyone who can pull the image can read the value.\n" +
                    "  - If the app needs it WHEN IT RUNS: set it as a runtime variable (awid deploy env set), not as a build argument.\n" +
-                   "  - If only the BUILD needs it (a private package registry token): BuildKit secrets, which keep it out of the image, arrive in a later AWID version.\n" +
+                   $"  - If only the BUILD needs it (a private package registry token): use a build secret (build_secrets = [\"{name}\"] in awid.toml, RUN --mount=type=secret,id={name} in the Dockerfile).\n" +
                    "  - To pass it anyway, add --allow-secret-build-arg (not recommended).";
         }
         return null;
@@ -832,8 +847,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
     {
         if (secrets.Count == 0) return null;
         var argNames = buildArgs.Select(a => a.Contains('=') ? a[..a.IndexOf('=')] : a).ToHashSet(StringComparer.Ordinal);
-        string? dockerfileText = null;
-        try { dockerfileText = File.ReadAllText(Path.Combine(Cwd, toml.Dockerfile ?? "Dockerfile")); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        var dockerfileText = ReadDockerfile(toml) is { Length: > 0 } read ? read : null;
 
         foreach (var name in secrets)
         {
@@ -923,6 +937,14 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
         var tag = command.Get("tag") ?? "latest";
         var noCache = command.Has("no-cache");
+        // A --build-arg without a value ("NAME") takes it from this shell, as docker's does.
+        var commandLineArgs = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var arg in command.GetAll("build-arg"))
+        {
+            var idx = arg.IndexOf('=');
+            if (idx >= 0) commandLineArgs[arg[..idx]] = arg[(idx + 1)..];
+            else if (_environment(arg) is { } fromShell) commandLineArgs[arg] = fromShell;
+        }
         var buildArgs = toml.BuildArgs.Select(kv => $"{kv.Key}={kv.Value}").Concat(command.GetAll("build-arg")).ToList();
         if (BuildInputProblem(toml, buildArgs, command.Has("allow-secret-build-arg")) is { } buildProblem)
         {
@@ -1012,9 +1034,32 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         // An [env] section would REMOVE the variables it does not list: said exactly, and only done with explicit consent. Before the build: a refusal should not cost one.
         if (!EnvironmentRemovalAllowed(command, existing, envVars.Keys.ToList(), sendEnvironment, approvedRemovals)) return ExitCodes.Error;
 
+        // ---- the build variables of the dashboard, on top of awid.toml's -------------------------------------
+        BuildVariableListDto? dashboardVariables;
+        try
+        {
+            dashboardVariables = existing is null ? null : await client.GetBuildVariablesAsync(existing.DeploymentId, ct);
+        }
+        catch (DeployException ex)
+        {
+            error.WriteLine($"Error: the build variables set in the dashboard could not be read, so nothing was built: {ex.Message}");
+            return ExitCodes.Error;
+        }
+
+        var inputs = MergeBuildInputs(toml.BuildArgs, commandLineArgs, buildSecrets, dashboardVariables?.Variables ?? [], ReadDockerfile(toml), _environment);
+        if (inputs.Problem is not null)
+        {
+            error.WriteLine(inputs.Problem);
+            return ExitCodes.Error;
+        }
+        foreach (var note in inputs.Notes) output.WriteLine(note);
+        buildSecrets = [.. inputs.Secrets];
+        buildArgs = [.. inputs.Args.Select(a => $"{a.Key}={a.Value}")];
+
         // ---- docker build (the user's own Docker environment, unchanged) --------------------------------------
         // --platform linux/amd64: AWID hosts are Linux x86_64; cross-compilation is intentional.
-        output.WriteLine($"Building {imageWithTag} for linux/amd64...");
+        var registryName = registryStatus is null ? null : ManagedRegistry;
+        output.WriteLine(registryName is null ? $"Building {imageWithTag} for linux/amd64..." : $"Building '{toml.Name}' for linux/amd64...");
 
         WarnAboutSecretFilesInContext(toml);
         var buildArgList = new List<string> { "build", "--platform", "linux/amd64" };
@@ -1076,7 +1121,8 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             imageRef = pushed;
         }
 
-        output.WriteLine($"  → {imageRef}");
+        var imageShown = registryName is null ? imageRef : $"{toml.Name}@{imageRef[(imageRef.IndexOf('@') + 1)..]}";
+        output.WriteLine($"  → {imageShown}");
         output.WriteLine();
 
         // ---- create deployment --------------------------------------------------
@@ -1084,14 +1130,14 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         (found, existing) = await FindExistingAsync(client, toml.Name, ct);
         if (!found)
         {
-            error.WriteLine($"The image was pushed ({imageRef}); run 'awid deploy push' again to deploy it.");
+            error.WriteLine($"The image was pushed ({imageShown}); run 'awid deploy push' again to deploy it.");
             return ExitCodes.Error;
         }
 
         // Variables added (in the dashboard, or by another push) while this one was building are removed by an [env] section too: they need the same consent.
         if (!EnvironmentRemovalAllowed(command, existing, envVars.Keys.ToList(), sendEnvironment, approvedRemovals))
         {
-            error.WriteLine($"The image was pushed ({imageRef}); fix awid.toml or pass --allow-env-removal, then run 'awid deploy push' again.");
+            error.WriteLine($"The image was pushed ({imageShown}); fix awid.toml or pass --allow-env-removal, then run 'awid deploy push' again.");
             return ExitCodes.Error;
         }
 
@@ -1111,10 +1157,16 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                 Args = [.. buildArgs.Select(a => a.Contains('=') ? a[..a.IndexOf('=')] : a).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
                 Secrets = [.. buildSecrets.Order(StringComparer.Ordinal)],
             },
+            // What the build did not replace for this push only: a --build-arg over a dashboard variable leaves that variable still to be built.
+            BuildVariablesRevision = dashboardVariables?.Variables.Any(v => commandLineArgs.ContainsKey(v.Name)) == false ? dashboardVariables.Revision : null,
         };
 
         if (existing is not null)
-            return await UpdateExistingAsync(command, client, existing, body, ct);
+        {
+            var updateExit = await UpdateExistingAsync(command, client, existing, body, ct);
+            if (updateExit == ExitCodes.Success) await SaveSourceAsync(command, toml, existing.DeploymentId, imageRef, inputs, dashboardVariables?.Source is not null, ct);
+            return updateExit;
+        }
 
         try
         {
@@ -1130,12 +1182,13 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             output.WriteLine();
             output.WriteLine($"The container is starting. Run 'awid deploy logs {deployment.DeploymentId}' to tail the logs.");
             output.WriteLine("Push again after a change: it updates this same deployment (same id and URL).");
+            await SaveSourceAsync(command, toml, deployment.DeploymentId, imageRef, inputs, savedBefore: false, ct);
             return ExitCodes.Success;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // The request was already sent, so the platform may have created the deployment: not "Push cancelled", which would claim nothing happened.
-            error.WriteLine($"Interrupted. The request to create '{body.Name}' was already sent and may have succeeded; it will not be sent again. The image was pushed ({imageRef}).");
+            error.WriteLine($"Interrupted. The request to create '{body.Name}' was already sent and may have succeeded; it will not be sent again. The image was pushed ({body.Name}@{imageRef[(imageRef.IndexOf('@') + 1)..]}).");
             error.WriteLine("Check 'awid deploy status' before you push again: a push finds the deployment by name and updates it instead of creating a second.");
             return ExitCodes.Error;
         }
@@ -1148,7 +1201,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         {
             // The platform may have created the deployment before the answer was lost. It is NOT created again from here: a push that finds it by name updates it.
             error.WriteLine($"No confirmation from the platform for the new deployment ({(ex is TaskCanceledException ? "it did not answer in time" : ex is HttpRequestException h ? $"could not reach it: {h.Message}" : "its answer could not be read")}).");
-            error.WriteLine($"'{body.Name}' may or may not have been created, and it was not created again. The image was pushed ({imageRef}).");
+            error.WriteLine($"'{body.Name}' may or may not have been created, and it was not created again. The image was pushed ({body.Name}@{imageRef[(imageRef.IndexOf('@') + 1)..]}).");
             error.WriteLine("Check 'awid deploy status', then run 'awid deploy push' again: it looks the deployment up by name, so it updates one that exists instead of creating a second.");
             return ExitCodes.Error;
         }
@@ -1373,7 +1426,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                 return ExitCodes.Success;
             }
 
-            output.WriteLine($"Registry:   {status.Registry}");
+            output.WriteLine($"Registry:   {ManagedRegistry}");
             output.WriteLine($"Namespace:  {status.Namespace}");
             output.WriteLine($"Image path: {status.Registry}/{status.Namespace}/<name>");
             output.WriteLine($"Access:     {(status.Access == "none" ? "not enabled for your account" : status.Access)}");
@@ -1399,10 +1452,26 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
     public static string? ResolvePushImage(string? configured, string name, RegistryStatus? status)
     {
         var value = configured?.Trim();
-        if (!string.IsNullOrEmpty(value) && value.Contains('/')) return value;
+        if (!string.IsNullOrEmpty(value) && value.Contains('/')) return ManagedImage(value, status) ?? value;
         if (status is null || string.IsNullOrEmpty(status.Registry) || string.IsNullOrEmpty(status.Namespace)) return null;
         var repository = string.IsNullOrEmpty(value) ? name : value;
         return $"{status.Registry}/{status.Namespace}/{repository}".ToLowerInvariant();
+    }
+
+    /// <summary>How the platform's registry is named to people. Where it lives is the platform's business.</summary>
+    internal const string ManagedRegistry = "AWID managed registry";
+
+    /// <summary>
+    /// awid.toml files written for an earlier platform name the registry by the address it had then. With the user's own namespace in it, such an image is the one the push goes to anyway: it is read
+    /// as the platform's registry, whatever that is called today. Null: any other image.
+    /// </summary>
+    private static string? ManagedImage(string image, RegistryStatus? status)
+    {
+        if (status is null || status.Registry.EndsWith(".azurecr.io", StringComparison.OrdinalIgnoreCase)) return null;
+        var parts = image.Split('/', 3);
+        return parts.Length == 3 && parts[0].EndsWith(".azurecr.io", StringComparison.OrdinalIgnoreCase) && string.Equals(parts[1], status.Namespace, StringComparison.OrdinalIgnoreCase)
+            ? $"{status.Registry}/{status.Namespace}/{parts[2]}"
+            : null;
     }
 
     private string? PreflightProblem(string image, RegistryStatus status)
@@ -1415,9 +1484,9 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
         var parts = image.Split('/');
         if (parts.Length < 3 || parts[^1].Length == 0 || image.Contains('@') || parts[^1].Contains(':'))
-            return $"awid.toml 'image' must look like {status.Registry}/{status.Namespace}/<name> (no tag; the tag comes from --tag).";
+            return $"awid.toml 'image' must look like {status.Registry}/{status.Namespace}/<name> (no tag; the tag comes from --tag), or be left out.";
         if (!string.Equals(parts[0], status.Registry, StringComparison.OrdinalIgnoreCase))
-            return $"awid.toml 'image' must be in the platform registry ({status.Registry}), but it names {parts[0]}.";
+            return $"awid.toml 'image' must be in the {ManagedRegistry}. Remove the 'image' line: the push then chooses it by itself.";
         if (!string.Equals(parts[1], status.Namespace, StringComparison.Ordinal))
             return $"awid.toml 'image' must be in your own namespace: {status.Registry}/{status.Namespace}/<name>.";
 
