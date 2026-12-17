@@ -364,8 +364,8 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wP
         Show-LegacyInstall
         Write-Host ''
         Write-Host 'Next steps:'
-        Write-Host '  awid login'
-        Write-Host '  awid http 5173'
+        Write-Host '  awid http 5173   share a local port (no account needed)'
+        Write-Host '  awid login       your own subdomains and AWID Deploy'
     }
 
     function Uninstall-Cli([string] $Dir) {

@@ -11,6 +11,10 @@ part of any CLI release.
 
 ## Unreleased
 
+### CLI (in the next release)
+
+* The installers suggest `awid http` first: it needs no account.
+
 ### AWID Deploy
 
 * **Change the subdomain** of a deployment on its page, with an availability check. No rebuild and no restart; the old address keeps working for a while.
