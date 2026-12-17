@@ -11,16 +11,6 @@ part of any CLI release.
 
 ## Unreleased
 
-### CLI
-
-* **Tunnels without an account on awid.dev.** `awid http 3000` works right after installing: no login, a random HTTPS address, limits per network, two hours per tunnel.
-  Accounts keep their own limits and reserved subdomains.
-* **The platform's registry account is no longer shown.** Images are named `<name>@sha256:…`, the registry is `registry.awid.dev`.
-  `awid deploy create --image <name>@sha256:…` is enough. Full references from before still work.
-* **Build variables from the dashboard** are used by `awid deploy push`. Order: `--build-arg`, the dashboard, `awid.toml` `[build.args]`, the Dockerfile's default.
-  The push says when one replaces another. Secrets are never sent back to your computer: the push reads them from your shell.
-* **`awid deploy push --save-source`** saves the source (encrypted; what `.dockerignore` leaves in) so that the dashboard can build a new image when a build variable changes.
-
 ### AWID Deploy
 
 * **Change the subdomain** of a deployment on its page, with an availability check. No rebuild and no restart; the old address keeps working for a while.
@@ -38,6 +28,21 @@ part of any CLI release.
 * The **registry host and namespace are no longer shown.** The deployment's Configuration shows the image as
   `<name>@sha256:…`; the "Push your image" card shows only the command and the credential state; the create and update
   forms take `<name>@sha256:…` and add the platform's registry and the user's namespace themselves (a full reference still works).
+
+## 0.2.5
+
+Not yet published. This entry is prepared with the release; the date is added when the `v0.2.5` tag is published, and until
+then the latest released CLI stays 0.2.4.
+
+### Added
+
+* **Tunnels without an account on awid.dev.** `awid http 3000` works right after installing: no login, a random HTTPS address, limits per network, two hours per tunnel.
+  Accounts keep their own limits and reserved subdomains.
+* **The platform's registry account is no longer shown.** Images are named `<name>@sha256:…`, the registry is `registry.awid.dev`.
+  `awid deploy create --image <name>@sha256:…` is enough. Full references from before still work.
+* **Build variables from the dashboard** are used by `awid deploy push`. Order: `--build-arg`, the dashboard, `awid.toml` `[build.args]`, the Dockerfile's default.
+  The push says when one replaces another. Secrets are never sent back to your computer: the push reads them from your shell.
+* **`awid deploy push --save-source`** saves the source (encrypted; what `.dockerignore` leaves in) so that the dashboard can build a new image when a build variable changes.
 
 ## 0.2.4
 
