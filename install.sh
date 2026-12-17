@@ -431,8 +431,8 @@ install_cli() {
     esac
 
     printf '\nNext steps:\n'
-    printf '  awid login\n'
-    printf '  awid http 5173\n'
+    printf '  awid http 5173   share a local port (no account needed)\n'
+    printf '  awid login       your own subdomains and AWID Deploy\n'
 }
 
 uninstall_cli() {
