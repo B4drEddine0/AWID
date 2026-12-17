@@ -57,6 +57,7 @@ internal sealed class Rig
     public RuntimeDiagnostics Diagnostics { get; }
     public TestClock Time { get; } = new();
     public HealthChecker Health { get; }
+    public ImageBuilder Builds { get; }
 
     /// <summary>
     /// A Runtime Manager on <paramref name="docker"/> and <paramref name="caddy"/> (default: new ones). Passing the SAME Docker and Caddy to a second Rig
@@ -84,7 +85,8 @@ internal sealed class Rig
         Deployments = new DeploymentService(Containers, Caddy, Registry, Locks, theGate, Capacity, new HandlerFactory(Probe), options, NullLogger<DeploymentService>.Instance);
         Reconciler = new RuntimeReconciler(Containers, Networks, Caddy, Deployments, Registry, Locks, theGate, options, Time, NullLogger<RuntimeReconciler>.Instance);
         Diagnostics = new RuntimeDiagnostics(theGate, Capacity, Containers, Images, Registry, Reconciler, options);
-        Inventory = new DeploymentInventory(Containers, Networks, Caddy, Registry, NullLogger<DeploymentInventory>.Instance);
+        Builds = new ImageBuilder(Docker.Client, Networks, theGate, Locks, options, NullLogger<ImageBuilder>.Instance);
+        Inventory = new DeploymentInventory(Containers, Networks, Caddy, Registry, NullLogger<DeploymentInventory>.Instance, Builds);
         Health = new HealthChecker(new HandlerFactory(Probe), Deployments, Registry, options, NullLogger<HealthChecker>.Instance);
     }
 

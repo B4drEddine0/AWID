@@ -30,6 +30,11 @@ public static partial class RequestValidator
             problems.Add("Deployment ID must be exactly 32 lower-case hexadecimal characters.");
         problems.AddRange(ValidateFields(request.DeploymentName, request.Port, request.ImageRef, request.OwnerId, request.MemoryMb, request.CpuCores,
             request.DiskMb, request.PidsLimit, request.HealthCheckPath, request.EnvVars, limits));
+        if (request.Subdomains is { } subdomains)
+        {
+            if (subdomains.Count is 0 or > CaddyClient.MaxSubdomains) problems.Add($"A deployment has 1 to {CaddyClient.MaxSubdomains} subdomains.");
+            problems.AddRange(subdomains.Select(TenantNaming.DeploymentNameProblem).OfType<string>());
+        }
         return problems;
     }
 

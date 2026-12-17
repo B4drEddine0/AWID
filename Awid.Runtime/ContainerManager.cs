@@ -64,6 +64,9 @@ public sealed partial class ContainerManager(
 
     public const string HealthPathLabel = "awid.health-path";
 
+    /// <summary>The subdomain it was served at when the container was created (absent: its name). Only a fallback: Caddy's route and the Deploy API know a later change.</summary>
+    public const string SubdomainLabel = "awid.subdomain";
+
     [GeneratedRegex(@"^(?<n>[0-9]+)(?<u>[kKmMgG]?)\z")]
     private static partial Regex SizePattern();
 
@@ -117,21 +120,24 @@ public sealed partial class ContainerManager(
 
             var envList = request.EnvVars.Select(kv => $"{kv.Key}={kv.Value}").ToList();
 
+            var labels = new Dictionary<string, string>
+            {
+                [TenantNaming.DeploymentIdLabel] = request.DeploymentId,
+                [NameLabel] = request.DeploymentName,
+                [PortLabel] = request.Port.ToString(CultureInfo.InvariantCulture),
+                [OwnerLabel] = request.OwnerId,
+                [HealthPathLabel] = request.HealthCheckPath,
+                [TenantNaming.ManagedLabel] = "true",
+            };
+            if (request.Subdomains is { Count: > 0 } subdomains) labels[SubdomainLabel] = subdomains[0];
+
             var createParams = new CreateContainerParameters
             {
                 Name = containerName,
                 Image = image.Canonical,
                 Env = envList,
                 ExposedPorts = new Dictionary<string, EmptyStruct> { [$"{request.Port}/tcp"] = default },
-                Labels = new Dictionary<string, string>
-                {
-                    [TenantNaming.DeploymentIdLabel] = request.DeploymentId,
-                    [NameLabel] = request.DeploymentName,
-                    [PortLabel] = request.Port.ToString(CultureInfo.InvariantCulture),
-                    [OwnerLabel] = request.OwnerId,
-                    [HealthPathLabel] = request.HealthCheckPath,
-                    [TenantNaming.ManagedLabel] = "true",
-                },
+                Labels = labels,
                 HostConfig = new HostConfig
                 {
                     Memory = (long)memoryMb * 1024 * 1024,
@@ -164,7 +170,7 @@ public sealed partial class ContainerManager(
             containerId = createResponse.ID;
 
             // The container exists but has not run a single instruction yet: everything Docker says it applied is checked now.
-            var applied = await VerifyCreatedContainerAsync(containerId, createResponse, pulled.ID, memoryMb, cpuCores, diskMb, pidsLimit, networkName, ct);
+            var applied = await VerifyCreatedContainerAsync(containerId, createResponse, pulled.ID, memoryMb, cpuCores, diskMb, pidsLimit, networkName, request.EnvVars, ct);
 
             await docker.Containers.StartContainerAsync(containerId, new ContainerStartParameters(), ct);
 
@@ -252,7 +258,7 @@ public sealed partial class ContainerManager(
     // ---- what Docker applied ------------------------------------------------------------------------------------------
 
     private async Task<AppliedLimits> VerifyCreatedContainerAsync(string containerId, CreateContainerResponse created, string expectedImageId,
-        int memoryMb, double cpuCores, int diskMb, int pidsLimit, string networkName, CancellationToken ct)
+        int memoryMb, double cpuCores, int diskMb, int pidsLimit, string networkName, IReadOnlyDictionary<string, string> envVars, CancellationToken ct)
     {
         var problems = new List<string>();
         if (created.Warnings is { Count: > 0 } warnings)
@@ -285,6 +291,13 @@ public sealed partial class ContainerManager(
             if (!string.IsNullOrEmpty(hc.PidMode)) problems.Add($"PID mode is '{hc.PidMode}'");
             if (!string.IsNullOrEmpty(hc.IpcMode) && !string.Equals(hc.IpcMode, "private", StringComparison.Ordinal) && !string.Equals(hc.IpcMode, "shareable", StringComparison.Ordinal))
                 problems.Add($"IPC mode is '{hc.IpcMode}'");
+        }
+        // The environment the process will get is what Docker recorded: every variable, with exactly its value. Counts only, never a name or a value.
+        if (inspect.Config?.Env is { } actual)
+        {
+            var recorded = actual.ToHashSet(StringComparer.Ordinal);
+            var wrong = envVars.Count(kv => !recorded.Contains($"{kv.Key}={kv.Value}"));
+            if (wrong > 0) problems.Add($"{wrong} of {envVars.Count} environment variables were not applied as given");
         }
         // Anonymous volumes (an image VOLUME the inspect above did not show) and every other mount: none is acceptable.
         if (inspect.Mounts is { Count: > 0 } mounts)
@@ -360,11 +373,12 @@ public sealed partial class ContainerManager(
             labels.TryGetValue(NameLabel, out var name);
             labels.TryGetValue(OwnerLabel, out var owner);
             labels.TryGetValue(HealthPathLabel, out var healthPath);
+            labels.TryGetValue(SubdomainLabel, out var subdomain);
             int? port = labels.TryGetValue(PortLabel, out var p) && int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
             string? ip = null;
             if (c.NetworkSettings?.Networks is { } nets && nets.TryGetValue(NetworkManager.NetworkName(id), out var endpoint) && !string.IsNullOrEmpty(endpoint.IPAddress))
                 ip = endpoint.IPAddress;
-            result.Add(new ManagedContainer(c.ID, id, name, port, string.Equals(c.State, "running", StringComparison.OrdinalIgnoreCase), ip) { Owner = owner, HealthPath = healthPath });
+            result.Add(new ManagedContainer(c.ID, id, name, port, string.Equals(c.State, "running", StringComparison.OrdinalIgnoreCase), ip) { Owner = owner, HealthPath = healthPath, Subdomain = subdomain });
         }
         return result;
     }
@@ -537,4 +551,5 @@ public sealed record ManagedContainer(string ContainerId, string DeploymentId, s
 {
     public string? Owner { get; init; }
     public string? HealthPath { get; init; }
+    public string? Subdomain { get; init; }
 }

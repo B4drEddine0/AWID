@@ -56,6 +56,7 @@ public static class RuntimeServiceRegistration
         services.AddSingleton<CaddyClient>();
         services.AddSingleton<DeploymentService>();
         services.AddSingleton<RuntimeReconciler>();
+        services.AddSingleton<ImageBuilder>();
         services.AddSingleton<DeploymentInventory>();
         services.AddSingleton<RuntimeDiagnostics>();
         services.AddSingleton<FirewallMonitor>();
@@ -66,6 +67,7 @@ public static class RuntimeServiceRegistration
         services.AddHostedService(sp => sp.GetRequiredService<FirewallMonitor>());
         services.AddHostedService<ReconcileLoop>();
         services.AddHostedService<ImageGarbageCollector>();
+        services.AddHostedService<BuildLeftovers>();
         services.AddHostedService<SocketApi>();
 
         return services;

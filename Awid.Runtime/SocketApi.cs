@@ -12,6 +12,7 @@ public sealed class SocketApi(
     DeploymentRegistry registry,
     DeploymentInventory inventory,
     RuntimeDiagnostics diagnostics,
+    ImageBuilder builder,
     IFirewallGate gate,
     IOptions<RuntimeOptions> options,
     ILogger<SocketApi> logger) : BackgroundService
@@ -34,18 +35,19 @@ public sealed class SocketApi(
             File.Delete(socketPath);
 
         // Build a minimal ASP.NET Core host that listens on the Unix socket
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.ConfigureKestrel(k =>
+        var host = WebApplication.CreateSlimBuilder();
+        host.WebHost.ConfigureKestrel(k =>
         {
             k.ListenUnixSocket(socketPath);
         });
 
         // Suppress host banner output — this is a background service
-        builder.Logging.ClearProviders();
-        builder.Logging.AddProvider(new ForwardingLoggerProvider(logger));
+        host.Logging.ClearProviders();
+        host.Logging.AddProvider(new ForwardingLoggerProvider(logger));
 
-        var app = builder.Build();
+        var app = host.Build();
         SocketApiEndpoints.Map(app, deployments, containers, registry, inventory, diagnostics, gate, options, logger);
+        BuildApiEndpoints.Map(app, builder, logger);
 
         await app.StartAsync(stoppingToken);
 

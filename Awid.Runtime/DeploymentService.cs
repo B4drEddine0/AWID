@@ -118,6 +118,8 @@ public sealed class DeploymentService(
         // Capacity: check and reservation are one critical section; the reservation is held until this start has finished.
         using var reservation = await capacity.AdmitAsync(request, ContainerManager.ClampLimits(request, options.Value), ct);
 
+        var priorSubdomains = caddy.SubdomainsOf(id);
+        request = WithSubdomains(request);
         var prior = registry.BeginProvisioning(request);
 
         StartedContainer started;
@@ -128,6 +130,7 @@ public sealed class DeploymentService(
         catch
         {
             registry.AbortProvisioning(id, prior);   // ContainerManager has already removed what it created
+            caddy.RestoreSubdomains(id, priorSubdomains);
             throw;
         }
 
@@ -151,7 +154,7 @@ public sealed class DeploymentService(
         {
             DeploymentId = id,
             ContainerId = started.ContainerId,
-            PublicUrl = $"https://{request.DeploymentName}.{options.Value.PublicDomain}",
+            PublicUrl = caddy.PublicUrlOf(id, request.DeploymentName),
             AppliedMemoryMb = started.Applied.MemoryMb,
             AppliedCpuCores = started.Applied.CpuCores,
             AppliedDiskMb = started.Applied.DiskMb,
@@ -213,6 +216,7 @@ public sealed class DeploymentService(
         // Judged on the NEW limits (the container being replaced is not counted twice); reserved at the larger of old and new until the end, because a rollback needs the old room.
         using var reservation = await capacity.AdmitAsync(request, ContainerManager.ClampLimits(request, opts), attempt, alsoReserve: ContainerManager.ClampLimits(prior.StartRequest, opts));
 
+        request = WithSubdomains(request with { Subdomains = caddy.SubdomainsOf(id) });   // a replacement never changes the address: what is served now stays
         registry.BeginProvisioning(request);   // a placeholder without a container: never health-checked, never restarted, reported as Starting
 
         try
@@ -232,7 +236,7 @@ public sealed class DeploymentService(
             {
                 DeploymentId = id,
                 ContainerId = started.ContainerId,
-                PublicUrl = $"https://{request.DeploymentName}.{opts.PublicDomain}",
+                PublicUrl = caddy.PublicUrlOf(id, request.DeploymentName),
                 AppliedMemoryMb = started.Applied.MemoryMb,
                 AppliedCpuCores = started.Applied.CpuCores,
                 AppliedDiskMb = started.Applied.DiskMb,
@@ -393,6 +397,46 @@ public sealed class DeploymentService(
         registry.Remove(deploymentId);                     // only now is it gone, and the Stopping tombstone with it
         registry.MarkDeleted(deploymentId);                // a start request that was delayed in flight and arrives after this must not create it
         caddy.ForgetCustomHostnames(deploymentId);         // its custom host names die with it: a later deployment never inherits them
+    }
+
+    /// <summary>The public URL of a deployment this Runtime Manager holds.</summary>
+    public string PublicUrlOf(DeploymentState state) => caddy.PublicUrlOf(state.DeploymentId, state.StartRequest.DeploymentName);
+
+    /// <summary>Records the subdomains a start names, and gives the request the ones held otherwise (the container's label carries them).</summary>
+    private StartRequest WithSubdomains(StartRequest request) =>
+        request.Subdomains is { Count: > 0 } given ? request with { Subdomains = caddy.SetSubdomains(request.DeploymentId, given) }
+        : request with { Subdomains = caddy.SubdomainsOf(request.DeploymentId) };
+
+    /// <summary>
+    /// Changes the subdomains a deployment is served at (the whole list, the current one first) by rewriting its route in place: the container is not touched, so nothing restarts
+    /// and no data is lost. Under the deployment's lock. Returns true when the route was rewritten (or already says this), false when the deployment does not run here (the Deploy API
+    /// names the subdomains again at its next start). When Caddy refuses (another deployment serves the host) the previous list is restored and the error is raised.
+    /// </summary>
+    public async Task<bool> SetSubdomainsAsync(string deploymentId, IReadOnlyList<string> subdomains, CancellationToken ct)
+    {
+        TenantNaming.RequireDeploymentId(deploymentId);
+        using var held = await locks.LockAsync(KeyedLocks.DeploymentKey(deploymentId), ct);
+        if (registry.IsStopping(deploymentId)) throw new DeploymentStoppingException(deploymentId);
+
+        var state = registry.Get(deploymentId);
+        if (state is { Provisioning: true }) throw new DeploymentNotReplaceableException(deploymentId, "its start is still in progress");
+
+        var previous = caddy.SubdomainsOf(deploymentId);
+        var names = caddy.SetSubdomains(deploymentId, subdomains);   // validates every name
+        if (state is null || string.IsNullOrEmpty(state.ContainerIp)) return false;
+        if (previous is not null && previous.SequenceEqual(names, StringComparer.Ordinal)) return true;   // Caddy is not reconfigured for nothing; the reconciler repairs a wrong route
+
+        try
+        {
+            await caddy.UpsertRouteAsync(deploymentId, state.StartRequest.DeploymentName, state.ContainerIp, state.Port, ct);
+            logger.LogInformation("Deployment {DeploymentId} is now served at {Subdomains}", deploymentId, string.Join(", ", names));
+            return true;
+        }
+        catch
+        {
+            caddy.RestoreSubdomains(deploymentId, previous);
+            throw;
+        }
     }
 
     /// <summary>

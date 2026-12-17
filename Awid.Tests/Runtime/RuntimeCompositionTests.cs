@@ -50,7 +50,7 @@ public sealed class RuntimeCompositionTests
         var hosted = provider.GetServices<IHostedService>().Select(h => h.GetType()).ToList();
 
         Assert.Equal(
-            [typeof(HealthChecker), typeof(FirewallMonitor), typeof(ReconcileLoop), typeof(ImageGarbageCollector), typeof(SocketApi)],
+            [typeof(HealthChecker), typeof(FirewallMonitor), typeof(ReconcileLoop), typeof(ImageGarbageCollector), typeof(BuildLeftovers), typeof(SocketApi)],
             hosted);
         Assert.Same(provider.GetRequiredService<FirewallMonitor>(), provider.GetServices<IHostedService>().OfType<FirewallMonitor>().Single());
     }

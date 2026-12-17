@@ -28,6 +28,12 @@ public sealed record StartRequest
     /// </summary>
     public required string OwnerId { get; init; }
 
+    /// <summary>
+    /// The subdomains the deployment is served at, the current one first, then one it was recently moved away from. Null: what the Runtime Manager already holds for it, or
+    /// (nothing held) its <see cref="DeploymentName"/>. An address is routing only: it is never a reason to replace a container.
+    /// </summary>
+    public IReadOnlyList<string>? Subdomains { get; init; }
+
     /// <summary>Port the container listens on.</summary>
     public int Port { get; init; } = 8080;
 
@@ -50,6 +56,12 @@ public sealed record StartRequest
     public IReadOnlyDictionary<string, string> EnvVars { get; init; } = new Dictionary<string, string>();
 
     // NOTE: privileged, host mounts, capability additions — these fields intentionally do not exist.
+}
+
+/// <summary>The body of <c>PUT /deployments/{id}/subdomains</c>: the deployment's whole, current list, the current subdomain first.</summary>
+public sealed record SubdomainsRequest
+{
+    public IReadOnlyList<string>? Subdomains { get; init; }
 }
 
 // ---- API Responses ------------------------------------------------------------------
