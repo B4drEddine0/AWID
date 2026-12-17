@@ -104,7 +104,7 @@ public static class RegistryEndpoints
                 return Results.Json(new
                 {
                     credentialId = result.Row!.Id,
-                    registry = http.RequestServices.GetRequiredService<IOptions<GatewayOptions>>().Value.Registry.LoginServer,
+                    registry = http.RequestServices.GetRequiredService<IOptions<GatewayOptions>>().Value.Registry.UserFacingHost,
                     username = credential.Username,
                     password = credential.Password,
                     expiresAt = credential.ExpiresAt,

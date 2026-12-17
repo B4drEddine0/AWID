@@ -49,7 +49,7 @@ services:
       Gateway__PublicDomain: ${PUBLIC_DOMAIN:?set PUBLIC_DOMAIN}
       Gateway__PublicScheme: https
       Gateway__TrustedNetworks__0: 172.30.0.0/24
-      # Temporary tunnels without an account. Off unless deploy/.env says otherwise (see docs/deployment.md).
+      # Temporary tunnels without an account ("awid http 3000" without logging in), with their own limits. Off unless deploy/.env says true (see docs/deployment.md); awid.dev has it on.
       Gateway__AnonymousTunnels__Enabled: ${ANONYMOUS_TUNNELS_ENABLED:-false}
       # SHA-256 (hex) of the operator token for DELETE /api/operator/tunnels/{subdomain}; empty disables it.
       Gateway__OperatorTokenSha256: ${OPERATOR_TOKEN_SHA256:-}
@@ -92,6 +92,9 @@ services:
       Gateway__Registry__ResourceGroup: ${REGISTRY_RESOURCE_GROUP:-}
       Gateway__Registry__RegistryName: ${REGISTRY_NAME:-}
       Gateway__Registry__LoginServer: ${REGISTRY_LOGIN_SERVER:-}
+      # The name users know the registry by (registry.<PUBLIC_DOMAIN>); the Gateway serves it and forwards to the login server, which no user then ever sees.
+      # Set Deploy__PublicRegistryHost on the Deploy VM to the same value FIRST. Empty: users are given the login server.
+      Gateway__Registry__PublicHost: ${REGISTRY_PUBLIC_HOST:-}
       Gateway__Registry__ManagedIdentityClientId: ${REGISTRY_MANAGED_IDENTITY_CLIENT_ID:-}
       Gateway__Registry__CredentialLifetime: ${REGISTRY_CREDENTIAL_LIFETIME:-00:30:00}
       Gateway__Registry__IssuancesPerUserPerHour: ${REGISTRY_ISSUANCES_PER_USER_PER_HOUR:-6}

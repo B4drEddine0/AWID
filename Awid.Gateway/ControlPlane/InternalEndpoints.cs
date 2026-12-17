@@ -58,6 +58,46 @@ public static class InternalEndpoints
         group.MapPost("/validate-token", ValidateTokenAsync);
         group.MapGet("/users/{userId}/entitlements", GetEntitlementsAsync);
         group.MapPost("/usage", RecordUsageAsync);
+        group.MapPost("/users/{userId:guid}/registry-credentials", IssueRegistryCredentialAsync);
+        group.MapDelete("/users/{userId:guid}/registry-credentials/{credentialId:guid}", RevokeRegistryCredentialAsync);
+    }
+
+    /// <summary>
+    /// A short-lived push credential for one user's images, for an automatic build of their app. The same gates and limits as the user's own request
+    /// (<see cref="Registry.RegistryCredentialService"/>): a verified account with an active plan, one credential at a time, so many per hour.
+    /// </summary>
+    private static async Task<IResult> IssueRegistryCredentialAsync(
+        Guid userId, HttpContext http, AwidDbContext db, Registry.RegistryCredentialService service, Microsoft.Extensions.Options.IOptions<GatewayOptions> options, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (!options.Value.Registry.Enabled) return Results.NotFound();
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null) return Results.NotFound();
+
+        var result = await service.IssueAsync(new ApiCaller(user.Id, user.Email, user.EmailVerifiedAt.HasValue), clientAddress: null, ct);
+        if (result.Status == Registry.RegistryIssueStatus.Issued)
+        {
+            return Results.Ok(new
+            {
+                credentialId = result.Row!.Id, registry = options.Value.Registry.UserFacingHost, username = result.Credential!.Username, password = result.Credential.Password,
+                repositoryPrefix = service.RepositoryPrefix(user.Id),
+            });
+        }
+        return Results.StatusCode(result.Status switch
+        {
+            Registry.RegistryIssueStatus.EmailNotVerified or Registry.RegistryIssueStatus.AccessRequired => StatusCodes.Status403Forbidden,
+            Registry.RegistryIssueStatus.ActiveCredential => StatusCodes.Status409Conflict,
+            Registry.RegistryIssueStatus.RateLimited => StatusCodes.Status429TooManyRequests,
+            _ => StatusCodes.Status503ServiceUnavailable,
+        });
+    }
+
+    private static async Task<IResult> RevokeRegistryCredentialAsync(Guid userId, Guid credentialId, AwidDbContext db, Registry.RegistryCredentialService service, CancellationToken ct)
+    {
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+        if (user is null) return Results.NotFound();
+        var result = await service.RevokeAsync(new ApiCaller(user.Id, user.Email, user.EmailVerifiedAt.HasValue), credentialId, clientAddress: null, ct);
+        return result.Outcome == Awid.ControlPlane.Registry.RegistryRevokeOutcome.NotFound ? Results.NotFound() : Results.NoContent();
     }
 
     /// <summary>

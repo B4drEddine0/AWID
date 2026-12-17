@@ -93,6 +93,7 @@ All values are passed through `deploy/docker-compose.yml` from `deploy/.env` (se
 | `REGISTRY_ENABLED` | `false` | The master switch. |
 | `REGISTRY_SUBSCRIPTION_ID`, `REGISTRY_RESOURCE_GROUP`, `REGISTRY_NAME` | empty | Where the registry is. Required when enabled; the Gateway refuses to start on a malformed value and names it. |
 | `REGISTRY_LOGIN_SERVER` | empty | e.g. `awiddeploy.azurecr.io`, lower-case. Must equal the Deploy API's `Deploy__AcrHostname`, or users would push where nothing pulls. |
+| `REGISTRY_PUBLIC_HOST` | empty | The name users see instead of the login server, e.g. `registry.awid.dev`. See "The public registry name". Empty: users see the login server. |
 | `REGISTRY_MANAGED_IDENTITY_CLIENT_ID` | empty | The identity's client id. Always sent explicitly, so a second identity on the VM can never be picked by accident. |
 | `REGISTRY_CREDENTIAL_LIFETIME` | `00:30:00` | 5 minutes to 2 hours. |
 | `REGISTRY_ISSUANCES_PER_USER_PER_HOUR` | `6` | 1 to 60. A failed attempt counts; a 409 does not. |
@@ -100,6 +101,19 @@ All values are passed through `deploy/docker-compose.yml` from `deploy/.env` (se
 | `REGISTRY_REMOVE_UNKNOWN_RESOURCES` | `false` | See "Reconciliation". |
 
 Not configurable on purpose: the Azure and IMDS addresses (they are code, so no setting can repoint where the identity's token is sent), the pending timeout (2 min), the expiry grace (2 min), the janitor interval (30 s), the reconcile interval (15 min) and the per-issuance deadline (45 s).
+
+### The public registry name
+
+The login server names a cloud account. With `REGISTRY_PUBLIC_HOST` set, no user ever sees it: the Gateway serves a registry under that name and forwards to the real one.
+
+- The name must be a host under `PUBLIC_DOMAIN` that reaches this Gateway **directly** (a proxy such as Cloudflare's limits request bodies to 100 MB, and image layers are larger). `registry` is a reserved subdomain, so no tunnel can have it; check before switching on that nobody reserved it earlier.
+- It adds no way in. Every credential is still checked by the real registry, with the scope of the credential. Requests without a token that this Gateway handed out are answered by the Gateway. Deleting is not possible.
+- The real registry's tokens, redirects, errors and links name it, so clients get replacements: an encrypted token, layers read through the Gateway, rewritten addresses.
+- **Order:** first `Deploy__PublicRegistryHost` on the Deploy VM (the Deploy API then accepts both names and shows the public one), then `REGISTRY_PUBLIC_HOST` on the Tunnel VM. To go back, the other way round.
+- The Deploy VM keeps pulling from the real registry. The real host stays in the databases, in `/etc/awid` and in this Gateway's environment.
+- Limits: 2 GB per layer, 64 transfers at once, 120 sign-ins per minute and address.
+
+Check it: `curl -si https://registry.awid.dev/v2/` answers 401 with `realm="https://registry.awid.dev/oauth2/token"`, and nothing in the answer names the real registry.
 
 ## 4. Turning it on
 

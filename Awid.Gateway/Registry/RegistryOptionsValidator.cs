@@ -11,8 +11,17 @@ public sealed partial class RegistryOptionsValidator : IValidateOptions<GatewayO
 {
     public ValidateOptionsResult Validate(string? name, GatewayOptions options)
     {
-        var problem = Check(options.Registry);
+        var problem = Check(options.Registry) ?? CheckPublicHost(options);
         return problem is null ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(problem);
+    }
+
+    /// <summary>The public name must be one label under the gateway's own domain: that is what its certificate covers and what reaches this process.</summary>
+    public static string? CheckPublicHost(GatewayOptions o)
+    {
+        var host = o.Registry.PublicHost;
+        if (host.Length == 0) return null;
+        return Tunnels.Subdomains.TryExtract(host, o.PublicDomain, out var label) && o.ReservedSubdomains.Contains(label, StringComparer.OrdinalIgnoreCase) && host == host.ToLowerInvariant()
+            ? null : "Gateway:Registry:PublicHost must be a lower-case name directly under Gateway:PublicDomain whose first label is in Gateway:ReservedSubdomains (such as registry.example.com).";
     }
 
     /// <summary>The first problem found, or null.</summary>

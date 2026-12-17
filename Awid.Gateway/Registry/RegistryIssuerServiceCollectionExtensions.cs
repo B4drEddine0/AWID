@@ -33,6 +33,12 @@ public static class RegistryIssuerServiceCollectionExtensions
                 client.MaxResponseContentBufferSize = sp.GetRequiredService<RegistryAzureEndpoints>().MaxResponseBytes;
             });
 
+        // The public registry host forwards what Docker sends. It follows no redirect by itself: a token must not travel with one (RegistryProxyMiddleware decides).
+        services.AddHttpClient(RegistryProxyMiddleware.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(15) })
+            .ConfigureHttpClient(client => client.Timeout = Timeout.InfiniteTimeSpan)   // a layer takes as long as it takes; the client's connection ends it
+            .RemoveAllLoggers();   // its log lines would carry the registry's address and upload state
+
         services.TryAddSingleton<ImdsTokenSource>();
         services.TryAddSingleton<IRegistryIssuer, AcrRegistryIssuer>();
         services.AddMetrics();   // IMeterFactory (already present in a hosted Gateway; makes the registry self-sufficient in tests)

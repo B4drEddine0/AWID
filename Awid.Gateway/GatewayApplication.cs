@@ -215,6 +215,8 @@ public static class GatewayApplication
 
         app.UseWebSockets();
         app.UseRateLimiter();
+        // The managed registry's own host name (Gateway:Registry:PublicHost); every other host passes through.
+        if (settings.Registry is { Enabled: true, PublicHost.Length: > 0 }) app.UseMiddleware<Registry.RegistryProxyMiddleware>();
         // Before authentication: tunnel hosts are served entirely by the developer's application.
         app.UseMiddleware<TunnelRoutingMiddleware>();
 

@@ -85,8 +85,8 @@ public sealed class RegistryCredentialService(
 
     private RegistryOptions Settings => options.Value.Registry;
 
-    /// <summary>The image reference prefix a user may push to: <c>{login server}/{user id}</c>. Every image reference must start with it, followed by <c>/</c>.</summary>
-    public string RepositoryPrefix(Guid userId) => $"{Settings.LoginServer}/{RegistryNaming.Namespace(userId)}";
+    /// <summary>The image reference prefix a user may push to: <c>{registry}/{user id}</c>. Every image reference must start with it, followed by <c>/</c>.</summary>
+    public string RepositoryPrefix(Guid userId) => $"{Settings.UserFacingHost}/{RegistryNaming.Namespace(userId)}";
 
     // ---- status -----------------------------------------------------------------------------------------------------------------
 
@@ -103,7 +103,7 @@ public sealed class RegistryCredentialService(
         var used = await store.CountRequestedSinceAsync(caller.UserId, now.AddHours(-1), cancellationToken);
 
         return new RegistryStatusView(
-            Settings.LoginServer,
+            Settings.UserFacingHost,
             RegistryNaming.Namespace(caller.UserId),
             (int)Settings.CredentialLifetime.TotalMinutes,
             entitlement.Access,
