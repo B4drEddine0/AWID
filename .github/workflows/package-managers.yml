@@ -148,9 +148,9 @@ jobs:
           ! command -v awid >/dev/null || { echo "::error::awid is still on PATH after uninstall"; exit 1; }
 
   winget:
-    name: WinGet manifest (archive and checksum)
+    name: WinGet (validate, install, run, uninstall)
     needs: prepare
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/download-artifact@v5
@@ -170,6 +170,27 @@ jobs:
           $sha = (Get-FileHash "$env:RUNNER_TEMP\awid.zip" -Algorithm SHA256).Hash
           if (-not (Select-String -Path "$dir\B4drEddine0.AWID.installer.yaml" -Pattern "InstallerSha256: $sha" -SimpleMatch -Quiet)) { throw 'InstallerSha256 does not match the archive' }
           "WinGet manifest: archive layout and checksum OK"
+      - name: Validate, install from the manifest, run, uninstall (winget)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw 'winget is not on this runner' }
+          winget --version
+          $dir = Resolve-Path m/packaging/winget
+          winget validate --manifest $dir; if ($LASTEXITCODE -ne 0) { throw 'winget validate failed' }
+          winget settings --enable LocalManifestFiles; if ($LASTEXITCODE -ne 0) { throw 'cannot enable local manifests' }
+          winget install --manifest $dir --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget install failed ($LASTEXITCODE)" }
+          $links = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
+          $out = (& (Join-Path $links 'awid.exe') --version | Out-String).Trim()
+          if ($out -notmatch "^awid $([regex]::Escape($env:VERSION)) ") { throw "awid --version printed '$out'" }
+          "installed: $out"
+          winget uninstall --manifest $dir --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget uninstall failed ($LASTEXITCODE)" }
+          if (Test-Path (Join-Path $links 'awid.exe')) { throw 'awid.exe is still linked after uninstall' }
+          "WinGet: validated, installed, ran and uninstalled"
 
   nuget:
     name: .NET tool on ${{ matrix.os }} (pack, install, run, uninstall)

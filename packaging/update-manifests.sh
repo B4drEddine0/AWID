@@ -138,15 +138,15 @@ mkdir -p "$w"
 rm -f "$w"/B4drEddine0.AWID*.yaml
 upper="$(tr 'a-f' 'A-F' <<< "${hash[win-x64]}")"
 cat > "$w/B4drEddine0.AWID.yaml" <<EOF
-# yaml-language-server: \$schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.version.1.28.0.schema.json
 PackageIdentifier: B4drEddine0.AWID
 PackageVersion: $version
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.9.0
+ManifestVersion: 1.28.0
 EOF
 cat > "$w/B4drEddine0.AWID.installer.yaml" <<EOF
-# yaml-language-server: \$schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 PackageIdentifier: B4drEddine0.AWID
 PackageVersion: $version
 InstallerType: zip
@@ -162,10 +162,10 @@ Installers:
   InstallerUrl: $base/awid-$version-win-x64.zip
   InstallerSha256: $upper
 ManifestType: installer
-ManifestVersion: 1.9.0
+ManifestVersion: 1.28.0
 EOF
 cat > "$w/B4drEddine0.AWID.locale.en-US.yaml" <<EOF
-# yaml-language-server: \$schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: B4drEddine0.AWID
 PackageVersion: $version
 PackageLocale: en-US
@@ -194,7 +194,7 @@ Documentations:
 - DocumentLabel: Installation
   DocumentUrl: https://awid.dev/docs/installation
 ManifestType: defaultLocale
-ManifestVersion: 1.9.0
+ManifestVersion: 1.28.0
 EOF
 
 echo "wrote bucket/awid.json, Formula/awid.rb and packaging/winget/*.yaml for $version (released $date)"
