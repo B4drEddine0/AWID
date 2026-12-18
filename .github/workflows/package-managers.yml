@@ -229,7 +229,11 @@ jobs:
             [ "${{ needs.prepare.outputs.publish }}" = true ] || { echo "::error::This commit packs '$id', not AWID."; exit 1; }
             echo "::notice::v$VERSION packs '$id', not AWID: no NuGet package for this release."; exit 0
           fi
-          [ "$v" = "$VERSION" ] || { echo "::error::The project is version $v, the release is $VERSION."; exit 1; }
+          if [ "${{ needs.prepare.outputs.publish }}" = true ]; then
+            [ "$v" = "$VERSION" ] || { echo "::error::The project is version $v, the release is $VERSION."; exit 1; }
+          else
+            VERSION="$v"   # a pull request packs and tests its own project version (it may be ahead of the published release)
+          fi
           dotnet pack Awid.Cli/Awid.Cli.csproj -c Release -o nupkg
           ls -la nupkg
           dotnet tool install AWID --version "$VERSION" --tool-path tool --add-source nupkg

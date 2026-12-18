@@ -6,20 +6,10 @@ Releases of the AWID CLI. Each version is published from a `v<version>` tag as `
 **Versions.** This file covers the CLI only (tags `v<version>`). The AWID Deploy server package has its own version line
 (`deploy-vm/package/VERSION`, tags `deploy-v<version>`, notes in `docs/deploy-packaging.md`); the gateway and dashboard are
 identified by the Git commit they were built from; the tunnel protocol has its own integer version (currently 1). The latest
-released CLI is **0.2.5**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
+released CLI is **0.2.6**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
 part of any CLI release.
 
 ## Unreleased
-
-### CLI (in the next release)
-
-* The installers suggest `awid http` first: it needs no account.
-* `awid update` recognises WinGet, Scoop and Homebrew installations and prints their update command instead of replacing their files.
-* The .NET tool package is named `AWID` (`dotnet tool install --global AWID`; it was `Awid.Cli`, never published) and runs on .NET 10 or later.
-
-### Distribution
-
-* Scoop bucket (`bucket/awid.json`) and Homebrew formula (`Formula/awid.rb`) in this repository, a WinGet manifest (`packaging/winget`), all generated from each release's published checksums by `packaging/update-manifests.sh`; `package-managers.yml` tests and updates them after every release.
 
 ### AWID Deploy
 
@@ -38,6 +28,22 @@ part of any CLI release.
 * The **registry host and namespace are no longer shown.** The deployment's Configuration shows the image as
   `<name>@sha256:…`; the "Push your image" card shows only the command and the credential state; the create and update
   forms take `<name>@sha256:…` and add the platform's registry and the user's namespace themselves (a full reference still works).
+
+## 0.2.6
+
+Released 2026-12-18 (tag `v0.2.6`). The first release published to package managers.
+
+### Added
+
+* **Package managers.** Scoop (`scoop bucket add awid https://github.com/B4drEddine0/AWID`, `scoop install awid`), Homebrew
+  (`brew tap B4drEddine0/awid https://github.com/B4drEddine0/AWID`, `brew install B4drEddine0/awid/awid`), WinGet (`B4drEddine0.AWID`, once
+  Microsoft has accepted it) and the .NET global tool (`dotnet tool install --global AWID`, needs .NET 10 or later). All install the same release files.
+
+### Changed
+
+* `awid update` recognises WinGet, Scoop and Homebrew installations and prints their update command instead of replacing their files.
+* The .NET tool package is named `AWID` (it was `Awid.Cli`, never published) and runs on newer .NET versions too.
+* The installers suggest `awid http` first: it needs no account.
 
 ## 0.2.5
 
