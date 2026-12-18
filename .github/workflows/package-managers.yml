@@ -74,6 +74,8 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "AWID $version (publish: $publish)"
       - name: Generate from the published release, downloading and checking every archive
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash packaging/update-manifests.sh "${{ steps.version.outputs.version }}" --verify-downloads
       - name: A pull request's files must be exactly what the script generates
         if: github.event_name == 'pull_request'
