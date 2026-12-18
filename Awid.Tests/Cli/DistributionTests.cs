@@ -130,8 +130,15 @@ public sealed class DistributionTests
             .SelectMany(file => File.ReadAllLines(file).Select(line => (File: Path.GetFileName(file), Line: line)))
             .Where(entry => Regex.IsMatch(entry.Line, @"^\s*id-token:|write-all"))
             .ToList();
-        Assert.Equal(["oidc-preflight.yml", "publish-release.yml"], holders.Select(h => h.File).Order());
+        Assert.Equal(["oidc-preflight.yml", "package-managers.yml", "publish-release.yml"], holders.Select(h => h.File).Order());
         Assert.All(holders, holder => Assert.Matches(@"^      id-token: write\s", holder.Line));   // job level only
+
+        // package-managers.yml: only the NuGet job, and only inside the 'nuget' environment, whose OIDC subject (repo:...:environment:nuget) Azure does not trust.
+        var packaging = File.ReadAllLines(RepoFile(".github/workflows/package-managers.yml"));
+        var holder = Array.FindIndex(packaging, line => Regex.IsMatch(line, @"^\s*id-token:"));
+        var jobStart = Array.FindLastIndex(packaging, holder, line => Regex.IsMatch(line, @"^  [a-z-]+:\s*$"));
+        Assert.Equal("  nuget-publish:", packaging[jobStart]);
+        Assert.Contains("    environment: nuget", packaging[jobStart..holder]);
 
         foreach (var (file, job) in new[] { ("publish-release.yml", "  publish:"), ("oidc-preflight.yml", "  preflight:") })
         {

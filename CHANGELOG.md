@@ -14,6 +14,12 @@ part of any CLI release.
 ### CLI (in the next release)
 
 * The installers suggest `awid http` first: it needs no account.
+* `awid update` recognises WinGet, Scoop and Homebrew installations and prints their update command instead of replacing their files.
+* The .NET tool package is named `AWID` (`dotnet tool install --global AWID`; it was `Awid.Cli`, never published) and runs on .NET 10 or later.
+
+### Distribution
+
+* Scoop bucket (`bucket/awid.json`) and Homebrew formula (`Formula/awid.rb`) in this repository, a WinGet manifest (`packaging/winget`), all generated from each release's published checksums by `packaging/update-manifests.sh`; `package-managers.yml` tests and updates them after every release.
 
 ### AWID Deploy
 

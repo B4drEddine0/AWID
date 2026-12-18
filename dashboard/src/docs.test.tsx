@@ -46,7 +46,7 @@ describe("documentation content", () => {
   });
 
   it("documents only real CLI commands and options", () => {
-    const commands = [...allText.matchAll(/\bawid ([a-z][\w-]*)/g)].map((m) => m[1]);
+    const commands = [...allText.matchAll(/\bawid ([a-z][\w-]*)(?![\w-]|:\/\/)/g)].map((m) => m[1]);   // not "awid https://..." (a Scoop bucket or Homebrew tap name followed by its URL)
     for (const c of new Set(commands)) expect(["http", "login", "logout", "status", "config", "version", "on", "at", "deploy", "update"], c).toContain(c);
     const options = new Set([...allText.matchAll(/(?<![\w-])--([a-z][a-z-]+)/g)].map((m) => m[1]));
     for (const o of options) expect(["subdomain", "anonymous", "https", "gateway", "token", "timeout", "no-browser", "paste", "version", "trust", "project", "add-source", "global", "name", "image", "tail", "build-arg", "tech", "print", "regenerate", "toml-only", "secret", "plain", "stdin", "from-env", "from-file", "yes", "allow-env-removal", "check", "port", "memory", "cpu", "health-path", "tag", "no-cache", "build-secret", "save-source", "mount"], o).toContain(o);

@@ -1,6 +1,6 @@
 # CLI distribution
 
-Users install and update the CLI from `awid.dev` only:
+Users install and update the CLI from `awid.dev`, or through a package manager that installs the same release files ("Package managers" below):
 
 ```powershell
 # Windows (PowerShell)
@@ -117,6 +117,41 @@ The files array is sorted alphabetically by name. The manifest names files, neve
 URL from `https://awid.dev/releases`, the version and the file name, and require the manifest's checksum and size to
 agree with the `.sha256` file and the download.
 
+## Package managers
+
+Every channel installs the files of the GitHub Release that `release.yml` built (the same bytes `publish-release.yml` copies to `awid.dev`); nothing is built twice.
+
+| Channel | Users run | File in this repository | Published by |
+|---|---|---|---|
+| Scoop | `scoop bucket add awid https://github.com/B4drEddine0/AWID`, `scoop install awid` | `bucket/awid.json` | the commit on `main` |
+| Homebrew | `brew tap B4drEddine0/awid https://github.com/B4drEddine0/AWID`, `brew install B4drEddine0/awid/awid` | `Formula/awid.rb` | the commit on `main` |
+| WinGet | `winget install B4drEddine0.AWID` | `packaging/winget/*.yaml` | a pull request to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), merged by Microsoft |
+| NuGet (.NET tool) | `dotnet tool install --global AWID` | `Awid.Cli/Awid.Cli.csproj` (`PackAsTool`, `PackageId` AWID) | `dotnet nuget push` with NuGet trusted publishing |
+
+`packaging/update-manifests.sh <version> [--verify-downloads]` writes the Scoop, Homebrew and WinGet files from the release's published `.sha256` files; with
+`--verify-downloads` it also downloads every archive from GitHub and from `awid.dev` and checks both against them. Stable releases only.
+
+`.github/workflows/package-managers.yml` runs after "Publish release to awid.dev" succeeds (or by hand for a tag, from `main`):
+
+1. generates the files for the release in `latest.json`, verifying every download;
+2. installs, runs (`awid --version` must report the release) and uninstalls with Scoop (Windows), Homebrew (macOS ARM64 and Intel, Linux x64 and ARM64) and the
+   .NET tool (Linux, Windows, macOS; packed from the release's own tag), and checks the WinGet archive layout and checksum;
+3. only if all of that passes: commits the files to `main`, pushes the NuGet package when the `NUGET_USER` variable is set (trusted publishing: a short-lived key
+   from GitHub's OIDC token, no stored key), and submits the WinGet update with `wingetcreate` when the `WINGET_TOKEN` secret exists.
+
+A pull request that touches these files runs steps 1 and 2 and also fails if the committed files differ from what the script generates.
+
+One-time setup, by the repository owner:
+
+- **NuGet:** on nuget.org, add a trusted publishing policy (Account → Trusted Publishing) for owner `B4drEddine0`, repository `AWID`, workflow file
+  `package-managers.yml`; then set the repository variable `NUGET_USER` to the nuget.org user name. Releases up to 0.2.5 pack as `Awid.Cli` and are not
+  published; the first NuGet version is the first release after the rename.
+- **WinGet:** the first version is submitted by hand (`packaging/winget`); after Microsoft merges it, `wingetcreate update` can submit later versions. It needs a
+  classic personal access token with the `public_repo` scope as the `WINGET_TOKEN` repository secret (wingetcreate opens the pull request from a fork of
+  winget-pkgs in that account).
+- **Homebrew one-command install:** `brew install B4drEddine0/awid/awid` without the `brew tap` line needs a repository named exactly `homebrew-awid`
+  (Homebrew maps `user/name` to `github.com/user/homebrew-name`). Without it, the two-line form above works from this repository.
+
 ## Updating the CLI (`awid update`, from CLI 0.2.0)
 
 ```
@@ -127,8 +162,8 @@ awid update --version 0.2.0      # install that release (also an older one, or a
 
 It reads the same public files as the installers (`https://awid.dev/releases`); no account, token, gateway or Deploy API is involved. `Awid.Cli/Update/`:
 
-1. **Installation method.** Only the self-contained single-file executable the installers put in place updates itself. A .NET tool install (`dotnet tool install -g Awid.Cli`) is
-   told to run `dotnet tool update --global Awid.Cli`; a copy under a package manager's folder (Homebrew, `/usr/bin`, Nix, Snap) to use that manager; a development build to
+1. **Installation method.** Only the self-contained single-file executable the installers put in place updates itself. A .NET tool install (`dotnet tool install -g AWID`) is
+   told to run `dotnet tool update --global AWID`; a WinGet, Scoop or Homebrew copy is told that manager's update command, and a copy under another package manager's folder (`/usr/bin`, Nix, Snap) to use that manager; a development build to
    rebuild. `--check` works for all of them. An executable reached through a symbolic link is replaced at its real location (the link stays).
 2. **Platform.** `win-x64` (also on Windows 11 on ARM, through emulation), `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`; anything else is refused with the reason.
 3. **Release.** `latest.json` (a release marked prerelease is never installed from it) or `v/<version>/manifest.json`: schema 1, the version asked for, exactly one file

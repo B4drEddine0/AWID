@@ -138,6 +138,25 @@ export const docPages: DocPage[] = [
         ),
       },
       {
+        id: "package-managers",
+        title: "Install with a package manager",
+        body: (
+          <>
+            <p>The package managers install the same release files as the installers above, checked against the same SHA-256 checksums. Each one updates and removes AWID itself, so use its own commands instead of <code>awid update</code>.</p>
+            <p><strong>Scoop</strong> (Windows):</p>
+            <Cmd>{"scoop bucket add awid https://github.com/B4drEddine0/AWID\nscoop install awid"}</Cmd>
+            <p>Update with <code>scoop update awid</code>, uninstall with <code>scoop uninstall awid</code>.</p>
+            <p><strong>Homebrew</strong> (macOS on Apple Silicon or Intel, Linux on x64 or ARM64):</p>
+            <Cmd>{"brew tap B4drEddine0/awid https://github.com/B4drEddine0/AWID\nbrew install B4drEddine0/awid/awid"}</Cmd>
+            <p>Update with <code>brew update && brew upgrade awid</code>, uninstall with <code>brew uninstall awid</code>. Homebrew does not mark the binary for Gatekeeper, so no <code>xattr</code> step is needed.</p>
+            <Ref head={["Package manager", "Platforms", "Needs"]} rows={[
+              ["Scoop", "Windows 10 or 11, x64 (ARM64 through emulation)", "Scoop"],
+              ["Homebrew", "macOS (Intel, Apple Silicon), Linux (x64, ARM64)", "Homebrew and git"],
+            ]} />
+          </>
+        ),
+      },
+      {
         id: "verify",
         title: "Check the installation",
         body: (
@@ -168,7 +187,7 @@ export const docPages: DocPage[] = [
           <>
             <p>The CLI updates itself:</p>
             <Cmd>{"awid update"}</Cmd>
-            <p><code>awid update --check</code> only says whether a newer release is available; <code>{`awid update --version ${CLI_VERSION}`}</code> installs that release, also an older one. No account is needed. The release is downloaded from <code>awid.dev</code>, checked against its published SHA-256 checksum and size, and only then installed; the previous version is kept next to it as <code>awid.old</code> (<code>awid.exe.old</code> on Windows) and is put back automatically if the new one does not start. If the CLI was installed as a .NET tool, update it with <code>dotnet tool update --global Awid.Cli</code> instead.</p>
+            <p><code>awid update --check</code> only says whether a newer release is available; <code>{`awid update --version ${CLI_VERSION}`}</code> installs that release, also an older one. No account is needed. The release is downloaded from <code>awid.dev</code>, checked against its published SHA-256 checksum and size, and only then installed; the previous version is kept next to it as <code>awid.old</code> (<code>awid.exe.old</code> on Windows) and is put back automatically if the new one does not start. If the CLI was installed with Scoop or Homebrew, update it with that package manager instead.</p>
             <p>Running the install command again also upgrades to the latest release (and is the way to update a CLI too old to have <code>awid update</code>). Stop any running <code>awid</code> first (Ctrl+C): the installer cannot replace a running executable on Windows.</p>
             <p>To install a specific version (Windows):</p>
             <Cmd>{installVersion}</Cmd>

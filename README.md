@@ -302,16 +302,32 @@ curl -sSfL https://awid.dev/install.sh | sh -s -- --uninstall
 
 Running the installer again upgrades to the latest release. You can also download `awid-<version>-<linux|osx>-<x64|arm64>.tar.gz` from `https://awid.dev/releases/v/<version>/`, check it against the `.sha256` file next to it, and put `awid` anywhere on your `PATH`.
 
+### With a package manager
+
+The package managers install the same release files as the installers, checked against the same SHA-256 checksums, and update and remove AWID themselves:
+
+```sh
+# Scoop (Windows)
+scoop bucket add awid https://github.com/B4drEddine0/AWID
+scoop install awid                # update: scoop update awid    remove: scoop uninstall awid
+
+# Homebrew (macOS Intel/Apple Silicon, Linux x64/ARM64)
+brew tap B4drEddine0/awid https://github.com/B4drEddine0/AWID
+brew install B4drEddine0/awid/awid   # update: brew update && brew upgrade awid    remove: brew uninstall awid
+```
+
+`bucket/awid.json` and `Formula/awid.rb` are generated from each release (`packaging/update-manifests.sh`, see `docs/distribution.md`).
+
 ### As a .NET tool, or from source
 
 With the .NET 10 SDK installed you can run the CLI from source (`dotnet run --project Awid.Cli -- <command>`) or install it as a .NET tool from a local package:
 
 ```powershell
 dotnet pack Awid.Cli -c Release -o ./nupkg
-dotnet tool install --global Awid.Cli --add-source ./nupkg     # then: awid --help
+dotnet tool install --global AWID --add-source ./nupkg     # then: awid --help
 ```
 
-Nothing is published to nuget.org. If both the .NET tool and an installed release are present, whichever folder comes first on `PATH` wins; the installers warn you about this.
+The package is named `AWID` and needs the .NET 10 runtime or later. If both the .NET tool and an installed release are present, whichever folder comes first on `PATH` wins; the installers warn you about this.
 
 ### Releasing a new CLI version
 
@@ -357,7 +373,7 @@ awid deploy init [--name <name>] [--tech <name>] [--print] | push [--tag <tag>] 
 * Exit codes: `0` stopped with Ctrl+C, `1` error, `2` usage, `3` rejected by the gateway or ended by it (a temporary tunnel expired, or the operator stopped it).
 * The CLI refuses plain `http://` for any non-loopback gateway.
 * `awid update` installs the newest stable release from `https://awid.dev/releases`, `--check` only reports, `--version <v>` installs that release (also an older one). It needs no
-  account. Only the executable the installers put in place updates itself; a .NET tool install is updated with `dotnet tool update --global Awid.Cli`. The archive is verified
+  account. Only the executable the installers put in place updates itself; a .NET tool install is updated with `dotnet tool update --global AWID`, and Scoop, Homebrew and WinGet installs with their own update command. The archive is verified
   (SHA-256 against the manifest and the published `.sha256`, size, contents) before anything is run or replaced, and the previous version is kept as `awid.old` (`awid.exe.old`).
   CLIs older than 0.2.0 have no `awid update`: run the installer once.
 * `awid deploy` manages container deployments (AWID Deploy). `awid deploy --help` lists every option; the website documents it at `/docs/deploy`. The image must be pinned by digest and live under your own user ID in the platform registry. `awid deploy push` builds, pushes and deploys from `awid.toml`; `awid deploy stop` stops a deployment without deleting it (its configuration, environment variables and address are kept) and `awid deploy start` runs it again; `delete` removes it for good. The first push creates the deployment, later ones update the same one in place (a brief interruption; the previous version is restored if the new one cannot start or is not healthy within 45 seconds). `awid deploy push` uses a short-lived registry credential the platform issues; where it issues none (`awid deploy registry status` says so), it uses your own `docker login`.

@@ -1,0 +1,316 @@
+name: Package managers
+
+# Scoop (bucket/awid.json), Homebrew (Formula/awid.rb), WinGet (packaging/winget, submitted to microsoft/winget-pkgs) and the
+# .NET global tool (NuGet package AWID) for a published AWID release. docs/distribution.md, "Package managers".
+#
+#   * workflow_run: after "Publish release to awid.dev" succeeds, the release in https://awid.dev/releases/latest.json is the
+#     one to package. The files are generated from that release's own published .sha256 files, every archive is downloaded and
+#     checked against them (on GitHub and on awid.dev), each package is installed, run and removed on real runners, and only then:
+#     the manifests are committed to main, the NuGet package is pushed (if NuGet trusted publishing is configured) and the WinGet
+#     update is submitted (if a WINGET_TOKEN secret exists). A prerelease is never packaged.
+#   * workflow_dispatch: the same for a given stable tag, from main only.
+#   * pull_request touching these files: the committed files must equal what the script generates from the published
+#     release, and every package must install and run. Nothing is published.
+on:
+  workflow_run:
+    workflows: ["Publish release to awid.dev"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to package, for example v0.2.5
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - bucket/**
+      - Formula/**
+      - packaging/**
+      - Awid.Cli/Awid.Cli.csproj
+      - Awid.Cli/PACKAGE.md
+      - .github/workflows/package-managers.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-managers-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  prepare:
+    name: Generate and verify the manifests
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Which release
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            workflow_dispatch) version="${TAG#v}"; publish=true ;;
+            workflow_run) version=$(curl -fsSL https://awid.dev/releases/latest.json | jq -r 'select(.prerelease == false) | .version'); publish=true ;;
+            *) version=$(jq -r .version bucket/awid.json); publish=false ;;   # a pull request: the version the committed files are for
+          esac
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$version' is not a stable release version."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "AWID $version (publish: $publish)"
+      - name: Generate from the published release, downloading and checking every archive
+        run: bash packaging/update-manifests.sh "${{ steps.version.outputs.version }}" --verify-downloads
+      - name: A pull request's files must be exactly what the script generates
+        if: github.event_name == 'pull_request'
+        run: git diff --exit-code -- bucket Formula packaging/winget || { echo "::error::Run packaging/update-manifests.sh and commit its output."; exit 1; }
+      - uses: actions/upload-artifact@v5
+        with:
+          name: manifests
+          path: |
+            bucket/awid.json
+            Formula/awid.rb
+            packaging/winget/
+          if-no-files-found: error
+          retention-days: 7
+
+  scoop:
+    name: Scoop (install, run, uninstall)
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { name: manifests, path: m }
+      - name: Install Scoop, then AWID from the manifest
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-RestMethod https://get.scoop.sh -OutFile "$env:RUNNER_TEMP\install-scoop.ps1"
+          & "$env:RUNNER_TEMP\install-scoop.ps1" -RunAsAdmin
+          $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          scoop install (Resolve-Path m/bucket/awid.json)
+          $out = (awid --version | Out-String).Trim()
+          if ($out -notmatch "^awid $([regex]::Escape($env:VERSION)) ") { throw "awid --version printed '$out'" }
+          $upd = (awid update --check | Out-String) + (awid update 2>&1 | Out-String)
+          if ($upd -notmatch 'scoop update awid' -and [version]$env:VERSION -ge [version]'0.2.6') { throw "awid update did not point to Scoop: $upd" }
+          scoop uninstall awid
+          if (Get-Command awid -ErrorAction SilentlyContinue) { throw 'awid is still on PATH after uninstall' }
+          "Scoop: installed, ran ($out) and uninstalled"
+
+  homebrew:
+    name: Homebrew ${{ matrix.os }} (install, test, uninstall)
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { name: manifests, path: m }
+      - name: Install from a local tap, test, audit, uninstall
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_FROM_API: "1"
+        run: |
+          set -euo pipefail
+          if ! command -v brew >/dev/null; then
+            if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+            else NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"; fi
+          fi
+          brew tap-new --no-git awid/ci
+          cp m/Formula/awid.rb "$(brew --repository awid/ci)/Formula/awid.rb"
+          brew install awid/ci/awid
+          out=$(awid --version); echo "$out"
+          [[ "$out" == "awid $VERSION "* ]] || { echo "::error::awid --version printed '$out'"; exit 1; }
+          brew test awid/ci/awid
+          brew audit --strict --formula awid/ci/awid
+          brew uninstall awid
+          ! command -v awid >/dev/null || { echo "::error::awid is still on PATH after uninstall"; exit 1; }
+
+  winget:
+    name: WinGet manifest (archive and checksum)
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v5
+        with: { name: manifests, path: m }
+      - name: Check the archive layout and checksum the manifest names
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Resolve-Path m/packaging/winget
+          Get-ChildItem $dir | ForEach-Object { "--- $($_.Name)"; Get-Content $_ }
+          # The archive must hold awid.exe at its root, which the manifest's NestedInstallerFiles names.
+          $url = (Select-String -Path "$dir\B4drEddine0.AWID.installer.yaml" -Pattern 'InstallerUrl: (.+)$').Matches[0].Groups[1].Value
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\awid.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $names = [IO.Compression.ZipFile]::OpenRead("$env:RUNNER_TEMP\awid.zip").Entries.FullName
+          if (($names -join ',') -cne 'awid.exe') { throw "the archive holds $($names -join ', '), expected only awid.exe" }
+          $sha = (Get-FileHash "$env:RUNNER_TEMP\awid.zip" -Algorithm SHA256).Hash
+          if (-not (Select-String -Path "$dir\B4drEddine0.AWID.installer.yaml" -Pattern "InstallerSha256: $sha" -SimpleMatch -Quiet)) { throw 'InstallerSha256 does not match the archive' }
+          "WinGet manifest: archive layout and checksum OK"
+
+  nuget:
+    name: .NET tool on ${{ matrix.os }} (pack, install, run, uninstall)
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          # A release is packed from its own tag, so the package is the released CLI; a pull request packs its own commit.
+          ref: ${{ needs.prepare.outputs.publish == 'true' && format('v{0}', needs.prepare.outputs.version) || '' }}
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Pack, install into a folder, run, uninstall
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          id=$(dotnet msbuild Awid.Cli/Awid.Cli.csproj -getProperty:PackageId | xargs)
+          v=$(dotnet msbuild Awid.Cli/Awid.Cli.csproj -getProperty:Version | xargs)
+          if [ "$id" != AWID ]; then
+            # Releases before the tool package was named AWID (0.2.5 and older) are not packaged for NuGet.
+            [ "${{ needs.prepare.outputs.publish }}" = true ] || { echo "::error::This commit packs '$id', not AWID."; exit 1; }
+            echo "::notice::v$VERSION packs '$id', not AWID: no NuGet package for this release."; exit 0
+          fi
+          [ "$v" = "$VERSION" ] || { echo "::error::The project is version $v, the release is $VERSION."; exit 1; }
+          dotnet pack Awid.Cli/Awid.Cli.csproj -c Release -o nupkg
+          ls -la nupkg
+          dotnet tool install AWID --version "$VERSION" --tool-path tool --add-source nupkg
+          out=$(tool/awid --version); echo "$out"
+          [[ "$out" == "awid $VERSION "* ]] || { echo "::error::awid --version printed '$out'"; exit 1; }
+          tool/awid update --check | tee check.txt
+          grep -q '.NET global tool' check.txt
+          dotnet tool uninstall AWID --tool-path tool
+          [ ! -e tool/awid ] && [ ! -e tool/awid.exe ]
+      - uses: actions/upload-artifact@v5
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: nupkg
+          path: nupkg/*.nupkg
+          if-no-files-found: warn
+          retention-days: 7
+
+  publish:
+    name: Commit the manifests to main
+    needs: [prepare, scoop, homebrew, winget, nuget]
+    if: needs.prepare.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write     # commit the Scoop and Homebrew files to main
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/download-artifact@v5
+        with: { name: manifests, path: . }
+      - name: Commit the Scoop, Homebrew and WinGet files to main
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- bucket Formula packaging/winget; then echo "Already up to date for $VERSION."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/awid.json Formula/awid.rb packaging/winget
+          git commit -m "packaging: AWID $VERSION for Scoop, Homebrew and WinGet"
+          git push origin HEAD:main
+
+
+  nuget-publish:
+    name: Push the .NET tool to NuGet.org
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.publish == 'true' && github.ref == 'refs/heads/main' && vars.NUGET_USER != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The environment changes this job's OIDC subject to repo:...:environment:nuget, which NuGet's trusted publishing
+    # policy names and Azure's federated credential (ref:refs/heads/main only) does not accept: this token cannot reach
+    # the release storage. Awid.Tests/Cli/DistributionTests checks this.
+    environment: nuget
+    permissions:
+      actions: read       # list this run's artifacts
+      id-token: write     # NuGet trusted publishing: a short-lived key, no stored NuGet key
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Is there a NuGet package for this release
+        id: pkg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name == "nupkg")] | length')
+          echo "exists=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v5
+        if: steps.pkg.outputs.exists == 'true'
+        with: { name: nupkg, path: nupkg }
+      - uses: actions/setup-dotnet@v5
+        if: steps.pkg.outputs.exists == 'true'
+        with:
+          dotnet-version: 10.0.x
+      - name: NuGet trusted publishing sign-in
+        id: nuget
+        if: steps.pkg.outputs.exists == 'true'
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push AWID ${{ env.VERSION }} to NuGet.org
+        if: steps.pkg.outputs.exists == 'true'
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          pkg="nupkg/AWID.$VERSION.nupkg"
+          [ -f "$pkg" ] || { echo "::error::$pkg was not built"; exit 1; }
+          # --skip-duplicate: publishing the same release twice is harmless; a published version is never replaced.
+          dotnet nuget push "$pkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  winget-submit:
+    name: Submit the WinGet update
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Submit a pull request to microsoft/winget-pkgs
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:WINGET_TOKEN) { "No WINGET_TOKEN secret: the WinGet update for $env:VERSION is not submitted (docs/distribution.md)."; exit 0 }
+          $url = "https://github.com/B4drEddine0/AWID/releases/download/v$env:VERSION/awid-$env:VERSION-win-x64.zip"
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile "$env:RUNNER_TEMP\wingetcreate.exe"
+          # Updates the package's existing manifests (its first version is submitted by hand) with the new version, URL and checksum.
+          & "$env:RUNNER_TEMP\wingetcreate.exe" update B4drEddine0.AWID --version $env:VERSION --urls $url --submit --token $env:WINGET_TOKEN
+          if ($LASTEXITCODE -ne 0) { throw "wingetcreate failed ($LASTEXITCODE)" }
