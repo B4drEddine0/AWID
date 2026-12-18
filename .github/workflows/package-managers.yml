@@ -193,7 +193,7 @@ jobs:
           $out = (& (Join-Path $links 'awid.exe') --version | Out-String).Trim()
           if ($out -notmatch "^awid $([regex]::Escape($env:VERSION)) ") { throw "awid --version printed '$out'" }
           "installed: $out"
-          winget uninstall --manifest $dir --disable-interactivity
+          winget uninstall --manifest $dir --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "winget uninstall failed ($LASTEXITCODE)" }
           if (Test-Path (Join-Path $links 'awid.exe')) { throw 'awid.exe is still linked after uninstall' }
           "WinGet: validated, installed, ran and uninstalled"
