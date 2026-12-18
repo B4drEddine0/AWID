@@ -70,7 +70,7 @@ The website routes (`/`, `/docs`) and the dashboard (`/dashboard`) are one app. 
 dotnet run --project Awid.Cli -- --help
 dotnet run --project Awid.Cli -- http 5019
 dotnet pack Awid.Cli -c Release -o ./nupkg
-dotnet tool install --global Awid.Cli --add-source ./nupkg     # then: awid --help
+dotnet tool install --global AWID --add-source ./nupkg     # then: awid --help
 ```
 
 The CLI resolves its gateway from `--gateway`, then `AWID_GATEWAY`, then `config.json` (`awid config set gateway <url>`), then `https://awid.dev`. Release builds of the CLI are made by `.github/workflows/release.yml` from `v*` tags only; contributors do not create tags (see [README.md](../README.md#releasing-a-new-cli-version)).

@@ -78,17 +78,24 @@ public sealed class UpdateCommandTests
     [Theory]
     [InlineData(@"C:\Users\me\AppData\Local\AWID\bin\awid.exe", "", "awid.exe", InstallKind.Standalone)]
     [InlineData("/home/me/.local/bin/awid", "", "awid", InstallKind.Standalone)]
-    [InlineData(@"C:\Users\me\.dotnet\tools\awid.exe", @"C:\Users\me\.dotnet\tools\.store\awid.cli\0.2.0\awid.cli\0.2.0\tools\net10.0\any\awid.dll", "awid.exe", InstallKind.DotnetTool)]
-    [InlineData("/home/me/.dotnet/tools/awid", "/home/me/.dotnet/tools/.store/awid.cli/0.2.0/awid.cli/0.2.0/tools/net10.0/any/awid.dll", "awid", InstallKind.DotnetTool)]
+    [InlineData(@"C:\Users\me\.dotnet\tools\awid.exe", @"C:\Users\me\.dotnet\tools\.store\awid\0.2.0\awid\0.2.0\tools\net10.0\any\awid.dll", "awid.exe", InstallKind.DotnetTool)]
+    [InlineData("/home/me/.dotnet/tools/awid", "/home/me/.dotnet/tools/.store/awid/0.2.0/awid/0.2.0/tools/net10.0/any/awid.dll", "awid", InstallKind.DotnetTool)]
     [InlineData("/usr/bin/dotnet", "/src/AWID/Awid.Cli/bin/Debug/net10.0/awid.dll", "awid", InstallKind.Development)]
     [InlineData("/opt/homebrew/Cellar/awid/0.2.0/bin/awid", "", "awid", InstallKind.PackageManager)]
+    [InlineData("/home/linuxbrew/.linuxbrew/Cellar/awid/0.2.0/bin/awid", "", "awid", InstallKind.PackageManager)]
+    [InlineData(@"C:\Users\me\AppData\Local\Microsoft\WinGet\Packages\B4drEddine0.AWID_Microsoft.Winget.Source_8wekyb3d8bbwe\awid.exe", "", "awid.exe", InstallKind.PackageManager)]
+    [InlineData(@"C:\Users\me\AppData\Local\Microsoft\WinGet\Links\awid.exe", "", "awid.exe", InstallKind.PackageManager)]
+    [InlineData(@"C:\Users\me\scoop\apps\awid\0.2.0\awid.exe", "", "awid.exe", InstallKind.PackageManager)]
     [InlineData("/tmp/x/some-renamed-tool", "", "awid", InstallKind.Development)]
     public void The_installation_method_is_detected_and_only_the_installers_executable_updates_itself(string processPath, string assembly, string exe, InstallKind expected)
     {
         var installation = Installation.Detect(processPath, assembly, exe);
         Assert.Equal(expected, installation.Kind);
         Assert.Equal(expected == InstallKind.Standalone, installation.CanSelfUpdate);
-        if (expected == InstallKind.DotnetTool) Assert.Contains("dotnet tool update --global Awid.Cli", installation.HowToUpdate);
+        if (expected == InstallKind.DotnetTool) Assert.Contains("dotnet tool update --global AWID", installation.HowToUpdate);
+        if (processPath.Contains("WinGet")) Assert.EndsWith("winget upgrade B4drEddine0.AWID", installation.HowToUpdate);
+        if (processPath.Contains("scoop")) Assert.EndsWith("scoop update awid", installation.HowToUpdate);
+        if (processPath.Contains("Cellar/awid")) Assert.EndsWith("brew upgrade awid", installation.HowToUpdate);
     }
 
     [Theory]
@@ -428,10 +435,10 @@ public sealed class UpdateCommandTests
         await using var server = await ReleaseServer.StartAsync();
         server.Publish(Linux, "0.3.0");
         using var rig = new Rig(Linux);
-        var tool = Installation.Detect("/home/me/.dotnet/tools/awid", "/home/me/.dotnet/tools/.store/awid.cli/0.2.0/awid.cli/0.2.0/tools/net10.0/any/awid.dll", "awid");
+        var tool = Installation.Detect("/home/me/.dotnet/tools/awid", "/home/me/.dotnet/tools/.store/awid/0.2.0/awid/0.2.0/tools/net10.0/any/awid.dll", "awid");
 
         Assert.Equal(ExitCodes.Error, await rig.RunAsync(server, tool));
-        Assert.Contains("dotnet tool update --global Awid.Cli", rig.Err.ToString());
+        Assert.Contains("dotnet tool update --global AWID", rig.Err.ToString());
         Assert.Empty(server.Requests);
 
         Assert.Equal(ExitCodes.Success, await rig.RunAsync(server, tool, args: "--check"));

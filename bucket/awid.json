@@ -1,0 +1,37 @@
+{
+    "version": "0.2.5",
+    "description": "Share the app on your machine at a public HTTPS address, and run your app on AWID as a container.",
+    "homepage": "https://awid.dev",
+    "license": "Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/B4drEddine0/AWID/releases/download/v0.2.5/awid-0.2.5-win-x64.zip",
+            "hash": "0b6e7c2f97d52aa4e04bc7dd7304ab5dc3117a56390ba6e6ad8764c09166d7f7"
+        },
+        "arm64": {
+            "url": "https://github.com/B4drEddine0/AWID/releases/download/v0.2.5/awid-0.2.5-win-x64.zip",
+            "hash": "0b6e7c2f97d52aa4e04bc7dd7304ab5dc3117a56390ba6e6ad8764c09166d7f7"
+        }
+    },
+    "bin": "awid.exe",
+    "notes": "Settings are kept in %APPDATA%\\AWID. Update with 'scoop update awid'.",
+    "checkver": {
+        "github": "https://github.com/B4drEddine0/AWID"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/B4drEddine0/AWID/releases/download/v$version/awid-$version-win-x64.zip",
+                "hash": {
+                    "url": "$url.sha256"
+                }
+            },
+            "arm64": {
+                "url": "https://github.com/B4drEddine0/AWID/releases/download/v$version/awid-$version-win-x64.zip",
+                "hash": {
+                    "url": "$url.sha256"
+                }
+            }
+        }
+    }
+}

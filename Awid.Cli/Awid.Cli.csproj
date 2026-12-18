@@ -10,10 +10,15 @@
     <RootNamespace>Awid.Cli</RootNamespace>
     <Product>AWID CLI</Product>
 
-    <!-- Also distributed as a .NET tool: dotnet tool install -g Awid.Cli -> 'awid' -->
+    <!-- Also distributed as a .NET global tool: dotnet tool install -g AWID -> 'awid' (framework-dependent: needs the .NET 10 runtime or later). -->
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>awid</ToolCommandName>
-    <PackageId>Awid.Cli</PackageId>
+    <PackageId>AWID</PackageId>
+    <!-- As a .NET tool, also run on a newer .NET runtime when .NET 10 is not installed (no effect on the self-contained builds). -->
+    <RollForward>Major</RollForward>
+    <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
+    <PackageTags>tunnel;localhost;https;deploy;cli;ngrok-alternative</PackageTags>
+    <PackageIcon>icon.png</PackageIcon>
     <Version>0.2.5</Version>
     <!-- No ICU dependency: minimal Linux systems (containers, slim CI images) have no libicu, and without this the runtime
          aborts at startup of any culture-aware call ("Couldn't find a valid ICU package"). The CLI formats and parses with
@@ -26,8 +31,14 @@
     <Company>AWID</Company>
     <RepositoryUrl>https://github.com/B4drEddine0/AWID</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageProjectUrl>https://github.com/B4drEddine0/AWID</PackageProjectUrl>
+    <PackageProjectUrl>https://awid.dev</PackageProjectUrl>
   </PropertyGroup>
+
+  <!-- The NuGet package's readme and icon (dotnet pack only; the release executables do not contain them). -->
+  <ItemGroup>
+    <None Include="PACKAGE.md" Pack="true" PackagePath="/" />
+    <None Include="..\dashboard\public\icon-192.png" Pack="true" PackagePath="/icon.png" Link="icon.png" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Awid.Contracts\Awid.Contracts.csproj" />

@@ -38,23 +38,25 @@ public enum InstallKind
 {
     /// <summary>The single-file executable the AWID installers (install.ps1, install.sh) put in place: it can update itself.</summary>
     Standalone,
-    /// <summary>Installed with <c>dotnet tool install -g Awid.Cli</c>: the .NET SDK manages it.</summary>
+    /// <summary>Installed with <c>dotnet tool install -g AWID</c>: the .NET SDK manages it.</summary>
     DotnetTool,
-    /// <summary>Under a package manager's directory (Homebrew, a system package): that manager manages it.</summary>
+    /// <summary>Under a package manager's directory (Homebrew, WinGet, Scoop, a system package): that manager manages it.</summary>
     PackageManager,
     /// <summary>A development build (<c>dotnet run</c>, a build output folder): not an installation.</summary>
     Development,
 }
 
 /// <summary>How this CLI was installed, and the executable an update replaces.</summary>
-public sealed record Installation(InstallKind Kind, string? ExecutablePath, string Description)
+/// <param name="UpdateCommand">For a package manager AWID is published to: the command that updates it there.</param>
+public sealed record Installation(InstallKind Kind, string? ExecutablePath, string Description, string? UpdateCommand = null)
 {
     public bool CanSelfUpdate => Kind == InstallKind.Standalone && ExecutablePath is not null;
 
     /// <summary>What to tell the user when it cannot update itself.</summary>
     public string HowToUpdate => Kind switch
     {
-        InstallKind.DotnetTool => "This CLI was installed as a .NET tool; update it with: dotnet tool update --global Awid.Cli",
+        InstallKind.DotnetTool => "This CLI was installed as a .NET tool; update it with: dotnet tool update --global AWID",
+        InstallKind.PackageManager when UpdateCommand is not null => $"This CLI is managed by a package manager; update it with: {UpdateCommand}",
         InstallKind.PackageManager => "This CLI is managed by a package manager; update it with that package manager.",
         InstallKind.Development => "This is a development build, not an installation; build it again from the source, or install the released CLI (see https://awid.dev/docs/installation).",
         _ => "Run the installer again: see https://awid.dev/docs/installation",
@@ -78,6 +80,13 @@ public sealed record Installation(InstallKind Kind, string? ExecutablePath, stri
 
         // A single-file executable: the installers' kind - unless its name is not the CLI's, or a package manager owns its folder.
         var path = Norm(processPath);
+        // WinGet's portable packages (%LOCALAPPDATA%\Microsoft\WinGet\Packages, its Links folder, or the machine-wide equivalents) and Scoop's apps folder.
+        if (path.Contains("/Microsoft/WinGet/", StringComparison.OrdinalIgnoreCase) || path.Contains("/WinGet/Packages/", StringComparison.OrdinalIgnoreCase))
+            return new Installation(InstallKind.PackageManager, processPath, $"WinGet's copy ({processPath})", "winget upgrade B4drEddine0.AWID");
+        if (path.Contains("/scoop/apps/", StringComparison.OrdinalIgnoreCase) || path.Contains("/scoop/shims/", StringComparison.OrdinalIgnoreCase))
+            return new Installation(InstallKind.PackageManager, processPath, $"Scoop's copy ({processPath})", "scoop update awid");
+        if (path.Contains("/Cellar/awid/", StringComparison.Ordinal))
+            return new Installation(InstallKind.PackageManager, processPath, $"Homebrew's copy ({processPath})", "brew upgrade awid");
         if (path.Contains("/Cellar/", StringComparison.Ordinal) || path.Contains("/homebrew/", StringComparison.OrdinalIgnoreCase) || path.Contains("/linuxbrew/", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/usr/bin/", StringComparison.Ordinal) || path.StartsWith("/nix/store/", StringComparison.Ordinal) || path.StartsWith("/snap/", StringComparison.Ordinal))
             return new Installation(InstallKind.PackageManager, processPath, $"a package manager's copy ({processPath})");
