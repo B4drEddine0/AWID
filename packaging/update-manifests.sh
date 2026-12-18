@@ -39,7 +39,9 @@ for rid in win-x64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
   fi
   hash[$rid]="$h"
 done
-date="$(curl -fsSL --retry 3 "https://api.github.com/repos/$repo/releases/tags/v$version" | sed -n 's/.*"published_at": *"\([0-9-]*\)T.*/\1/p' | head -1)"
+# GITHUB_TOKEN (set in CI) avoids the API's low limit for anonymous requests; it is only sent to api.github.com.
+auth=(); [ -n "${GITHUB_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+date="$(curl -fsSL --retry 3 "${auth[@]}" "https://api.github.com/repos/$repo/releases/tags/v$version" | sed -n 's/.*"published_at": *"\([0-9-]*\)T.*/\1/p' | head -1)"
 [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "cannot read the release date of v$version" >&2; exit 1; }
 
 desc="Share the app on your machine at a public HTTPS address, and run your app on AWID as a container"

@@ -74,6 +74,8 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "AWID $version (publish: $publish)"
       - name: Generate from the published release, downloading and checking every archive
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash packaging/update-manifests.sh "${{ steps.version.outputs.version }}" --verify-downloads
       - name: A pull request's files must be exactly what the script generates
         if: github.event_name == 'pull_request'
@@ -336,12 +338,16 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          # wingetcreate reads its token from this variable (never on the command line, where it could be logged).
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not $env:WINGET_TOKEN) { "No WINGET_TOKEN secret: the WinGet update for $env:VERSION is not submitted (docs/distribution.md)."; exit 0 }
+          if (-not $env:WINGET_CREATE_GITHUB_TOKEN) { "No WINGET_TOKEN secret: the WinGet update for $env:VERSION is not submitted (docs/distribution.md)."; exit 0 }
+          # wingetcreate update needs the package in winget-pkgs already; until the first submission is merged there is nothing to update.
+          try { Invoke-RestMethod https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/b/B4drEddine0/AWID -Headers @{ 'User-Agent' = 'awid-ci' } | Out-Null }
+          catch { "::notice::B4drEddine0.AWID is not in winget-pkgs yet (first submission not merged): submit $env:VERSION from packaging/winget by hand."; exit 0 }
           $url = "https://github.com/B4drEddine0/AWID/releases/download/v$env:VERSION/awid-$env:VERSION-win-x64.zip"
           Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile "$env:RUNNER_TEMP\wingetcreate.exe"
           # Updates the package's existing manifests (its first version is submitted by hand) with the new version, URL and checksum.
-          & "$env:RUNNER_TEMP\wingetcreate.exe" update B4drEddine0.AWID --version $env:VERSION --urls $url --submit --token $env:WINGET_TOKEN
+          & "$env:RUNNER_TEMP\wingetcreate.exe" update B4drEddine0.AWID --version $env:VERSION --urls $url --submit
           if ($LASTEXITCODE -ne 0) { throw "wingetcreate failed ($LASTEXITCODE)" }

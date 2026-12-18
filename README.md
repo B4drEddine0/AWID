@@ -314,6 +314,9 @@ scoop install awid                # update: scoop update awid    remove: scoop u
 # Homebrew (macOS Intel/Apple Silicon, Linux x64/ARM64)
 brew tap B4drEddine0/awid https://github.com/B4drEddine0/AWID
 brew install B4drEddine0/awid/awid   # update: brew update && brew upgrade awid    remove: brew uninstall awid
+
+# .NET tool (any OS with the .NET 10 runtime or later)
+dotnet tool install --global AWID    # update: dotnet tool update --global AWID    remove: dotnet tool uninstall --global AWID
 ```
 
 `bucket/awid.json` and `Formula/awid.rb` are generated from each release (`packaging/update-manifests.sh`, see `docs/distribution.md`).
