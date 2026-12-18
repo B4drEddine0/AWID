@@ -95,6 +95,11 @@ class Awid < Formula
   homepage "https://awid.dev"
   license "Apache-2.0"
 
+  livecheck do
+    url :stable
+    strategy :github_latest
+  end
+
   on_macos do
     on_arm do
       url "$base/awid-$version-osx-arm64.tar.gz"
@@ -115,11 +120,6 @@ class Awid < Formula
       url "$base/awid-$version-linux-x64.tar.gz"
       sha256 "${hash[linux-x64]}"
     end
-  end
-
-  livecheck do
-    url :stable
-    strategy :github_latest
   end
 
   def install

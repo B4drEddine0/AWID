@@ -130,7 +130,6 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_FROM_API: "1"
         run: |
           set -euo pipefail
           if ! command -v brew >/dev/null; then
@@ -176,10 +175,17 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw 'winget is not on this runner' }
+          # The runner image's winget can be older than the manifest schema: install the current release (and its dependencies) first.
+          $rel = Invoke-RestMethod https://api.github.com/repos/microsoft/winget-cli/releases/latest -Headers @{ 'User-Agent' = 'awid-ci' }
+          $get = { param($n) $a = $rel.assets | Where-Object name -eq $n; Invoke-WebRequest $a.browser_download_url -OutFile (Join-Path $env:RUNNER_TEMP $n); Join-Path $env:RUNNER_TEMP $n }
+          $deps = & $get 'DesktopAppInstaller_Dependencies.zip'
+          Expand-Archive $deps -DestinationPath "$env:RUNNER_TEMP\deps"
+          Get-ChildItem "$env:RUNNER_TEMP\deps\x64" -Filter *.appx | ForEach-Object { try { Add-AppxPackage $_.FullName } catch { "dependency $($_.Exception.Message)" } }
+          Add-AppxPackage (& $get 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle') -ForceApplicationShutdown
           winget --version
           $dir = Resolve-Path m/packaging/winget
-          winget validate --manifest $dir; if ($LASTEXITCODE -ne 0) { throw 'winget validate failed' }
+          $v = (winget validate --manifest $dir | Out-String); $v
+          if ($v -notmatch 'Manifest validation succeeded' -or $v -match 'Warning') { throw 'winget validate failed or warned' }
           winget settings --enable LocalManifestFiles; if ($LASTEXITCODE -ne 0) { throw 'cannot enable local manifests' }
           winget install --manifest $dir --accept-package-agreements --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "winget install failed ($LASTEXITCODE)" }
