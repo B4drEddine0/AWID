@@ -139,6 +139,9 @@ Every channel installs the files of the GitHub Release that `release.yml` built 
 3. only if all of that passes: commits the files to `main`, pushes the NuGet package when the `NUGET_USER` variable is set (trusted publishing: a short-lived key
    from GitHub's OIDC token, no stored key), and submits the WinGet update with `wingetcreate` when the `WINGET_TOKEN` secret exists.
 
+When a release is published to `awid.dev` by hand ("Publishing without the workflow"), the publish workflow is skipped and so is this trigger: start
+`package-managers.yml` by hand afterwards (`gh workflow run package-managers.yml -f tag=v<version>`).
+
 A pull request that touches these files runs steps 1 and 2 and also fails if the committed files differ from what the script generates.
 
 One-time setup, by the repository owner:
