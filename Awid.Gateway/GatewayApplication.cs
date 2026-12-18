@@ -366,11 +366,28 @@ public static class GatewayApplication
 
                 context.Response.ContentType = "text/html; charset=utf-8";
                 context.Response.Headers.CacheControl = "no-cache";
-                await context.Response.SendFileAsync(dashboard.GetFileInfo("index.html"));
+                await context.Response.SendFileAsync(PrerenderedPage(dashboard, context.Request.Path) ?? dashboard.GetFileInfo("index.html"));
             });
         }
 
         return app;
+    }
+
+    /// <summary>
+    /// The HTML the dashboard build wrote for a public page (pages/docs/installation.html for /docs/installation), with that
+    /// page's own title, description and canonical address, so search engines read them before any JavaScript runs. Null
+    /// for every other path, which gets index.html. Only lowercase letters, digits, hyphens and single slashes are looked up.
+    /// </summary>
+    internal static Microsoft.Extensions.FileProviders.IFileInfo? PrerenderedPage(Microsoft.Extensions.FileProviders.IFileProvider dashboard, PathString path)
+    {
+        var value = path.Value?.TrimEnd('/') ?? "";
+        if (value.Length is 0 or > 100 || !System.Text.RegularExpressions.Regex.IsMatch(value, "^(/[a-z0-9]+(-[a-z0-9]+)*)+$"))
+        {
+            return null;
+        }
+
+        var file = dashboard.GetFileInfo($"pages{value}.html");
+        return file.Exists && !file.IsDirectory ? file : null;
     }
 
     /// <summary>The built dashboard: <c>Gateway:DashboardPath</c>, else wwwroot, if it contains index.html.</summary>

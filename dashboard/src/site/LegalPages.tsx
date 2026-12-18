@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { isFinal, legalDetails, merchantOfRecordStatement, missingFor, operatorFieldLabels, paragraphs, pendingConfirmations, policyVersion, retention, taxNotice, type LegalDetails, type LegalPageId } from "./legal";
+import { isFinal, legalDetails, legalPageText, merchantOfRecordStatement, missingFor, operatorFieldLabels, paragraphs, pendingConfirmations, policyVersion, retention, taxNotice, type LegalDetails, type LegalPageId } from "./legal";
 import { legalLinks } from "./LegalLinks";
 import { PublicLayout } from "./PublicLayout";
 import { legalPaths } from "../routes";
@@ -89,7 +89,7 @@ function Operator({ details }: { details: LegalDetails }) {
 
 export function TermsPage({ details = legalDetails }: Props) {
   return (
-    <Frame page="terms" title="Terms and Conditions" summary="How the AWID hosted service is offered." details={details}>
+    <Frame page="terms" {...legalPageText.terms} details={details}>
       <Section id="who" title="Who provides the service">
         <p>
           AWID is an open-source project owned and maintained by {details.projectOwner}; its source code is at <a href={details.repositoryUrl}>{details.repositoryUrl.replace("https://", "")}</a> under
@@ -159,7 +159,7 @@ export function TermsPage({ details = legalDetails }: Props) {
 
 export function PrivacyPage({ details = legalDetails }: Props) {
   return (
-    <Frame page="privacy" title="Privacy Policy" summary="What AWID stores about you, why, for how long, and who else is involved." details={details}>
+    <Frame page="privacy" {...legalPageText.privacy} details={details}>
       {(details.operatorName || details.dataProtectionStatement) && (
         <Section id="responsible" title="Who is responsible, and your rights">
           {details.operatorName && (
@@ -225,7 +225,7 @@ export function PrivacyPage({ details = legalDetails }: Props) {
 
 export function RefundPolicyPage({ details = legalDetails }: Props) {
   return (
-    <Frame page="refunds" title="Refund and cancellation policy" summary="How to cancel, how plan changes are charged, and how refunds work." details={details}>
+    <Frame page="refunds" {...legalPageText.refunds} details={details}>
       <Section id="cancel" title="Cancelling">
         <p>
           You can cancel at any time in <strong>Plans and billing</strong> by choosing the Free plan. Cancelling stops the renewal; you keep your paid plan until the end of the period you
@@ -268,7 +268,7 @@ export function RefundPolicyPage({ details = legalDetails }: Props) {
 
 export function ContactPage({ details = legalDetails }: Props) {
   return (
-    <Frame page="contact" title="Contact" summary="How to reach AWID, and how to report a security problem." details={details}>
+    <Frame page="contact" {...legalPageText.contact} details={details}>
       {(details.supportEmail || details.operatorName) && (
         <Section id="support" title="Support and billing">
           {details.supportEmail && <p>Account, billing and refund questions: <a href={`mailto:${details.supportEmail}`}>{details.supportEmail}</a></p>}

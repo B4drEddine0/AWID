@@ -28,3 +28,17 @@ describe("what search engines are given", () => {
     expect(ld["@graph"].map((n: { "@type": string }) => n["@type"])).toEqual(["Organization", "WebSite", "SoftwareApplication"]);
   });
 });
+
+describe("the HTML the build writes for each public page", () => {
+  it("covers every page in the sitemap except the home page (index.html), each with its own title and description", async () => {
+    const { prerenderedPages } = await import("./prerender");
+    const pages = prerenderedPages();
+    const locs = [...read("public/sitemap.xml").matchAll(/<loc>https:\/\/awid\.dev([^<]*)<\/loc>/g)].map((m) => m[1]);
+    expect(pages.map((p) => p.path).sort()).toEqual(locs.filter((l) => l !== "/").sort());
+    expect(new Set(pages.map((p) => p.title)).size).toBe(pages.length);
+    for (const page of pages) {
+      expect(page.description.length).toBeGreaterThan(20);
+      expect(page.body).toContain("<h1>");
+    }
+  });
+});
