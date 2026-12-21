@@ -287,7 +287,23 @@ describe("the hero's video", () => {
     expect(play).toHaveBeenCalledTimes(1);
     expect(video.controls).toBe(true);
     expect(document.activeElement).toBe(video);
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Play the AWID video/ })).toBeNull();
+  });
+
+  it("offers the Moroccan Darija film, switching film and poster without downloading either", () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const { container } = render(<HeroVideo />);
+    const video = container.querySelector("video")!;
+    const english = screen.getByRole("button", { name: "English" });
+    const darija = screen.getByRole("button", { name: "الدارجة" });
+    expect(english.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(darija);
+    expect(darija.getAttribute("aria-pressed")).toBe("true");
+    expect(english.getAttribute("aria-pressed")).toBe("false");
+    expect(video.getAttribute("src")).toContain("awid-showcase-darija");
+    expect(video.getAttribute("poster")).toContain("awid-showcase-darija-poster");
+    expect(video.getAttribute("preload")).toBe("none");
+    expect(screen.getByRole("button", { name: "Play the AWID video in Moroccan Darija, 4 minutes, with sound" })).toBeTruthy();
   });
 });
 
