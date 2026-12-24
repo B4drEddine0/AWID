@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: B4drEddine0.AWID
-PackageVersion: 0.2.6
+PackageVersion: 0.2.7
 PackageLocale: en-US
 Publisher: AWID
 PublisherUrl: https://awid.dev
@@ -22,7 +22,7 @@ Tags:
 - https
 - localhost
 - tunnel
-ReleaseNotesUrl: https://github.com/B4drEddine0/AWID/releases/tag/v0.2.6
+ReleaseNotesUrl: https://github.com/B4drEddine0/AWID/releases/tag/v0.2.7
 Documentations:
 - DocumentLabel: Installation
   DocumentUrl: https://awid.dev/docs/installation

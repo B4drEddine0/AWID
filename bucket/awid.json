@@ -1,16 +1,16 @@
 {
-    "version": "0.2.6",
+    "version": "0.2.7",
     "description": "Share the app on your machine at a public HTTPS address, and run your app on AWID as a container.",
     "homepage": "https://awid.dev",
     "license": "Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/B4drEddine0/AWID/releases/download/v0.2.6/awid-0.2.6-win-x64.zip",
-            "hash": "ec67967ae15b818712824ff96b67daa9fe31d9b8ff836c8a022fdd1e75e2ab9f"
+            "url": "https://github.com/B4drEddine0/AWID/releases/download/v0.2.7/awid-0.2.7-win-x64.zip",
+            "hash": "64b17d239cdb0d11192714db99012bd0f37ce412597c225e755a57febb996dbc"
         },
         "arm64": {
-            "url": "https://github.com/B4drEddine0/AWID/releases/download/v0.2.6/awid-0.2.6-win-x64.zip",
-            "hash": "ec67967ae15b818712824ff96b67daa9fe31d9b8ff836c8a022fdd1e75e2ab9f"
+            "url": "https://github.com/B4drEddine0/AWID/releases/download/v0.2.7/awid-0.2.7-win-x64.zip",
+            "hash": "64b17d239cdb0d11192714db99012bd0f37ce412597c225e755a57febb996dbc"
         }
     },
     "bin": "awid.exe",
