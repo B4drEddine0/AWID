@@ -53,6 +53,9 @@ public static class LifecycleEndpoints
         var (entitlements, refusal) = await DeployEndpoints.LookupEntitlementsAsync(coreApi, identity.UserId, "Your deployment was not started.", logger, ct);
         if (entitlements is null) return refusal!;
 
+        // The resources it was saved with must fit the plan the owner has NOW (a downgrade while it was stopped): refused, never reduced, before anything is recorded.
+        if (PlanLimits.SavedRefusal(deployment, entitlements, "started") is { } overPlan) return overPlan;
+
         if (!await runtime.IsAvailableAsync(ct))
             return Results.Problem("The deployment runtime is temporarily unavailable. Please try again. Your deployment was not started.", statusCode: 503, title: "Runtime Manager unavailable");
 

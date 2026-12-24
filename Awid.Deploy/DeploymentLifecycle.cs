@@ -88,7 +88,9 @@ public sealed class DeploymentLifecycle(
         return new LifecycleResult(LifecycleKind.Stopped, Deployment: row);
     }
 
-    /// <param name="limits">The limits the owner's plan allows NOW (a plan may have changed while the deployment was stopped); null: what the row holds.</param>
+    /// <param name="limits">The limits the owner's plan allows NOW: their running-deployments limit is checked atomically here (null: not counted, an administrator's start).
+    /// The saved resources are NOT reduced to them: the caller has refused a start above the current plan before calling (<see cref="PlanLimits.SavedRefusal"/>), so what runs is
+    /// exactly what the record says.</param>
     public async Task<LifecycleResult> StartAsync(string deploymentId, Guid? ownerId, string actor, DeployEntitlements? limits, CancellationToken abandon)
     {
         if (!tracker.TryEnter(deploymentId)) return new LifecycleResult(LifecycleKind.Refused, LifecycleBeginOutcome.Busy);
@@ -112,9 +114,7 @@ public sealed class DeploymentLifecycle(
             var request = new StartRequest
             {
                 DeploymentId = row.DeploymentId, DeploymentName = row.Name, ImageRef = row.ImageRef, OwnerId = row.UserId.ToString("D"), Port = row.Port,
-                MemoryMb = limits is null ? row.MemoryMb : Math.Min(row.MemoryMb, limits.MaxMemoryMb),
-                CpuCores = limits is null ? row.CpuCores : Math.Min(row.CpuCores, limits.MaxCpuCores),
-                DiskMb = limits is null ? row.DiskMb : Math.Min(row.DiskMb, limits.MaxDiskMb),
+                MemoryMb = row.MemoryMb, CpuCores = row.CpuCores, DiskMb = row.DiskMb,   // the saved configuration, checked against the current plan by the caller
                 PidsLimit = DeployEndpoints.RuntimePidsLimit, HealthCheckPath = row.HealthCheckPath, EnvVars = environment,
                 Subdomains = row.RoutedSubdomains(time.GetUtcNow()),
             };
