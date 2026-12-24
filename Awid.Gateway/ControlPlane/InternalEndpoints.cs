@@ -28,11 +28,16 @@ public sealed record DeployEntitlement(
     int MaxSavedProjects,
     int MaxCustomDomains);
 
-/// <summary><c>Access</c>: "subscription" (an active Starter, Pro or Business plan), "payment_due" (renewal failed: nothing is granted), "suspended" or "none"; <c>Deploy</c> is null unless "subscription".</summary>
+/// <summary>
+/// <c>Access</c>: "subscription" (an active Starter, Pro or Business plan), "payment_due" (renewal failed: nothing is granted), "suspended" or "none"; <c>Deploy</c> is null unless "subscription".
+/// <c>Plan</c> / <c>PlanName</c>: the plan whose limits <c>Deploy</c> carries ("starter", "Starter"), so that a refusal can name it; null without access (an older Deploy API ignores them).
+/// </summary>
 public sealed record EntitlementsResponse(
     string UserId,
     DeployEntitlement? Deploy,
-    string Access = "none");
+    string Access = "none",
+    string? Plan = null,
+    string? PlanName = null);
 
 public sealed record UsageReportRequest(
     string? UserId,
@@ -149,7 +154,9 @@ public static class InternalEndpoints
             UserId: userId,
             Deploy: limits is null ? null : new DeployEntitlement(limits.MaxDeployments, limits.MaxMemoryMb, limits.MaxCpuCores, limits.MaxDiskMb,
                 limits.MaxActiveDeployments, limits.MaxSavedProjects, limits.MaxCustomDomains),
-            Access: entitlement.Access));
+            Access: entitlement.Access,
+            Plan: limits is null ? null : entitlement.Plan,
+            PlanName: limits is null ? null : PlanCatalog.Find(entitlement.Plan)?.Name));
     }
 
     /// <summary>

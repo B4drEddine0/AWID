@@ -20,6 +20,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
           <Link to="/" className="brand">AWID</Link>
           <nav aria-label="Site" className="site-nav">
             <NavLink to={docsUrl} className={({ isActive }) => (isActive ? "is-current" : undefined)}>Docs</NavLink>
+            <Link to="/#pricing">Pricing</Link>
             {loading ? null : user ? (
               <Link to={dashboardPath} className="button button-small site-cta">Open dashboard<Icon name="arrowRight" /></Link>
             ) : (

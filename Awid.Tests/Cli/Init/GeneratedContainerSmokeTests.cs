@@ -63,7 +63,7 @@ public sealed class GeneratedContainerSmokeTests
             if (expectNonRoot) Assert.False(user is "" or "root" or "0" || user.StartsWith("0:", StringComparison.Ordinal), $"image runs as '{user}'");
             if (expectedUser is not null) Assert.Equal(expectedUser, user);
 
-            // The limits the generated awid.toml asks for (the platform maximum is 512 MB and 1 CPU): a stack that needs more than it declares must fail here, not in production.
+            // The limits the generated awid.toml asks for (at most 512 MB and 0.25 CPU, which every paid plan allows): a stack that needs more than it declares must fail here, not in production.
             var memory = Math.Min(generated.MemoryMb, 512) + "m";
             var runArgs = new List<string> { "run", "-d", "--name", container, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", memory, "--memory-swap", memory,
                 "--cpus", generated.CpuCores.ToString(System.Globalization.CultureInfo.InvariantCulture), "--pids-limit", "128", "-p", "127.0.0.1::" + generated.Port };

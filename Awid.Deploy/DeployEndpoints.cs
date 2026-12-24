@@ -25,6 +25,7 @@ public static class DeployEndpoints
         group.MapDelete("/deployments/{id}", DeleteDeploymentAsync);
         group.MapGet("/deployments/{id}/logs", GetDeploymentLogsAsync);
         group.MapPost("/deployments/{id}/restart", RestartDeploymentAsync);
+        group.MapGet("/limits", GetLimitsAsync);   // what the caller's plan allows each deployment: the CLI checks awid.toml against it before a build
         AddressEndpoints.Map(group);   // the subdomain it is served at
         BuildEndpoints.Map(group);     // build variables, image builds, the saved source
         EnvironmentApi.Map(group);   // GET and POST /deployments/{id}/env: names and plain values, and one atomic, health-checked change
@@ -77,6 +78,9 @@ public static class DeployEndpoints
         var (entitlements, refusal) = await LookupEntitlementsAsync(coreApi, identity.UserId, "Nothing was created.", logger, ct);
         if (entitlements is null) return refusal!;
 
+        // The plan's per-deployment ceilings: a request above them is refused, never silently reduced (the record must say what runs).
+        if (PlanLimits.Refusal(body.MemoryMb, body.CpuCores, body.DiskMb, entitlements, "Nothing was created.") is { } overPlan) return overPlan;
+
         // An omitted environment is an empty one. Protected BEFORE any record exists: if that is not possible nothing is stored, and nothing is stored in the clear.
         var environment = body.EnvVars ?? new Dictionary<string, string>();
         string storedEnvironment;
@@ -100,9 +104,9 @@ public static class DeployEndpoints
             Status = DeploymentRepository.StatusStarting,
             CreatedAt = DateTimeOffset.UtcNow,
             Port = body.Port,
-            MemoryMb = Math.Min(body.MemoryMb, entitlements.MaxMemoryMb),
-            CpuCores = Math.Min(body.CpuCores, entitlements.MaxCpuCores),
-            DiskMb = Math.Min(body.DiskMb, entitlements.MaxDiskMb),
+            MemoryMb = body.MemoryMb,   // within the plan (checked above)
+            CpuCores = body.CpuCores,
+            DiskMb = body.DiskMb,
             HealthCheckPath = body.HealthCheckPath,
             EnvVarsJson = storedEnvironment,
             BuildVarsJson = BuildVariableMeta.Serialize(body.BuildVariables),
@@ -309,35 +313,7 @@ public static class DeployEndpoints
         {
             var (entitlements, access) = await coreApi.GetEntitlementsWithAccessAsync(userId, ct);
             if (entitlements is not null) return (entitlements, null);
-
-            if (access == "suspended")
-            {
-                return (null, Results.Json(new ProblemDetails
-                {
-                    Title = "Account suspended",
-                    Detail = $"Your account is suspended, so deployments cannot be created, changed or started. {consequence} Your existing data is kept; contact support.",
-                    Status = 403,
-                }, statusCode: 403));
-            }
-
-            if (access == "payment_due")
-            {
-                return (null, Results.Json(new ProblemDetails
-                {
-                    Title = "Payment required",
-                    Detail = $"The last payment for your plan did not go through, so AWID Deploy is paused for your account: nothing can be created, started, restarted or changed. {consequence} " +
-                             "Update your payment method with the payment provider (Plans and billing in the dashboard); access comes back by itself once the payment is confirmed. " +
-                             "Running deployments are stopped after a grace period, never deleted.",
-                    Status = 403,
-                }, statusCode: 403));
-            }
-
-            return (null, Results.Json(new ProblemDetails
-            {
-                Title = "Paid plan required",
-                Detail = $"AWID Deploy needs an active Starter, Pro or Business plan, and your account has none. {consequence} Choose a plan in the dashboard (Plans and billing); see the plans at awid.dev/#pricing.",
-                Status = 403,
-            }, statusCode: 403));
+            return (null, Results.Json(NoAccess(access, consequence), statusCode: 403));
         }
         catch (Exception ex) when (ex is CoreApiException or HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
@@ -351,12 +327,72 @@ public static class DeployEndpoints
         }
     }
 
+    /// <summary>Why an account without a Deploy entitlement cannot deploy (<paramref name="access"/>: "suspended", "payment_due", or anything else = no paid plan), as a 403 problem.</summary>
+    internal static ProblemDetails NoAccess(string? access, string consequence) => access switch
+    {
+        "suspended" => new ProblemDetails
+        {
+            Title = "Account suspended",
+            Detail = $"Your account is suspended, so deployments cannot be created, changed or started. {consequence} Your existing data is kept; contact support.",
+            Status = 403,
+        },
+        "payment_due" => new ProblemDetails
+        {
+            Title = "Payment required",
+            Detail = $"The last payment for your plan did not go through, so AWID Deploy is paused for your account: nothing can be created, started, restarted or changed. {consequence} " +
+                     "Update your payment method with the payment provider (Plans and billing in the dashboard); access comes back by itself once the payment is confirmed. " +
+                     "Running deployments are stopped after a grace period, never deleted.",
+            Status = 403,
+        },
+        _ => new ProblemDetails
+        {
+            Title = "Paid plan required",
+            Detail = $"AWID Deploy needs an active Starter, Pro or Business plan, and your account has none. {consequence} Choose a plan in the dashboard (Plans and billing); see the plans at awid.dev/#pricing.",
+            Status = 403,
+        },
+    };
+
+    /// <summary>
+    /// <c>GET /api/deploy/limits</c>: what the caller's plan allows one deployment (and how many), from the same entitlement decision every creation and update is checked against.
+    /// 200 for any account the Core answers for: <c>access</c> "subscription" with the limits, or another access with <c>limits</c> null and <c>detail</c> saying why nothing can be
+    /// deployed (the words a creation would be refused with). Read-only; a client's own check is a convenience, the creation and update endpoints stay the authority.
+    /// </summary>
+    private static async Task<IResult> GetLimitsAsync(HttpContext http, CoreApiClient coreApi, ILogger<CreateDeploymentRequest> logger, CancellationToken ct)
+    {
+        var identity = ExtractIdentity(http);
+        if (identity is null) return Results.Unauthorized();
+        try
+        {
+            var (entitlements, access) = await coreApi.GetEntitlementsWithAccessAsync(identity.UserId, ct);
+            if (entitlements is null)
+            {
+                var refusal = NoAccess(access, "Nothing can be deployed.");
+                return Results.Ok(new { access = access ?? "none", plan = (string?)null, planName = (string?)null, limits = (object?)null, title = refusal.Title, detail = refusal.Detail });
+            }
+            return Results.Ok(new
+            {
+                access = access ?? "subscription", plan = entitlements.Plan, planName = entitlements.PlanName,
+                limits = new
+                {
+                    maxMemoryMb = entitlements.MaxMemoryMb, maxCpuCores = entitlements.MaxCpuCores, maxDiskMb = entitlements.MaxDiskMb,
+                    maxActiveDeployments = entitlements.ActiveDeploymentLimit, maxSavedProjects = entitlements.SavedProjectLimit, maxCustomDomains = entitlements.CustomDomainLimit,
+                },
+                title = (string?)null, detail = (string?)null,
+            });
+        }
+        catch (Exception ex) when (ex is CoreApiException or HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            logger.LogError(ex, "The limits of user {UserId} could not be read from the Core.", identity.UserId);
+            return Results.Problem("The platform could not check your plan right now. Try again later.", statusCode: 503, title: "Access could not be checked");
+        }
+    }
+
     private static IResult EnvironmentUnavailable(string consequence) =>
         Results.Problem($"The environment variables could not be protected or read, so the request was not carried out. {consequence} This is a problem of the platform: try again later.", statusCode: 500, title: "Environment unavailable");
 
     /// <summary>
     /// Updates a deployment in place: the same ID, name and public URL, a new image and configuration. The request is the creation request (the same fields, the same validation, the
-    /// same entitlement clamping); the name must be the deployment's own (names are immutable). The previous configuration is kept until the update has succeeded, a failed update
+    /// same refusal above the plan's limits); the name must be the deployment's own (names are immutable). The previous configuration is kept until the update has succeeded, a failed update
     /// restores it, and a failed update never deletes the deployment or frees its slot: only <see cref="DeleteDeploymentAsync"/> does. 200: the new version runs (it may still be
     /// starting). Every failure says that the previous version is (being) restored; 409 also for a deployment that is still being created, already being updated, or deleted.
     /// The work after the update has begun runs to its end even when the caller goes away (a 30-second proxy timeout must not leave an update half done): look at the status.
@@ -410,6 +446,9 @@ public static class DeployEndpoints
         var (entitlements, refusal) = await LookupEntitlementsAsync(coreApi, identity.UserId, "Your deployment was not changed.", logger, ct);
         if (entitlements is null) return refusal!;
 
+        // The same ceilings as a creation: above them the update is refused and the deployment keeps running as it is.
+        if (PlanLimits.Refusal(body.MemoryMb, body.CpuCores, body.DiskMb, entitlements, "Your deployment was not changed.") is { } overPlan) return overPlan;
+
         // Checked BEFORE the update begins: an unreachable Runtime Manager is refused with nothing recorded.
         if (!await runtime.IsAvailableAsync(ct))
         {
@@ -447,7 +486,7 @@ public static class DeployEndpoints
 
         var next = new DeploymentConfig(
             body.ImageRef, body.Port,
-            Math.Min(body.MemoryMb, entitlements.MaxMemoryMb), Math.Min(body.CpuCores, entitlements.MaxCpuCores), Math.Min(body.DiskMb, entitlements.MaxDiskMb),
+            body.MemoryMb, body.CpuCores, body.DiskMb,   // within the plan (checked above)
             body.HealthCheckPath, storedEnvironment, null, BuildVariableMeta.Serialize(body.BuildVariables));
 
         // From here on the update runs to its end whatever the caller does; only the shutdown of this process interrupts it.

@@ -174,9 +174,9 @@ public sealed class JavaTemplates : IDockerfileTemplate
         {
             $"{d.FrameworkLabel} with {(maven ? "Maven" : "Gradle")}{(d.HasWrapper ? " (your wrapper)" : "")} on Java {java}: built with a JDK, run on a JRE as a non-root user. The JVM sizes its heap from the container's memory limit.",
             $"The app listens on port {port} ({env.Split(' ')[0]}).",
-            "Java needs more memory than most stacks: the generated awid.toml asks for 512 MB (the platform maximum).",
+            "Java needs more memory than most stacks: the generated awid.toml asks for 512 MB and 0.25 CPU, which every paid plan allows (run 'awid deploy limits' to see yours).",
         };
-        return new GeneratedProject(project.Tech, project.Tech, dockerfile, DockerIgnoreTemplates.ForJava(), port, d.HealthPath ?? "/", 512, 0.5, [], explanations, warnings, []);
+        return new GeneratedProject(project.Tech, project.Tech, dockerfile, DockerIgnoreTemplates.ForJava(), port, d.HealthPath ?? "/", 512, 0.25, [], explanations, warnings, []);
     }
 }
 

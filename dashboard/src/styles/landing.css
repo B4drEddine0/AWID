@@ -75,7 +75,7 @@ body:has(.nx) { background: #0c0911; }
 .nx-brand { display: inline-flex; align-items: center; color: var(--nx-sand) !important; text-decoration: none; font: 700 1.2rem/1 var(--nx-display); letter-spacing: 0.22em; }
 .nx-brand:hover { color: var(--nx-amber) !important; }
 .nx-nav { display: flex; align-items: center; gap: 24px; }
-.nx-nav > a:not(.nx-button) { color: var(--nx-sand); font-weight: 500; text-decoration: none; padding: 6px 0; }
+.nx-nav > a:not(.nx-button) { color: var(--nx-sand); font-weight: 500; text-decoration: none; padding: 6px 0; white-space: nowrap; }
 .nx-nav > a:not(.nx-button):hover { color: var(--nx-amber); }
 
 /* ---------- The experience ---------- */
@@ -283,8 +283,23 @@ body:has(.nx) { background: #0c0911; }
   .xp-label-gateway { translate: -50% 34px; }
 }
 
+/* Small phones: Docs, Pricing, Sign in and Get started stay on one line beside the brand (checked at 320 and 360 px). */
+@media (max-width: 400px) {
+  .nx-header-inner { gap: 8px; }
+  .nx-brand { font-size: 1.05rem; letter-spacing: 0.14em; }
+  .nx .nx-nav { gap: 10px; }
+  .nx .nx-nav > a:not(.nx-button) { font-size: 0.88rem; }
+  .nx-header .nx-nav .nx-button-small { padding: 0 8px; font-size: 0.88rem; gap: 4px; }
+}
+@media (max-width: 340px) {
+  .nx-header-inner.nx-wrap { padding-inline: 10px; }
+  .nx .nx-nav { gap: 6px; }
+  .nx-brand { letter-spacing: 0.06em; }
+  .nx-header .nx-nav .nx-button-small svg { display: none; }
+}
 @media (max-width: 480px) {
   .nx-nav { gap: 12px; }
+  .nx-nav > a:not(.nx-button) { font-size: 0.94rem; }
   .nx-header .nx-button-small { padding: 0 10px; }
   .xp-out { font-size: 0.72rem; }
   .nx-actions > .nx-button { flex: 1 1 100%; }

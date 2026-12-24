@@ -1,4 +1,5 @@
-import { Link } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth";
 import { Icon } from "../components/Icon";
 import { CopyButton } from "../components/ui";
@@ -37,6 +38,7 @@ function Header() {
         <Link to="/" className="nx-brand">AWID</Link>
         <nav aria-label="Site" className="nx-nav">
           <Link to={docsUrl}>Docs</Link>
+          <a href="#pricing">Pricing</a>
           {loading ? null : user ? (
             <Link to={dashboardPath} className="nx-button nx-button-small nx-button-primary">Open dashboard<Icon name="arrowRight" /></Link>
           ) : (
@@ -116,9 +118,25 @@ function Footer() {
   );
 }
 
+/**
+ * Arriving with a section in the address (/#pricing from the docs or legal pages, a shared link, a reload) scrolls to it once the page is
+ * rendered: the browser's own jump happens before this single-page app has drawn the section. Same-page links (#pricing in the header)
+ * are ordinary anchors and need nothing; the sticky header's height is kept clear by scroll-padding-top (landing.css).
+ */
+function useScrollToHash() {
+  const { hash } = useLocation();
+  useEffect(() => {
+    const id = decodeURIComponent(hash.slice(1));
+    if (!id) return;
+    const frame = requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView?.({ block: "start" }));
+    return () => cancelAnimationFrame(frame);
+  }, [hash]);
+}
+
 export function LandingPage() {
   const { user } = useAuth();
   usePageMeta({ title: "AWID · Share localhost on HTTPS, or run your app on AWID", path: "/" });
+  useScrollToHash();
 
   return (
     <div className="nx">

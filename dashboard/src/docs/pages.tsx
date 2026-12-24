@@ -620,7 +620,7 @@ Deployment created!
               ["ASP.NET Core, Blazor (server and WebAssembly)", "dotnet publish, run on the matching ASP.NET image as the image's non-root user. Blazor WebAssembly is served by nginx."],
               ["FastAPI, Flask, Django", "Dependencies from requirements.txt (or a pyproject.toml with a [project] section) in a virtual environment; run with uvicorn (FastAPI) or gunicorn (Flask, Django) as a non-root user."],
               ["Go", "A static binary (CGO disabled) in a Go image, run from distroless as the nonroot user."],
-              ["Spring Boot, Quarkus (Maven or Gradle)", "Built with a JDK (your wrapper when you have one), run on a JRE as a non-root user. Java declares 512 MB, the platform maximum."],
+              ["Spring Boot, Quarkus (Maven or Gradle)", "Built with a JDK (your wrapper when you have one), run on a JRE as a non-root user. Java declares 512 MB and 0.25 CPU, which every paid plan allows."],
               ["Laravel, Symfony", "composer install in a build stage; Apache (php:apache) as www-data on port 8080 with the document root at public/. Needs APP_KEY or APP_SECRET at run time."],
               ["Ruby on Rails", "Gems in deployment mode, assets precompiled when the app has them, the Rails server as a non-root user. Needs SECRET_KEY_BASE at run time; migrations are not run for you."],
             ]} />

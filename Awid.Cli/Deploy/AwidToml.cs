@@ -146,8 +146,8 @@ public sealed class AwidToml
             : $"image  = \"{Escape(settings.Image)}\"");
         if (settings.Dockerfile is not null) lines.Add($"dockerfile = \"{Escape(settings.Dockerfile)}\"");
         lines.Add($"port   = {settings.Port}                 # the port the container listens on (the generated Dockerfile sets it)");
-        lines.Add($"memory = {settings.MemoryMb}                # MB; the platform maximum is 512");
-        lines.Add($"cpu    = {settings.CpuCores.ToString(System.Globalization.CultureInfo.InvariantCulture)}               # cores; the platform maximum is 1");
+        lines.Add($"memory = {settings.MemoryMb}                # MB; at most what your plan allows ('awid deploy limits' shows it)");
+        lines.Add($"cpu    = {settings.CpuCores.ToString(System.Globalization.CultureInfo.InvariantCulture)}               # CPU cores; at most what your plan allows (a push above it is refused, never reduced)");
         lines.Add("# disk = 512");
         lines.Add(settings.HealthCheckPath is null
             ? "# health_check_path = \"/health\"   # must answer with a 2xx status, or an update is rolled back"

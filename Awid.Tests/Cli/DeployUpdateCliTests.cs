@@ -10,7 +10,7 @@ namespace Awid.Tests.Cli;
 /// update THE deployment of that name (same id and URL), an ambiguous or unreadable answer never creates anything, and an update whose outcome the CLI did not see (a timeout, a dropped
 /// connection, a 504) is never sent twice - the CLI reads the deployment's status until it can say what became of it, or says plainly that it cannot yet.
 /// </summary>
-public sealed class DeployUpdateCliTests
+public sealed partial class DeployUpdateCliTests
 {
     private const string List = "/api/deploy/deployments";
     private const string Item = "/api/deploy/deployments/dep-9";
@@ -65,6 +65,8 @@ public sealed class DeployUpdateCliTests
         }
 
         public string Digest => $"{FakeGateway.Registry}/{Gateway.Namespace}/app@sha256:{new string('a', 64)}";
+
+        public string Work => _work;
 
         public int Lists => _lists;
         public IEnumerable<GatewayRequest> Puts => Gateway.To("PUT", Item);
@@ -866,7 +868,7 @@ public sealed class DeployUpdateCliTests
         Assert.DoesNotContain("Nothing was changed", err);                                          // never claims that nothing happened
         Assert.DoesNotContain("No deployment was created", err);
         AssertNoStackTraceAndNotATransportProblem(err);
-        Assert.Single(rig.Gateway.Requests);                                                           // the one POST, never repeated, nothing deleted
+        Assert.Single(rig.Gateway.Requests.Where(r => r.Method != "GET"));                                                         // the one POST, never repeated, nothing deleted
         Assert.Single(rig.Posts);
     }
 

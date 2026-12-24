@@ -57,7 +57,30 @@
 .nx-pricing-head h2 { margin: 0; font-size: clamp(1.8rem, 3.4vw, 2.6rem); line-height: 1.15; }
 .nx-pricing-head p { margin: 0; color: var(--nx-sand-2); font-size: 1.05rem; }
 
-/* The acceptance of the Terms and the Refund policy above the plans: a plain labelled checkbox, never pre-checked. */
-.policy-accept { margin: var(--space-4) 0; }
-.policy-accept label { align-items: flex-start; gap: var(--space-3); }
-.policy-accept input[type="checkbox"] { margin-top: 0.2rem; }
+/* The purchase confirmation (PlanConfirmDialog): a centred dialog on wide screens, a sheet from the bottom on phones. */
+.modal-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--space-4); background: rgb(12 9 17 / 0.55); overflow-y: auto; }
+.modal { width: min(100%, 520px); max-height: calc(100dvh - 2 * var(--space-4)); overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4);
+  padding: var(--space-6); background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--overlay-shadow); }
+.modal:focus { outline: none; }
+.modal:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.modal-title { margin: 0; font-size: var(--text-xl); line-height: 1.25; }
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--space-3); flex-wrap: wrap; padding-top: var(--space-2); border-top: 1px solid var(--border); }
+.plan-confirm-summary { display: flex; flex-direction: column; gap: var(--space-3); }
+.plan-confirm-summary p { margin: 0; }
+.plan-confirm-price { color: var(--text-secondary); }
+.plan-confirm-amount { font-size: 1.75rem; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.plan-confirm-terms { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-4); margin: 0; font-size: var(--text-md); }
+.plan-confirm-terms dt { color: var(--text-muted); }
+.plan-confirm-terms dd { margin: 0; }
+.plan-confirm-heading { font-weight: 600; }
+.plan-confirm-features { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-md); }
+.plan-confirm-accept { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.plan-confirm-accept label { align-items: flex-start; gap: var(--space-3); }
+.plan-confirm-accept input[type="checkbox"] { margin-top: 0.2rem; width: 1.1rem; height: 1.1rem; flex: none; }
+@media (max-width: 560px) {
+  .modal-backdrop { place-items: end stretch; padding: 0; }
+  .modal { width: 100%; max-height: 92dvh; padding: var(--space-5) var(--space-4); border-radius: var(--radius) var(--radius) 0 0; }
+  .plan-confirm-terms { grid-template-columns: 1fr; gap: 0 0; }
+  .plan-confirm-terms dd { margin-bottom: var(--space-2); }
+  .modal-actions > .button { flex: 1 1 0; justify-content: center; }
+}

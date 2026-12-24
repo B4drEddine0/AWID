@@ -315,6 +315,8 @@ const genericTitles = new Set([
   "An error occurred while processing your request.", "Internal Server Error", "Bad Gateway", "Service Unavailable", "Gateway Timeout", "Too Many Requests",
   // The Deploy API's plan refusals: their detail already says it in full.
   "Paid plan required", "Payment required",
+  // Above the plan's memory, CPU or disk (422): the detail names each resource, what was asked and the plan's maximum.
+  "Plan limit exceeded",
 ]);
 
 /** The server's explanation: its detail alone when the title is a generic default, otherwise "title: detail". */

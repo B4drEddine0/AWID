@@ -196,7 +196,7 @@ public static class AdminEndpoints
         if (!await runtime.IsAvailableAsync(ct))
             return Results.Problem("The deployment runtime is unavailable; nothing was changed.", statusCode: 503, title: "Runtime Manager unavailable");
         logger.LogWarning("Administrator {Admin} is starting deployment {DeploymentId}.", AdminOf(http), id);
-        // An administrator's start keeps the limits the row holds (they were clamped to the owner's plan when they were set).
+        // An administrator's start keeps the limits the row holds (they were within the owner's plan when they were set; a start after a downgrade reduces them to the current plan in DeploymentLifecycle).
         var result = await lifecycle.StartAsync(id, ownerId: null, DeploymentActors.Admin, limits: null, lifetime.ApplicationStopping);
         if (result.Kind == LifecycleKind.Started) await domains.RestoreAfterStartAsync(id, CancellationToken.None);
         return await LifecycleEndpoints.ResultAsync(result, id, repo, protector, logger);

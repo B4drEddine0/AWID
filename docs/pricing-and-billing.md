@@ -83,8 +83,9 @@ Free has no Paddle price. Each price is monthly, without a trial, for a quantity
 
 ### What is enforced, and what is not promised
 
-* **Enforced** (by the Deploy API and the Runtime Manager): the number of running deployments and of saved projects; memory, CPU and disk per deployment (requests above
-  the plan are lowered to it; the Runtime Manager applies them as Docker limits and reads them back);
+* **Enforced** (by the Deploy API and the Runtime Manager): the number of running deployments and of saved projects; memory, CPU and disk per deployment (a creation or an update
+  above the plan is refused with 422 `PLAN_LIMIT_EXCEEDED`, naming what was asked and the plan's maximum, and nothing is changed; the CLI checks the same rule first through
+  `GET /api/deploy/limits`; the Runtime Manager applies the accepted values as Docker limits and reads them back);
   128 processes per container; non-root, no VOLUME, all capabilities dropped.
 * **The same for every plan, stated as a policy, not metered:** logs are the live output of the running version (up to the last 5,000 lines; older output is not kept);
   traffic is fair use (not metered or billed; abusive traffic is suspended); builds run on the user's machine with the CLI (5 creations and 5 updates, restarts or starts per
@@ -132,7 +133,8 @@ This is enforced, not just documented:
   larger plan). The deployment stays as it was.
 * **Saved limit reached:** a new deployment is refused (409 "Deployment limit reached"), also when nothing runs: a **stopped** deployment keeps its saved slot (its name,
   address and configuration are kept) until the user deletes it. Nothing is ever deleted to make room.
-* Memory, CPU and disk above the plan are lowered to its limits on create and start.
+* Memory, CPU and disk above the plan are refused on create and update (never silently lowered). A start after a downgrade is the one case that lowers: the stored
+  configuration is applied within the new plan's ceilings, and the deployment's record shows what was applied.
 * **Nothing that already runs is stopped or deleted because of a plan.** A downgrade (or a subscription that ends) affects only what is created or started next: deployments
   over the new limits keep running with the resources they were started with, stopped ones are kept, and a later start gets the new plan's ceilings. An upgrade opens the
   higher limits at once. An administrator's start is not bound by the plan (only by the platform's capacity).

@@ -110,13 +110,15 @@ describe("plan changes of a paid plan", () => {
       "POST /api/billing/plan": () => json(answer),
     });
     render(<MemoryRouter><AuthProvider><BillingPage /></AuthProvider></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("checkbox", { name: /accept the Terms and Conditions/ }, slow));   // a charged upgrade needs the acceptance (policy-acceptance.test.tsx)
     fireEvent.click(await screen.findByRole("button", { name: "Upgrade to Pro" }, slow));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /accept the Terms and Conditions/ }, slow));   // a charged upgrade needs the acceptance (policy-acceptance.test.tsx)
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and Continue" }));
     expect((await screen.findByText(/applies as soon as the payment provider confirms/, {}, slow)).closest(".banner-success, [class*='success']")).toBeTruthy();
 
     answer = { kind: "declined", message: "Your card was declined. Nothing was changed." };
-    fireEvent.click(screen.getByRole("checkbox", { name: /accept the Terms and Conditions/ }));   // each purchase is accepted on its own
     fireEvent.click(screen.getByRole("button", { name: "Upgrade to Pro" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /accept the Terms and Conditions/ }, slow));   // each purchase is accepted on its own
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and Continue" }));
     expect((await screen.findByText("Your card was declined. Nothing was changed.", {}, slow)).closest("[class*='success']")).toBeNull();
   });
 });

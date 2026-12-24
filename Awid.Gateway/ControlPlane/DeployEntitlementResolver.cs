@@ -11,7 +11,7 @@ namespace Awid.Gateway.ControlPlane;
 /// and it uses no CPU, memory or disk quota.</item>
 /// <item><see cref="MaxSavedProjects"/>: every deployment the user keeps, running OR stopped (deleted ones do not count). Nothing is ever deleted to make room.</item>
 /// </list>
-/// And three CEILINGS per deployment (memory, CPU, disk): the Deploy API clamps each deployment to them and the Runtime Manager applies them to the container. They are
+/// And three CEILINGS per deployment (memory, CPU, disk): the Deploy API refuses a creation or an update above them (never silently reducing what was asked) and the Runtime Manager applies them to the container. They are
 /// ceilings, not reservations: the platform's global capacity (the Runtime Manager's admission control) is separate from any plan.
 /// <see cref="MaxCustomDomains"/>: how many custom domains (the user's own host names, any state) the account may hold, across its deployments.
 /// </summary>

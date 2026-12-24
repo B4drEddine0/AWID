@@ -5,7 +5,7 @@ public sealed record PlanPrice(string Currency, long AmountMinor);
 
 /// <summary>
 /// One AWID Deploy plan: what it costs and what it allows. Every number in <see cref="Limits"/> is ENFORCED by the platform: the Deploy API refuses a creation or a start over the
-/// ACTIVE count, a creation over the SAVED count (stopped deployments keep their slot; nothing is deleted to make room), and clamps memory, CPU and disk; the Runtime Manager applies
+/// ACTIVE count, a creation over the SAVED count (stopped deployments keep their slot; nothing is deleted to make room), and refuses (422) a creation or an update that asks for more memory, CPU or disk than the plan allows; the Runtime Manager applies
 /// those to the container. The words in <see cref="Policies"/> describe what is NOT metered (yet), so that no plan promises
 /// something the infrastructure cannot enforce.
 /// </summary>

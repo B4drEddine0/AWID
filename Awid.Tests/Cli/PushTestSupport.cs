@@ -121,6 +121,16 @@ public sealed class FakeGateway(Timeline timeline) : IAsyncDisposable
     /// </summary>
     public Func<GatewayRequest, GatewayReply?>? Deploy { get; set; }
 
+    /// <summary>What GET /api/deploy/limits (the plan's limits, checked before a build) answers. Null = 404 (an older platform: the CLI goes on and the platform checks).</summary>
+    public Func<GatewayReply>? Limits { get; set; }
+
+    /// <summary>The limits answer of a paid plan (the numbers as the platform sends them).</summary>
+    public static GatewayReply PlanLimits(string plan, string planName, int memoryMb, double cpuCores, int diskMb) => new(200, JsonSerializer.Serialize(new
+    {
+        access = "subscription", plan, planName,
+        limits = new { maxMemoryMb = memoryMb, maxCpuCores = cpuCores, maxDiskMb = diskMb, maxActiveDeployments = 1, maxSavedProjects = 3, maxCustomDomains = 1 },
+    }));
+
     public string Namespace { get; } = Guid.NewGuid().ToString("D");
 
     public const string Registry = "awiddeploy.azurecr.io";
@@ -188,6 +198,7 @@ public sealed class FakeGateway(Timeline timeline) : IAsyncDisposable
         else if (request.Method == "POST" && path == "/api/registry/credentials") reply = Issue?.Invoke(request) ?? Created();
         else if (request.Method == "DELETE" && path.StartsWith("/api/registry/credentials/", StringComparison.Ordinal)) reply = Revoke?.Invoke(request) ?? new GatewayReply(204);
         else if (request.Method == "GET" && path == "/api/deploy/registry") reply = DeployRegistry?.Invoke() ?? new GatewayReply(404);
+        else if (request.Method == "GET" && path == "/api/deploy/limits") reply = Limits?.Invoke() ?? new GatewayReply(404);
         else if (path.StartsWith("/api/deploy/deployments", StringComparison.Ordinal))
             reply = Deploy?.Invoke(request) ?? DefaultDeploy(request);
         else reply = new GatewayReply(404);
