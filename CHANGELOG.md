@@ -17,6 +17,10 @@ part of any CLI release.
   account's plan allows is refused (HTTP 422, `PLAN_LIMIT_EXCEEDED`) with what was asked and what the plan allows, and nothing is created or
   changed. Before, the request was accepted and quietly capped to the plan. The same check applies to the dashboard, the CLI and direct API
   calls. `GET /api/deploy/limits` returns the plan's limits. Administrator grants with grandfathered limits keep them.
+* **Start, restart and environment changes check the saved resources against the current plan.** After a downgrade, a deployment saved with
+  more memory, CPU or disk than the plan now allows is not started, restarted or restarted with a new environment (HTTP 422,
+  `PLAN_LIMIT_EXCEEDED`, `configuration: "saved"`), by its owner or by an administrator; nothing is changed or reduced. Before, a start quietly
+  capped the resources and a restart ran them unchecked. Lower a running deployment's resources with an update, or upgrade. Deploy package 0.4.2.
 
 * **Change the subdomain** of a deployment on its page, with an availability check. No rebuild and no restart; the old address keeps working for a while.
 * **Build variables** in the dashboard: add, edit, delete, secrets, build status and log. With the source saved, a change builds and deploys a new image by itself.
