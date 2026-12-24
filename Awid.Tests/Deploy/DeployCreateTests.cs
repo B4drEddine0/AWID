@@ -153,11 +153,29 @@ public sealed class DeployCreateTests
     }
 
     [Fact]
-    public async Task Requests_above_the_entitlement_are_clamped_to_it_below_the_validated_minimum_they_are_rejected()
+    public async Task Requests_above_the_entitlement_are_refused_with_every_excess_and_nothing_is_created()
+    {
+        await using var app = DeployApp.Start();   // entitlement: 1024 MB, 2 cores, 4096 MB disk (no plan name: an older Core)
+
+        var response = await CreateAsync(app, Body(memoryMb: 5000, cpuCores: 8, diskMb: 99999));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal("PLAN_LIMIT_EXCEEDED", problem.GetProperty("code").GetString());
+        Assert.Equal(
+            "Deployment configuration exceeds your plan limits. Requested RAM: 5000 MB (maximum 1024 MB). Requested CPU: 8 CPU (maximum 2 CPU). Requested Disk: 99999 MB (maximum 4096 MB). " +
+            "Reduce the requested resources or upgrade your plan. Nothing was created.",
+            problem.GetProperty("detail").GetString());
+        Assert.Empty(app.Runtime.StartCalls);
+        Assert.Empty(app.Repo.All);
+    }
+
+    [Fact]
+    public async Task Exactly_the_entitlement_is_accepted_and_recorded_as_asked()
     {
         await using var app = DeployApp.Start();   // entitlement: 1024 MB, 2 cores, 4096 MB disk
 
-        var response = await CreateAsync(app, Body(memoryMb: 5000, cpuCores: 8, diskMb: 99999));
+        var response = await CreateAsync(app, Body(memoryMb: 1024, cpuCores: 2, diskMb: 4096));
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var start = Assert.Single(app.Runtime.StartCalls);

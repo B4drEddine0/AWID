@@ -254,7 +254,7 @@ public sealed class ServerFrameworkTemplateTests
         Assert.Contains("ENV SERVER_PORT=8080 JAVA_TOOL_OPTIONS=\"-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError\"", g.Dockerfile);
         Assert.Contains("CMD [\"java\", \"-jar\", \"/app/app.jar\"]", g.Dockerfile);
         Assert.Equal("/actuator/health", g.HealthPath);
-        Assert.Equal((512, 0.5), (g.MemoryMb, g.CpuCores));
+        Assert.Equal((512, 0.25), (g.MemoryMb, g.CpuCores));   // within every paid plan: a push is never refused for what init chose
     }
 
     [Fact]

@@ -56,7 +56,7 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
             throw new CoreApiException(response.StatusCode);
 
         var body = await response.Content.ReadFromJsonAsync<EntitlementsResponse>(JsonOptions, ct);
-        return (body?.Deploy, body?.Access);
+        return (body?.Deploy is { } deploy ? deploy with { Plan = body.Plan, PlanName = body.PlanName } : null, body?.Access);
     }
 
     /// <summary>
@@ -114,7 +114,7 @@ public sealed class CoreApiClient(IHttpClientFactory httpClientFactory, IOptions
         if (response.StatusCode != System.Net.HttpStatusCode.NotFound) response.EnsureSuccessStatusCode();
     }
 
-    private sealed record EntitlementsResponse(DeployEntitlements? Deploy, string? Access = null);
+    private sealed record EntitlementsResponse(DeployEntitlements? Deploy, string? Access = null, string? Plan = null, string? PlanName = null);
 }
 
 /// <summary>
@@ -163,6 +163,10 @@ public sealed record DeployEntitlements
 
     /// <summary>How many custom domains the user may hold (any state, not removed); absent from an older Core, which grants none.</summary>
     public int? MaxCustomDomains { get; init; }
+
+    /// <summary>The plan these limits come from ("starter"), and its name ("Starter"), when the Core says it (an older Core does not): only used to word refusals.</summary>
+    public string? Plan { get; init; }
+    public string? PlanName { get; init; }
 
     /// <summary>The custom-domain allowance in force.</summary>
     public int CustomDomainLimit => Math.Max(0, MaxCustomDomains ?? 0);

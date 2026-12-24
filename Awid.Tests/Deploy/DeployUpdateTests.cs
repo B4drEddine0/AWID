@@ -175,18 +175,22 @@ public sealed class DeployUpdateTests
     }
 
     [Fact]
-    public async Task Limits_above_the_entitlement_are_clamped_exactly_as_for_a_creation()
+    public async Task Limits_above_the_entitlement_are_refused_exactly_as_for_a_creation_and_the_deployment_is_not_touched()
     {
         await using var app = DeployApp.Start();   // entitlement: 1024 MB, 2 cores, 4096 MB disk
-        Seed(app);
+        var before = Seed(app);
+        var limitsBefore = (before.MemoryMb, before.CpuCores, before.DiskMb, before.ImageRef);
 
         var response = await PutAsync(app, body: Body(memoryMb: 5000, cpuCores: 8, diskMb: 99999));
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var call = Assert.Single(app.Runtime.ReplaceCalls);
-        Assert.Equal((1024, 2.0, 4096), (call.MemoryMb, call.CpuCores, call.DiskMb));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var detail = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("detail").GetString()!;
+        Assert.Contains("Requested RAM: 5000 MB (maximum 1024 MB).", detail);
+        Assert.EndsWith("Your deployment was not changed.", detail);
+        Assert.Empty(app.Runtime.ReplaceCalls);
         var row = app.Repo.Find(Id)!;
-        Assert.Equal((1024, 2.0, 4096), (row.MemoryMb, row.CpuCores, row.DiskMb));
+        Assert.Equal(limitsBefore, (row.MemoryMb, row.CpuCores, row.DiskMb, row.ImageRef));
+        Assert.Null(row.UpdateStartedAt);
     }
 
     [Fact]

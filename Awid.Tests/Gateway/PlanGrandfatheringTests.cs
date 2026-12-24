@@ -99,10 +99,12 @@ public sealed class PlanGrandfatheringTests
         // Enforced by the Deploy API with the real Gateway's answer: the legacy grant still runs three at once at 1 vCPU; the ordinary one stops at two, at 0.25.
         for (var n = 1; n <= 3; n++)
         {
-            using var created = await stack.DeployDirectCreateAsync(legacyId, GatewayDeployCompositionTests.CreateBody($"legacy-app-{n}", legacyId));
+            using var created = await stack.DeployDirectCreateAsync(legacyId, GatewayDeployCompositionTests.CreateBody($"legacy-app-{n}", legacyId, cpuCores: 1.0));
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         }
         Assert.All(stack.DeployApi.Repo.All.Where(d => d.UserId == legacyId), d => Assert.Equal(1.0, d.CpuCores));
+        using (var refused = await stack.DeployDirectCreateAsync(ordinaryId, GatewayDeployCompositionTests.CreateBody("ordinary-app-1", ordinaryId, cpuCores: 1.0)))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);   // 1 vCPU is the legacy grant's exception, not the revised Pro's
         for (var n = 1; n <= 2; n++)
         {
             using var created = await stack.DeployDirectCreateAsync(ordinaryId, GatewayDeployCompositionTests.CreateBody($"ordinary-app-{n}", ordinaryId));

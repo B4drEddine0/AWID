@@ -383,6 +383,9 @@ describe("status and error wording", () => {
     expect(describeDeployError(generic, "create").message).toBe("Failed to start deployment. Please try again.");
     expect(describeDeployError(generic, "delete").message).toBe("Failed to start deployment. Please try again.");
     expect(describeDeployError(toError(409, { title: "Conflict", detail: "Name taken." }), "create").message).toBe("Name taken.");
+    // Above the plan (a request the form's own check did not stop, for example after the plan changed): the platform's numbers, exactly.
+    const overPlan = "Deployment configuration exceeds your Starter plan limits. Requested RAM: 1024 MB (maximum 512 MB). Reduce the requested resources or upgrade your plan. Your deployment was not changed.";
+    expect(describeDeployError(toError(422, { title: "Plan limit exceeded", status: 422, code: "PLAN_LIMIT_EXCEEDED", detail: overPlan }), "update")).toEqual({ message: overPlan, problems: [], ambiguous: false });
     // An explicit title is kept: it adds something.
     expect(describeDeployError(toError(502, { title: "Image pull failed", detail: "The image could not be pulled." }), "create").message).toBe("Image pull failed: The image could not be pulled.");
     // Nothing to prefer: the title (or the status) is all there is.

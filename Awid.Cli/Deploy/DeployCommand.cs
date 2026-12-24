@@ -29,12 +29,14 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
 
         Usage:
           awid deploy list                        List your active deployments
+          awid deploy limits                      Show what your plan allows per deployment (memory, CPU, disk) and in all.
+                                                  create and push check against it first: above it, nothing is sent
           awid deploy create --name <name>        Deploy a new container
                              --image <image-ref>  Image pinned by digest, in your own namespace of the registry (required):
                                                   <name>@sha256:<digest>, as a push prints it
                              [--port <n>]         Port the container listens on (default 8080)
-                             [--memory <mb>]      Memory limit in MB (default 256)
-                             [--cpu <cores>]      CPU limit in cores (default 0.25)
+                             [--memory <mb>]      Memory limit in MB (default 256; at most your plan's)
+                             [--cpu <cores>]      CPU limit in cores (default 0.25; at most your plan's)
                              [--env KEY=VALUE]    Set environment variable (repeatable)
                              [--health-path <p>]  HTTP health check path (default /health)
           awid deploy status [<id>]               Show the status of a deployment. Without an id: the deployment named in
@@ -137,6 +139,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             return subcommand switch
             {
                 "list" => await ListAsync(rest, ct),
+                "limits" => await LimitsAsync(rest, ct),
                 "create" => await CreateAsync(rest, ct),
                 "status" => await StatusAsync(rest, ct),
                 "logs" => await LogsAsync(rest, ct),
@@ -253,6 +256,55 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         }
     }
 
+    // ---- limits -----------------------------------------------------------------------
+
+    private async Task<int> LimitsAsync(CommandLine command, CancellationToken ct)
+    {
+        if (!command.TryGetUnknown(out var unknown, "gateway", "token")) return Usage($"Unknown option '--{unknown}'.");
+        var client = BuildClient(command);
+        if (client is null) return ExitCodes.Error;
+
+        try
+        {
+            var limits = await client.GetLimitsAsync(ct);
+            if (limits is null)
+            {
+                error.WriteLine("This AWID platform does not report plan limits yet. The dashboard (Plans and billing) shows what your plan includes.");
+                return ExitCodes.Error;
+            }
+
+            if (limits.Limits is not { } l)
+            {
+                output.WriteLine($"{limits.Title ?? "No AWID Deploy access"}: {limits.Detail}");
+                return ExitCodes.Success;
+            }
+
+            output.WriteLine($"Plan: {limits.PlanName ?? limits.Plan ?? "your plan"}");
+            output.WriteLine();
+            output.WriteLine("Per deployment:");
+            output.WriteLine($"  Maximum RAM:  {l.MaxMemoryMb} MB");
+            output.WriteLine($"  Maximum CPU:  {PlanLimitCheck.Cpu(l.MaxCpuCores)} CPU");
+            output.WriteLine($"  Maximum disk: {l.MaxDiskMb} MB");
+            output.WriteLine();
+            output.WriteLine("In all:");
+            output.WriteLine($"  Running at a time:          {l.MaxActiveDeployments}");
+            output.WriteLine($"  Kept (running or stopped):  {l.MaxSavedProjects}");
+            output.WriteLine($"  Custom domains:             {l.MaxCustomDomains}");
+            output.WriteLine();
+            output.WriteLine("A create or push above these is refused and nothing is changed; upgrade in the dashboard (Plans and billing) for more.");
+            return ExitCodes.Success;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return ReadCancelled();
+        }
+        catch (DeployException ex)
+        {
+            error.WriteLine($"Error: {ex.Message}");
+            return ExitCodes.Error;
+        }
+    }
+
     /// <summary>Ctrl+C during a command that only reads (list, status): nothing was or could have been changed.</summary>
     private int ReadCancelled()
     {
@@ -334,9 +386,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                 imageRef = $"{registry.Registry}/{registry.UserId}/{imageRef}";
             }
 
-            output.WriteLine($"Creating deployment '{name}'...");
-
-            var deployment = await client.CreateAsync(new CreateDeploymentDto
+            var request = new CreateDeploymentDto
             {
                 Name = name,
                 ImageRef = imageRef,
@@ -345,7 +395,12 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
                 CpuCores = cpu,
                 HealthCheckPath = healthPath,
                 EnvVars = envVars,
-            }, ct);
+            };
+            if (await PlanLimitRefusalAsync(client, request, "No deployment was created.", ct) is { } refused) return refused;
+
+            output.WriteLine($"Creating deployment '{name}'...");
+
+            var deployment = await client.CreateAsync(request, ct);
 
             output.WriteLine();
             output.WriteLine("Deployment created!");
@@ -365,8 +420,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         }
         catch (DeployException ex)
         {
-            error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Error;
+            return ReportDeployError(ex);
         }
     }
 
@@ -1031,6 +1085,11 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
             return ExitCodes.Error;
         }
 
+        // The plan's limits, before the build: a configuration the platform would refuse should not cost a build and a push. The values sent are awid.toml's, never reduced.
+        if (await PlanLimitRefusalAsync(client, new CreateDeploymentDto { Name = toml.Name, ImageRef = "", MemoryMb = toml.MemoryMb, CpuCores = toml.CpuCores, DiskMb = toml.DiskMb },
+                "Nothing was built or pushed.", ct) is { } overPlan)
+            return overPlan;
+
         // An [env] section would REMOVE the variables it does not list: said exactly, and only done with explicit consent. Before the build: a refusal should not cost one.
         if (!EnvironmentRemovalAllowed(command, existing, envVars.Keys.ToList(), sendEnvironment, approvedRemovals)) return ExitCodes.Error;
 
@@ -1194,8 +1253,7 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         }
         catch (DeployException ex)
         {
-            error.WriteLine($"Error: {ex.Message}");
-            return ExitCodes.Error;
+            return ReportDeployError(ex);
         }
         catch (Exception ex) when (IsTransportFailure(ex, "push", ct))
         {
@@ -1279,9 +1337,50 @@ public sealed partial class DeployCommand(TextWriter output, TextWriter error, C
         }
         catch (DeployException ex)
         {
-            error.WriteLine($"Error: {ex.Message}");
+            return ReportDeployError(ex);
+        }
+    }
+
+    /// <summary>A definite refusal by the platform, in its own words. Above the plan, the explanation is printed as it is (what was asked, what the plan allows).</summary>
+    private int ReportDeployError(DeployException ex)
+    {
+        error.WriteLine(ex is PlanLimitExceededException or DeployAccessException ? ex.Message : $"Error: {ex.Message}");
+        return ExitCodes.Error;
+    }
+
+    /// <summary>
+    /// Checks a configuration against what the account's plan allows, as the platform says it, before anything is built, pushed or sent. Returns the exit code when it must stop:
+    /// the configuration is above the plan (every excess is named, nothing is reduced), or the account has no AWID Deploy (Free, a payment due, a suspension: the platform's words).
+    /// Null: go on. When the limits cannot be read (an older platform, a lookup that failed) it goes on with a note: the platform checks the same rule when the request arrives.
+    /// </summary>
+    private async Task<int?> PlanLimitRefusalAsync(DeployApiClient client, CreateDeploymentDto body, string nothingDone, CancellationToken ct)
+    {
+        DeployLimitsDto? limits;
+        try
+        {
+            limits = await client.GetLimitsAsync(ct);
+        }
+        catch (Exception ex) when (ex is DeployException or HttpRequestException or System.Text.Json.JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            error.WriteLine($"Note: your plan's limits could not be read ({ex.Message}); the platform checks them when the deployment is sent.");
+            return null;
+        }
+
+        if (limits is null) return null;
+        if (limits.Limits is null)
+        {
+            error.WriteLine($"{limits.Title ?? "AWID Deploy is not available on this account"}: {limits.Detail ?? "AWID Deploy needs an active paid plan."}");
+            error.WriteLine(nothingDone);
             return ExitCodes.Error;
         }
+
+        if (PlanLimitCheck.Refusal(body.MemoryMb, body.CpuCores, body.DiskMb, limits) is { } message)
+        {
+            error.WriteLine(message);
+            return ExitCodes.Error;
+        }
+
+        return null;
     }
 
     private void PrintUpdated(string title, DeploymentDto deployment)

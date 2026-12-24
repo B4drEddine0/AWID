@@ -80,9 +80,9 @@ public sealed class PlanDeploymentLimitTests
         return (await JsonAsync(created)).GetProperty("deploymentId").GetString()!;
     }
 
-    private static async Task<string> CreateAsync(GatewayDeployCompositionTests.Stack stack, Guid userId, string name)
+    private static async Task<string> CreateAsync(GatewayDeployCompositionTests.Stack stack, Guid userId, string name, double cpuCores = 0.25)
     {
-        using var created = await stack.DeployDirectCreateAsync(userId, GatewayDeployCompositionTests.CreateBody(name, userId));
+        using var created = await stack.DeployDirectCreateAsync(userId, GatewayDeployCompositionTests.CreateBody(name, userId, cpuCores: cpuCores));
         return await CreatedIdAsync(created, name);
     }
 
@@ -188,7 +188,7 @@ public sealed class PlanDeploymentLimitTests
         using (var started = await StartAsync(stack, starterId, first)) Assert.True(started.IsSuccessStatusCode, await started.Content.ReadAsStringAsync());
         using (var refused = await StartAsync(stack, starterId, appTwo)) await AssertActiveLimitAsync(refused, 1, "Your deployment is still stopped.");
         Assert.Equal("stopped", Mine(stack, starterId).Single(d => d.DeploymentId == appTwo).Status);
-        Assert.All(Mine(stack, starterId), d => Assert.Equal((512, 0.25, 1024), (d.MemoryMb, d.CpuCores, d.DiskMb)));   // Starter's per-deployment limits (the request asked for 1 vCPU)
+        Assert.All(Mine(stack, starterId), d => Assert.Equal((512, 0.25, 1024), (d.MemoryMb, d.CpuCores, d.DiskMb)));   // exactly Starter's per-deployment limits, as requested
 
         // Another user on the Free plan gets nothing from the first one's plan: AWID Deploy needs a paid plan of their own.
         Assert.Equal((0, 0), await LimitsAsync(other));
@@ -228,7 +228,7 @@ public sealed class PlanDeploymentLimitTests
     /// <summary>
     /// Every plan's two limits, as the Deploy API enforces them with the real Gateway's answer: exactly <paramref name="running"/> may run and exactly <paramref name="saved"/> may
     /// be kept; a stopped deployment keeps its saved slot; starts are bound by the running limit. Creations go straight to the Deploy API (as the Gateway forwards them) because
-    /// the Gateway proxy also limits creations to 5 a minute per user. The request asks for 512 MB, 1 vCPU and 1024 MB of disk; each deployment gets the plan's ceilings.
+    /// the Gateway proxy also limits creations to 5 a minute per user. Each request asks for exactly the plan's memory and CPU ceilings (and 1024 MB of disk), which is accepted and recorded.
     /// </summary>
     [PostgresTheory]
     [InlineData("starter", 1, 3, 512, 0.25, 1024)]
@@ -246,7 +246,7 @@ public sealed class PlanDeploymentLimitTests
 
         // Up to the running limit: created and running.
         var ids = new List<string>();
-        for (var n = 1; n <= running; n++) ids.Add(await CreateAsync(stack, userId, $"{plan}-app-{n}"));
+        for (var n = 1; n <= running; n++) ids.Add(await CreateAsync(stack, userId, $"{plan}-app-{n}", cpuCores));
         using (var over = await stack.DeployDirectCreateAsync(userId, GatewayDeployCompositionTests.CreateBody($"{plan}-app-over", userId)))
             await AssertActiveLimitAsync(over, running, "Nothing was created.");
 
@@ -254,7 +254,7 @@ public sealed class PlanDeploymentLimitTests
         while (ids.Count < saved)
         {
             await StopAsync(stack, userId, ids.First(id => Awid.Deploy.Data.Lifecycle.IsActive(Mine(stack, userId).Single(d => d.DeploymentId == id))));
-            ids.Add(await CreateAsync(stack, userId, $"{plan}-app-{ids.Count + 1}"));
+            ids.Add(await CreateAsync(stack, userId, $"{plan}-app-{ids.Count + 1}", cpuCores));
         }
         Assert.Equal((saved, running), (Mine(stack, userId).Count, Running(stack, userId)));
         using (var over = await stack.DeployDirectCreateAsync(userId, GatewayDeployCompositionTests.CreateBody($"{plan}-app-over", userId)))
@@ -298,7 +298,7 @@ public sealed class PlanDeploymentLimitTests
         for (var n = 1; n <= 5; n++)
         {
             if (n > 3) await StopAsync(stack, userId, ids[n - 4]);   // stop one of the first three to make room for the next
-            ids.Add(await CreateAsync(stack, userId, $"biz-app-{n}"));
+            ids.Add(await CreateAsync(stack, userId, $"biz-app-{n}", cpuCores: 0.5));   // Business's ceiling
         }
         Assert.Equal((5, 3), (Mine(stack, userId).Count, Running(stack, userId)));
         var suspendsBefore = stack.DeployApi.Runtime.SuspendCalls.Count;

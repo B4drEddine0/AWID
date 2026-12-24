@@ -335,7 +335,9 @@ describe("the landing page", () => {
     expect(within(nav).getByRole("link", { name: "Docs" }).getAttribute("href")).toBe("/docs");
     expect(await within(nav).findByRole("link", { name: "Sign in" })).toBeTruthy();
     expect(within(nav).getByRole("link", { name: "Get started" }).getAttribute("href")).toBe("#get-started");
-    expect(within(nav).getAllByRole("link").length).toBe(3);
+    expect(within(nav).getByRole("link", { name: "Pricing" }).getAttribute("href")).toBe("#pricing");   // to the plans on this page
+    expect(document.getElementById("pricing")?.tagName).toBe("SECTION");
+    expect(within(nav).getAllByRole("link").length).toBe(4);
 
     const hero = within(screen.getByRole("region", { name: "Share it from localhost. Run it on AWID." }));
     expect(hero.getByRole("link", { name: /Get started/ }).getAttribute("href")).toBe("#get-started");

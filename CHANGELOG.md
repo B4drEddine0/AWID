@@ -6,18 +6,28 @@ Releases of the AWID CLI. Each version is published from a `v<version>` tag as `
 **Versions.** This file covers the CLI only (tags `v<version>`). The AWID Deploy server package has its own version line
 (`deploy-vm/package/VERSION`, tags `deploy-v<version>`, notes in `docs/deploy-packaging.md`); the gateway and dashboard are
 identified by the Git commit they were built from; the tunnel protocol has its own integer version (currently 1). The latest
-released CLI is **0.2.6**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
+released CLI is **0.2.7**. **Unreleased** lists changes to the platform (gateway, Deploy API, runtime, dashboard) that are not
 part of any CLI release.
 
 ## Unreleased
 
 ### AWID Deploy
 
+* **Plan resource limits are enforced, never silently reduced.** A creation or an update that asks for more memory, CPU or disk than the
+  account's plan allows is refused (HTTP 422, `PLAN_LIMIT_EXCEEDED`) with what was asked and what the plan allows, and nothing is created or
+  changed. Before, the request was accepted and quietly capped to the plan. The same check applies to the dashboard, the CLI and direct API
+  calls. `GET /api/deploy/limits` returns the plan's limits. Administrator grants with grandfathered limits keep them.
+
 * **Change the subdomain** of a deployment on its page, with an availability check. No rebuild and no restart; the old address keeps working for a while.
 * **Build variables** in the dashboard: add, edit, delete, secrets, build status and log. With the source saved, a change builds and deploys a new image by itself.
 * **Runtime variables**: import a `.env` file, values with several lines, empty values. After every change the new container is checked to have the saved values.
 
 ### Dashboard
+
+* **Pricing** in the home page header, next to Docs: it scrolls to the plans, also from the docs and legal pages.
+* **Buying a plan asks for confirmation in a dialog** that shows the plan, its price, the monthly billing and what it includes. The required
+  acceptance of the Terms and Conditions and the Refund and cancellation policy is in the dialog (no longer a checkbox at the top of the page); nothing is
+  requested until it is ticked, and the payment still happens in Paddle's checkout.
 
 * **Home page: a three-minute video in the hero**, in place of the Tunnel and Deploy comparison table. It loads only when a visitor presses play.
 * **Administration: activate and deactivate subscriptions.** Each user shows the plan, the subscription's state (active, past due, canceled, expired)
@@ -28,6 +38,21 @@ part of any CLI release.
 * The **registry host and namespace are no longer shown.** The deployment's Configuration shows the image as
   `<name>@sha256:…`; the "Push your image" card shows only the command and the credential state; the create and update
   forms take `<name>@sha256:…` and add the platform's registry and the user's namespace themselves (a full reference still works).
+
+## 0.2.7
+
+Released 2026-12-24 (tag `v0.2.7`).
+
+### Added
+
+* **`awid deploy limits`** shows what your plan allows per deployment (memory, CPU, disk) and in all.
+
+### Changed
+
+* **`awid deploy push` and `awid deploy create` check awid.toml against your plan before anything is built, pushed or sent.** Above the plan,
+  they stop and say what was asked and what the plan allows; the values are never reduced. A refusal by the platform is shown the same way.
+  An account without AWID Deploy (Free, a payment due, a suspension) is told why before the build.
+* `awid deploy init` writes 0.25 CPU for Java projects (was 0.5), which every paid plan allows, and its comments point to your plan's limits.
 
 ## 0.2.6
 

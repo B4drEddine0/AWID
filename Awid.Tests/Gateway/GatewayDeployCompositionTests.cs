@@ -219,15 +219,18 @@ public sealed class GatewayDeployCompositionTests
         }
     }
 
-    /// <summary>A request above the paid plans' CPU ceilings (1 vCPU), so that what the Deploy API stores shows which numbers the Gateway really answered with.</summary>
-    internal static object CreateBody(string name, Guid owner) => new
+    /// <summary>
+    /// A creation request. The default resources (512 MB, 0.25 vCPU, 1024 MB disk) are exactly the smallest paid plan's ceilings (Starter), so they fit every paid plan; a test of a
+    /// larger allowance, or of a refusal above a plan, asks for more explicitly.
+    /// </summary>
+    internal static object CreateBody(string name, Guid owner, int memoryMb = 512, double cpuCores = 0.25, int diskMb = 1024) => new
     {
         name,
         imageRef = $"{DeployApp.AcrHost}/{owner:D}/app@sha256:{new string('a', 64)}",
         port = 8080,
-        memoryMb = 512,
-        cpuCores = 1.0,
-        diskMb = 1024,
+        memoryMb,
+        cpuCores,
+        diskMb,
         healthCheckPath = "/health",
     };
 
@@ -251,7 +254,18 @@ public sealed class GatewayDeployCompositionTests
         }
 
         string deploymentId;
-        using (var created = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("composed-app", userId)))
+        // Above the plan (Business allows 0.5 vCPU): refused through the real proxy with the Gateway's own numbers, and nothing is created.
+        using (var refused = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("composed-app", userId, cpuCores: 1.0)))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+            var problem = await JsonAsync(refused);
+            Assert.Equal(("Plan limit exceeded", "PLAN_LIMIT_EXCEEDED", "Business"), (problem.GetProperty("title").GetString(), problem.GetProperty("code").GetString(), problem.GetProperty("planName").GetString()));
+            Assert.Contains("Requested CPU: 1 CPU (maximum 0.5 CPU).", problem.GetProperty("detail").GetString());
+        }
+        Assert.Empty(stack.DeployApi.Repo.All);
+        Assert.Empty(stack.DeployApi.Runtime.StartCalls);
+
+        using (var created = await user.Http.PostAsJsonAsync("/api/deploy/deployments", CreateBody("composed-app", userId, cpuCores: 0.5)))
         {
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
             var body = await JsonAsync(created);
@@ -269,8 +283,8 @@ public sealed class GatewayDeployCompositionTests
         var start = Assert.Single(stack.DeployApi.Runtime.StartCalls);
         Assert.Equal(userId.ToString("D"), start.OwnerId);
 
-        // Entitlements: the limits come from the Gateway's real answer for the user's paid plan (Business: 512 MB, 0.5 CPU, 2048 MB disk), not from the request (1 CPU) or a
-        // canned answer; the disk is what the request asked for, below the plan's ceiling.
+        // Entitlements: the request was checked against the Gateway's real answer for the user's paid plan (Business: 512 MB, 0.5 CPU, 2048 MB disk), not a canned answer;
+        // the record holds exactly what was asked for and accepted.
         Assert.Equal(512, row.MemoryMb);
         Assert.Equal(0.5, row.CpuCores);
         Assert.Equal(1024, row.DiskMb);
@@ -420,7 +434,7 @@ public sealed class GatewayDeployCompositionTests
         {
             var core = scope.ServiceProvider.GetRequiredService<CoreApiClient>();
             var entitlements = await core.GetEntitlementsAsync(betaId, CancellationToken.None);
-            Assert.Equal(new DeployEntitlements { MaxDeployments = 10, MaxMemoryMb = 512, MaxCpuCores = 0.5, MaxDiskMb = 2048, MaxActiveDeployments = 3, MaxSavedProjects = 10, MaxCustomDomains = 10 }, entitlements);
+            Assert.Equal(new DeployEntitlements { MaxDeployments = 10, MaxMemoryMb = 512, MaxCpuCores = 0.5, MaxDiskMb = 2048, MaxActiveDeployments = 3, MaxSavedProjects = 10, MaxCustomDomains = 10, Plan = "business", PlanName = "Business" }, entitlements);
             Assert.Null(await core.GetEntitlementsAsync(plainId, CancellationToken.None));
             // An unknown user is not an entitlement decision (the Gateway answers 404, as it does when its internal API is off): a lookup error, never "no access".
             Assert.Equal(HttpStatusCode.NotFound, (await Assert.ThrowsAsync<CoreApiException>(() => core.GetEntitlementsAsync(Guid.NewGuid(), CancellationToken.None))).StatusCode);

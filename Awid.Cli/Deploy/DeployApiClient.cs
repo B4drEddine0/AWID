@@ -206,6 +206,18 @@ public sealed class DeployApiClient(HttpClient http)
         await EnsureSuccessAsync(response, ct);
     }
 
+    /// <summary>
+    /// What the account's plan allows per deployment, for checking a configuration before anything is built or sent. Null when the platform does not say (an older platform without
+    /// the endpoint): the platform still refuses a configuration above the plan when it is sent.
+    /// </summary>
+    public async Task<DeployLimitsDto?> GetLimitsAsync(CancellationToken ct)
+    {
+        using var response = await http.GetAsync("/api/deploy/limits", ct);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) return null;
+        await EnsureSuccessAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<DeployLimitsDto>(JsonOptions, ct);
+    }
+
     /// <summary>The registry host and the caller's own image namespace, for <c>awid deploy init</c>. Null when the platform does not say (an older platform, or no registry configured).</summary>
     public async Task<RegistryInfoDto?> GetRegistryInfoAsync(CancellationToken ct)
     {
@@ -379,6 +391,10 @@ public sealed class DeployApiClient(HttpClient http)
 
         var body = await response.Content.ReadAsStringAsync(ct);
 
+        // Above the plan: what was asked and what the plan allows, in the same words as the CLI's own check.
+        if (response.StatusCode == HttpStatusCode.UnprocessableEntity && PlanLimitCheck.FromProblem(body) is { } overPlan)
+            throw new PlanLimitExceededException(overPlan);
+
         // Try to extract a problem details message
         try
         {
@@ -415,7 +431,7 @@ public sealed class DeployApiClient(HttpClient http)
         [property: JsonPropertyName("outcome")] string? Outcome = null);
 }
 
-public sealed class DeployException(string message) : Exception(message);
+public class DeployException(string message) : Exception(message);
 
 /// <summary>The platform answered 404/405 to a stop or a start: it predates them (or the deployment is gone; the command looked it up just before).</summary>
 public sealed class LifecycleNotSupportedException() : Exception("This AWID platform does not support stopping and starting deployments yet.");

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type BillingView, type Plan } from "../api";
+import { PlanConfirmDialog } from "../components/PlanConfirmDialog";
 import { Card, Empty, ErrorBanner, Loading, PageHeader, SuccessBanner, useAsync, WarningBanner } from "../components/ui";
 import { priceText } from "../deploy";
 import { formatDate } from "../format";
@@ -33,9 +34,12 @@ export function BillingPage() {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [params, setParams] = useSearchParams();
   const [waiting, setWaiting] = useState<Waiting | null>(() => (params.get("checkout") === "complete" ? { kind: "checkout" } : null));
-  // Never pre-checked, never remembered: every purchase starts with the customer ticking the box for the version shown on this page.
-  const [accepted, setAccepted] = useState(false);
-  const [acceptanceMissing, setAcceptanceMissing] = useState(false);
+  // A purchase waits for the confirmation dialog, where the customer reviews it and ticks the REQUIRED acceptance (never pre-ticked, never remembered).
+  const [confirming, setConfirming] = useState<Plan | null>(null);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  // One plan change at a time: a second click (or a double click) while one is being sent sends nothing.
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (params.get("checkout")) setParams({}, { replace: true });   // a reload must not wait again
@@ -80,25 +84,44 @@ export function BillingPage() {
     return rank(plan.id) > rank(data.plan ?? "free");
   }
 
-  async function choose(plan: Plan, purchase = isPurchase(plan)) {
+  /** A purchase opens the confirmation dialog; a change that charges nothing (moving down, back to Free) is sent at once, as before. */
+  function choose(plan: Plan, purchase = isPurchase(plan)) {
+    if (sending.current) return;
     setMessage(null);
-    if (purchase && !accepted) {   // nothing is sent: the server would refuse it anyway
-      setAcceptanceMissing(true);
-      document.getElementById("policy-accept")?.focus();
+    if (purchase) {
+      setConfirmError(null);
+      setConfirming(plan);
       return;
     }
+    void send(plan, false);
+  }
+
+  /** Sends the plan change once. A purchase is sent only from the dialog, after the acceptance was ticked there, and carries the version accepted. */
+  async function send(plan: Plan, purchase: boolean) {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    let leaving = false;
     try {
       const result = await api.changePlan(plan.id, purchase ? policyVersion : undefined);
-      if (purchase) setAccepted(false);   // each purchase needs its own acceptance
       if (result.kind === "checkout" && result.redirectUrl) {
+        leaving = true;   // the dialog stays busy while the browser leaves: nothing can be sent twice
         window.location.assign(result.redirectUrl);   // a full page load: the checkout page's own policy allows the provider's checkout
         return;
       }
+      setConfirming(null);
       if (result.kind === "processing") setWaiting({ kind: "upgrade", plan: plan.id });
       setMessage({ ok: result.kind === "processing" || result.kind === "scheduled" || result.kind === "unchanged", text: result.message });   // "declined": nothing changed
       await reload();
     } catch (e) {
-      setMessage({ ok: false, text: e instanceof Error ? e.message : "The plan could not be changed." });
+      const text = e instanceof Error ? e.message : "The plan could not be changed.";
+      if (purchase) setConfirmError(text);   // shown in the dialog, which stays open
+      else setMessage({ ok: false, text });
+    } finally {
+      if (!leaving) {
+        sending.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -111,24 +134,19 @@ export function BillingPage() {
   return (
     <>
       <PageHeader title="Plans and billing" description="Your AWID Deploy plan, what it includes, and how to change it. Plans are charged in US dollars; dirham amounts are approximate." />
-      {data?.catalog.paymentsAvailable ? (
-        <div className="policy-accept" data-testid="policy-acceptance">
-          <label className="row">
-            <input
-              id="policy-accept" type="checkbox" checked={accepted} aria-invalid={acceptanceMissing || undefined} aria-describedby={acceptanceMissing ? "policy-accept-error" : undefined}
-              onChange={(e) => { setAccepted(e.target.checked); if (e.target.checked) setAcceptanceMissing(false); }}
-            />
-            <span>
-              I have read and accept the <Link to="/terms" target="_blank" rel="noopener noreferrer">Terms and Conditions</Link> and the{" "}
-              <Link to="/refund-policy" target="_blank" rel="noopener noreferrer">Refund and cancellation policy</Link> (version {policyVersion}). Required before you pay.
-            </span>
-          </label>
-          {acceptanceMissing && <p id="policy-accept-error" className="field-error" role="alert">Accept the Terms and Conditions and the Refund and cancellation policy to continue to payment.</p>}
-        </div>
-      ) : (
-        <p className="small muted">
-          Before you pay, read the <Link to="/terms">Terms and Conditions</Link> and the <Link to="/refund-policy">Refund and cancellation policy</Link>.
-        </p>
+      <p className="small muted">
+        Before you pay, read the <Link to="/terms">Terms and Conditions</Link> and the <Link to="/refund-policy">Refund and cancellation policy</Link>
+        {data?.catalog.paymentsAvailable ? ": you accept them when you confirm a purchase." : "."}
+      </p>
+      {confirming && (
+        <PlanConfirmDialog
+          plan={confirming}
+          upgradeFrom={data?.subscription?.source === "payment" ? bundledPlans.find((p) => p.id === data.plan && p.paid) ?? null : null}
+          busy={busy}
+          error={confirmError}
+          onConfirm={() => void send(confirming, true)}
+          onCancel={() => { if (!sending.current) setConfirming(null); }}
+        />
       )}
       {waiting && (
         <div className="banner banner-info" role="status" aria-live="polite">
@@ -141,7 +159,7 @@ export function BillingPage() {
       {!waiting && pendingPlan && data?.pendingCheckout && (
         <WarningBanner>
           A payment for the {pendingPlan.name} plan was started {formatDate(data.pendingCheckout.createdAt)} and is not complete; it grants nothing until it is paid.{" "}
-          <button type="button" className="button button-small" onClick={() => void choose(pendingPlan, true)}>Continue to payment</button>
+          <button type="button" className="button button-small" onClick={() => choose(pendingPlan, true)}>Continue to payment</button>
         </WarningBanner>
       )}
       {error && !data ? <Card><ErrorBanner message={error} onRetry={reload} /></Card> : !data && loading ? <Card><Loading lines={3} /></Card> : data && (
@@ -165,7 +183,7 @@ export function BillingPage() {
           </Card>
 
           <Card title="Plans">
-            <PricingTable variant="dashboard" currentPlan={billedPlan} onChoose={(plan) => void choose(plan)} />
+            <PricingTable variant="dashboard" currentPlan={billedPlan} onChoose={(plan) => choose(plan)} />
           </Card>
 
           <Card title="Invoices">
