@@ -133,11 +133,17 @@ This is enforced, not just documented:
   larger plan). The deployment stays as it was.
 * **Saved limit reached:** a new deployment is refused (409 "Deployment limit reached"), also when nothing runs: a **stopped** deployment keeps its saved slot (its name,
   address and configuration are kept) until the user deletes it. Nothing is ever deleted to make room.
-* Memory, CPU and disk above the plan are refused on create and update (never silently lowered). A start after a downgrade is the one case that lowers: the stored
-  configuration is applied within the new plan's ceilings, and the deployment's record shows what was applied.
-* **Nothing that already runs is stopped or deleted because of a plan.** A downgrade (or a subscription that ends) affects only what is created or started next: deployments
-  over the new limits keep running with the resources they were started with, stopped ones are kept, and a later start gets the new plan's ceilings. An upgrade opens the
-  higher limits at once. An administrator's start is not bound by the plan (only by the platform's capacity).
+* Memory, CPU and disk above the plan are refused on create and update (never silently lowered).
+* **Start, restart and environment changes check the saved configuration against the CURRENT plan.** Each of them runs the deployment again with the resources it was
+  saved with; when those exceed the owner's plan now (after a downgrade, or when a grant ended), the operation is refused with 422 `PLAN_LIMIT_EXCEEDED`
+  (`configuration: "saved"`, the resources over the plan and the plan's maximum) before anything is recorded or the container is touched. The deployment, its
+  configuration and its environment stay exactly as they were. The owner updates a running deployment with resources within the plan, or upgrades;
+  a stopped deployment cannot be updated, so it starts again only once the plan allows it (or it is deleted and created again within the plan).
+* An administrator's start or restart applies the **owner's** current plan the same way (and is refused when the owner has no Deploy plan). Grandfathered and
+  administrator-granted plans are part of the owner's entitlement, so they count here like any plan. An administrator's start keeps its one privilege: it is not counted
+  against the owner's running-deployments limit.
+* **Nothing that already runs is stopped or deleted because of a plan.** A downgrade (or a subscription that ends) affects only what is created, started or restarted next:
+  deployments over the new limits keep running with the resources they were started with, and stopped ones are kept. An upgrade opens the higher limits at once.
 
 ### Who may use AWID Deploy
 

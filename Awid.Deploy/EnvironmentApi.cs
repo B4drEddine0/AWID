@@ -171,6 +171,9 @@ public static partial class EnvironmentApi
         var (entitlements, refusal) = await DeployEndpoints.LookupEntitlementsAsync(coreApi, identity.UserId, "Your deployment was not changed.", logger, ct);
         if (entitlements is null) return refusal!;
 
+        // Saving the environment restarts the deployment with its SAVED resources: they must fit the plan the owner has now. Refused before anything is stored or restarted.
+        if (PlanLimits.SavedRefusal(deployment, entitlements, "restarted with the new environment (nothing was saved)") is { } overPlan) return overPlan;
+
         // The new environment is computed from the one read now and proven protectable BEFORE anything is recorded; the repository then checks, under its lock, that the deployment's environment is
         // still the one this was computed from.
         Dictionary<string, string> current;

@@ -190,25 +190,30 @@ public static class AdminEndpoints
         return await LifecycleEndpoints.ResultAsync(result, id, repo, protector, logger);
     }
 
-    private static async Task<IResult> StartAsync(string id, HttpContext http, IDeploymentRepository repo, IRuntimeClient runtime, DeploymentLifecycle lifecycle, IEnvironmentProtector protector,
-        DomainService domains, IHostApplicationLifetime lifetime, ILogger<DeploymentLifecycle> logger, CancellationToken ct)
-    {
-        if (!await runtime.IsAvailableAsync(ct))
-            return Results.Problem("The deployment runtime is unavailable; nothing was changed.", statusCode: 503, title: "Runtime Manager unavailable");
-        logger.LogWarning("Administrator {Admin} is starting deployment {DeploymentId}.", AdminOf(http), id);
-        // An administrator's start keeps the limits the row holds (they were within the owner's plan when they were set; a start after a downgrade reduces them to the current plan in DeploymentLifecycle).
-        var result = await lifecycle.StartAsync(id, ownerId: null, DeploymentActors.Admin, limits: null, lifetime.ApplicationStopping);
-        if (result.Kind == LifecycleKind.Started) await domains.RestoreAfterStartAsync(id, CancellationToken.None);
-        return await LifecycleEndpoints.ResultAsync(result, id, repo, protector, logger);
-    }
-
-    private static async Task<IResult> RestartAsync(string id, HttpContext http, IDeploymentRepository repo, IRuntimeClient runtime, DeploymentUpdater updater, DeploymentHistory history,
-        IEnvironmentProtector protector, IHostApplicationLifetime lifetime, ILogger<DeploymentLifecycle> logger, CancellationToken ct)
+    private static async Task<IResult> StartAsync(string id, HttpContext http, IDeploymentRepository repo, IRuntimeClient runtime, CoreApiClient coreApi, DeploymentLifecycle lifecycle,
+        IEnvironmentProtector protector, DomainService domains, IHostApplicationLifetime lifetime, ILogger<DeploymentLifecycle> logger, CancellationToken ct)
     {
         var d = await repo.GetAsync(id, ct);
         if (d is null) return Results.NotFound();
         if (!await runtime.IsAvailableAsync(ct))
             return Results.Problem("The deployment runtime is unavailable; nothing was changed.", statusCode: 503, title: "Runtime Manager unavailable");
+        if (await OwnerPlanRefusalAsync(d, "started", coreApi, logger, ct) is { } refused) return refused;
+        logger.LogWarning("Administrator {Admin} is starting deployment {DeploymentId}.", AdminOf(http), id);
+        // limits: null keeps the one deliberate privilege of an administrator's start: it is not counted against the owner's running-deployments limit. The RESOURCES are not a
+        // privilege: they were checked against the owner's current plan just above, and the lifecycle runs exactly what the record says.
+        var result = await lifecycle.StartAsync(id, ownerId: null, DeploymentActors.Admin, limits: null, lifetime.ApplicationStopping);
+        if (result.Kind == LifecycleKind.Started) await domains.RestoreAfterStartAsync(id, CancellationToken.None);
+        return await LifecycleEndpoints.ResultAsync(result, id, repo, protector, logger);
+    }
+
+    private static async Task<IResult> RestartAsync(string id, HttpContext http, IDeploymentRepository repo, IRuntimeClient runtime, CoreApiClient coreApi, DeploymentUpdater updater,
+        DeploymentHistory history, IEnvironmentProtector protector, IHostApplicationLifetime lifetime, ILogger<DeploymentLifecycle> logger, CancellationToken ct)
+    {
+        var d = await repo.GetAsync(id, ct);
+        if (d is null) return Results.NotFound();
+        if (!await runtime.IsAvailableAsync(ct))
+            return Results.Problem("The deployment runtime is unavailable; nothing was changed.", statusCode: 503, title: "Runtime Manager unavailable");
+        if (await OwnerPlanRefusalAsync(d, "restarted", coreApi, logger, ct) is { } refused) return refused;
         try { protector.Names(d.EnvVarsJson); }
         catch (EnvironmentProtectionException) { return Results.Problem("The deployment's environment cannot be opened; the restart was not begun.", statusCode: 500, title: "Environment unavailable"); }
 
@@ -216,6 +221,33 @@ public static class AdminEndpoints
         var outcome = await updater.UpdateAsync(d.UserId, id, d.Name, next: null, lifetime.ApplicationStopping);
         await DeployEndpoints.RecordOutcomeAsync(history, d, outcome, "restart", DeploymentActors.Admin);
         return await DeployEndpoints.OutcomeResultAsync(outcome, id, d, d.UserId, repo, protector, logger, "restart");
+    }
+
+    /// <summary>
+    /// An administrator's start or restart runs the deployment on the OWNER's plan, so the owner's CURRENT entitlement is fetched and the saved resources checked against it
+    /// (<see cref="PlanLimits.SavedRefusal"/>), exactly as for the owner: an administrator's action cannot run a deployment above what its owner pays for. Grandfathered and
+    /// administrator-granted plans are part of that entitlement, so they apply here unchanged; to run a larger deployment, the owner's plan or grant is what changes. An owner without
+    /// a Deploy plan (no paid plan, payment due, suspended) has no resources to run it on: refused too. The Core unreachable: refused (503), nothing changed. Null: it may go ahead.
+    /// </summary>
+    private static async Task<IResult?> OwnerPlanRefusalAsync(Deployment d, string operation, CoreApiClient coreApi, ILogger logger, CancellationToken ct)
+    {
+        DeployEntitlements? entitlements;
+        string? access;
+        try { (entitlements, access) = await coreApi.GetEntitlementsWithAccessAsync(d.UserId, ct); }
+        catch (Exception ex) when (ex is CoreApiException or HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            logger.LogError(ex, "The plan of the owner of deployment {DeploymentId} could not be checked; the administrator's action was not begun.", d.DeploymentId);
+            return Results.Problem($"The owner's plan could not be checked right now, so the deployment was not {operation}. Nothing was changed. Try again later.", statusCode: 503, title: "Plan could not be checked");
+        }
+
+        if (entitlements is null)
+        {
+            var why = access switch { "suspended" => "the account is suspended", "payment_due" => "a payment is due", _ => "the owner has no paid plan" };
+            return Results.Problem($"The owner has no active AWID Deploy plan ({why}), so the deployment was not {operation}. Nothing was changed. If it should run, set the owner's plan or grant in Administration first.",
+                statusCode: 409, title: "Owner has no Deploy plan");
+        }
+
+        return PlanLimits.SavedRefusal(d, entitlements, operation, PlanCheckCaller.Admin);
     }
 
     /// <summary>

@@ -597,6 +597,9 @@ public static class DeployEndpoints
         var (entitlements, refusal) = await LookupEntitlementsAsync(coreApi, identity.UserId, "Your deployment was not changed.", logger, ct);
         if (entitlements is null) return refusal!;
 
+        // A restart runs the SAVED configuration again: it must fit the plan the owner has now (a downgrade since it was saved). Refused before anything is recorded; nothing is reduced.
+        if (PlanLimits.SavedRefusal(deployment, entitlements, "restarted") is { } overPlan) return overPlan;
+
         if (!await runtime.IsAvailableAsync(ct))
         {
             return Results.Json(new ProblemDetails

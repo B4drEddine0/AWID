@@ -281,7 +281,7 @@ public sealed class PlanDeploymentLimitTests
 
     /// <summary>
     /// A downgrade (Business to Starter) takes effect for NEW creations and starts only: the deployments that run keep running (the Runtime is not asked to stop or delete anything)
-    /// with the resources they were started with, the stopped ones are kept although the new plan keeps fewer, and a later start gets the new plan's ceilings. An upgrade opens
+    /// with the resources they were started with, the stopped ones are kept although the new plan keeps fewer, and a later start counts against the new plan. An upgrade opens
     /// the higher limits again at once. When the paid plan ENDS (Free), nothing is stopped or deleted at that moment either, but nothing can be created or started any more (the
     /// running ones are stopped later, after the grace period, by the Deploy API's EligibilityEnforcer: EligibilityEnforcerTests).
     /// </summary>
@@ -298,7 +298,7 @@ public sealed class PlanDeploymentLimitTests
         for (var n = 1; n <= 5; n++)
         {
             if (n > 3) await StopAsync(stack, userId, ids[n - 4]);   // stop one of the first three to make room for the next
-            ids.Add(await CreateAsync(stack, userId, $"biz-app-{n}", cpuCores: 0.5));   // Business's ceiling
+            ids.Add(await CreateAsync(stack, userId, $"biz-app-{n}"));   // resources within every plan: this test is about the COUNTS (resources after a downgrade: PlanSavedConfigurationTests)
         }
         Assert.Equal((5, 3), (Mine(stack, userId).Count, Running(stack, userId)));
         var suspendsBefore = stack.DeployApi.Runtime.SuspendCalls.Count;
@@ -309,11 +309,11 @@ public sealed class PlanDeploymentLimitTests
         await PaidSubscriptionAsync(stack, userId, PlanCatalog.Starter);
         Assert.Equal((1, 3), await LimitsAsync(user));
 
-        // Nothing was stopped or deleted by the change, and the running deployments keep the resources they were started with (Business: 0.5 vCPU).
+        // Nothing was stopped or deleted by the change, and the running deployments keep the resources they were started with.
         Assert.Equal((5, 3), (Mine(stack, userId).Count, Running(stack, userId)));
         Assert.Equal(suspendsBefore, stack.DeployApi.Runtime.SuspendCalls.Count);
         Assert.Empty(stack.DeployApi.Runtime.StopCalls);
-        Assert.All(Mine(stack, userId).Where(Awid.Deploy.Data.Lifecycle.IsActive), d => Assert.Equal(0.5, d.CpuCores));
+        Assert.All(Mine(stack, userId).Where(Awid.Deploy.Data.Lifecycle.IsActive), d => Assert.Equal(0.25, d.CpuCores));
 
         // New creations and starts follow the new plan: over both limits, refused, and nothing changes.
         using (var refused = await stack.DeployDirectCreateAsync(userId, GatewayDeployCompositionTests.CreateBody("biz-app-6", userId)))
@@ -322,7 +322,7 @@ public sealed class PlanDeploymentLimitTests
         using (var refused = await StartAsync(stack, userId, stoppedOne)) await AssertActiveLimitAsync(refused, 1, "Your deployment is still stopped.");
         Assert.Equal(startsBefore, stack.DeployApi.Runtime.StartCalls.Count);
 
-        // The user stops what runs; one may start again, at Starter's ceilings (0.25 vCPU), and a second start is refused.
+        // The user stops what runs; one may start again, with exactly its saved resources, and a second start is refused.
         foreach (var d in Mine(stack, userId).Where(Awid.Deploy.Data.Lifecycle.IsActive).ToList()) await StopAsync(stack, userId, d.DeploymentId);
         using (var started = await StartAsync(stack, userId, stoppedOne)) Assert.True(started.IsSuccessStatusCode, await started.Content.ReadAsStringAsync());
         Assert.Equal((512, 0.25, 1024), Mine(stack, userId).Where(d => d.DeploymentId == stoppedOne).Select(d => (d.MemoryMb, d.CpuCores, d.DiskMb)).Single());
