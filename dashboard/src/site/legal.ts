@@ -17,6 +17,8 @@ export interface LegalDetails {
   securityReportUrl: string;
   securityPolicyUrl: string;
   codeLicence: string;
+  /** How the website names the owner (footer, Terms, Contact): the name the operator chose to publish. The full name stays in the repository's own files (NOTICE, README). */
+  ownerDisplayName: string;
 
   // ---- To be supplied by the operator (null: not published) ----
   /** The legal name of the party that provides the hosted service and sells the paid plans (a person's or a company's full legal name). */
@@ -38,7 +40,7 @@ export interface LegalDetails {
   /** When these pages took effect: the ACTUAL publication date of the finalised pages (never backdated). Null while they are drafts. */
   effectiveDate: string | null;
   /**
-   * Whether the operator's legal wording (governing law, liability, refunds, data protection) has been confirmed (reviewed by a legal adviser) and the pages can be published as
+   * Whether the operator has confirmed the legal wording (governing law, liability, refunds, data protection) and the pages can be published as
    * final. While false, every page says it is NOT FINAL and each drafted section is labelled as a draft awaiting legal confirmation, even when no detail is missing.
    */
   legalWordingConfirmed: boolean;
@@ -51,12 +53,14 @@ export const legalDetails: LegalDetails = {
   securityReportUrl: "https://github.com/B4drEddine0/AWID/security/advisories/new",
   securityPolicyUrl: "https://github.com/B4drEddine0/AWID/blob/main/SECURITY.md",
   codeLicence: "Apache License 2.0",
+  ownerDisplayName: "Badreddine",   // chosen by the operator on 2026-12-28
 
-  // Supplied by the operator on 2026-12-11. The four texts below are DRAFTS proposed for the operator, subject to legal confirmation (legalWordingConfirmed: false).
-  operatorName: "BadrEddine",
-  registeredAddress: null,   // pending: only the city and country have been given (operatorLocation)
-  operatorLocation: "Rabat, Morocco",
-  supportEmail: "badrdine03@gmail.com",
+  // Supplied by the operator on 2026-12-11 and updated on 2026-12-28: an individual, publishing the name AWID is registered under and the postal address below.
+  // The operator approved the four texts below for publication as final on 2026-12-28 (legalWordingConfirmed: true).
+  operatorName: "Badreddine (an individual, trading as AWID)",
+  registeredAddress: "Avenue Bouregrag, Sala Al Jadida, Morocco",
+  operatorLocation: "Sala Al Jadida, Morocco",
+  supportEmail: "support@awid.dev",
   governingLaw: [
     "These Terms are governed by the law of the Kingdom of Morocco. Any dispute about them, or about the service, is decided by the competent courts in Morocco.",
     "Nothing in this section takes away the protection that the mandatory rules of the law of the country where you live as a consumer give you, or your right to bring a claim before the courts that those rules allow.",
@@ -86,8 +90,8 @@ export const legalDetails: LegalDetails = {
     "Your rights: you can ask for access to your personal data, for its correction or deletion, and object to its processing on legitimate grounds, by writing to the support address. You can also complain to the CNDP (www.cndp.ma).",
     "Where the EU General Data Protection Regulation applies to the processing of your data, you also have the rights it gives you. This policy does not claim that a GDPR compliance assessment has been completed.",
   ].join("\n\n"),
-  effectiveDate: null,       // set to the real publication date when the finalised pages are published (never backdated)
-  legalWordingConfirmed: false,
+  effectiveDate: "2026-12-28", // the real publication date of the final pages (never backdated)
+  legalWordingConfirmed: true,  // approved for publication by the operator on 2026-12-28
 };
 
 /**
@@ -96,7 +100,7 @@ export const legalDetails: LegalDetails = {
  * BUMP BOTH whenever the Terms or the Refund policy change in substance (wording, or the operator details and legal text published in them): customers then accept again.
  * legal-sources.node.test.ts keeps the two values identical.
  */
-export const policyVersion = "2026-12-11.2";   // the date, plus .N for another revision on the same day
+export const policyVersion = "2026-12-28.1";   // the date, plus .N for another revision on the same day
 
 /**
  * Paddle's Merchant of Record statement, word for word as Paddle's seller handbook tells sellers to add to their website Terms and Conditions ("Add this text on their website T&Cs",
