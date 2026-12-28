@@ -41,19 +41,19 @@ Everything lives in one file, `dashboard/src/site/legal.ts`:
 
 The project owner named in the repository (the copyright holder) is shown as such. It is deliberately **not** presented as the contracting party for paid plans: that is the "legal name of the party that provides the hosted service", which you must supply.
 
-## Current state (2026-12-11)
+## Current state (2026-12-28)
 
-Supplied by the operator: seller name **BadrEddine**, location **Rabat, Morocco** (shown as "BadrEddine (Rabat, Morocco)"), support email **badrdine03@gmail.com**.
-Drafted from the operator's instructions, all **subject to legal confirmation** (`legalWordingConfirmed: false`):
+Supplied by the operator: seller **Badreddine**, an individual trading as AWID (the name AWID is registered under), postal address **Avenue Bouregrag, Sala Al Jadida, Morocco**, support email **support@awid.dev**.
+The wording below was drafted from the operator's instructions and **approved by the operator for publication as final on 2026-12-28** (`legalWordingConfirmed: true`, effective date 2026-12-28). It has not been reviewed by a legal adviser:
 
 * **Governing law:** Moroccan law, competent courts in Morocco, without removing the protection of mandatory consumer rules where the customer lives.
 * **Liability:** as-available service with reasonable efforts; interruptions from maintenance and third-party infrastructure; indirect and consequential losses excluded only where the law allows; nothing excludes liability that cannot legally be excluded; mandatory consumer rights preserved.
 * **Refunds:** cancellation stops renewals; no automatic prorated refund (requests still considered); duplicate charges and billing errors refunded in full; proportionate refund or credit for a substantial failure on AWID's side; mandatory withdrawal, refund and consumer rights preserved, including Moroccan Law No. 31-08; how to ask. No blanket no-refunds clause.
 * **Data protection:** Moroccan Law No. 09-08 and the CNDP as primary references; what is collected, purposes and legal bases, retention, providers (Azure, Cloudflare, Paddle), access/correction/deletion/objection rights and complaints to the CNDP, transfers outside Morocco; GDPR mentioned only where it applies, with no compliance claim.
 
-Still pending (the pages stay NOT FINAL): the full registered or postal address; the effective date (the actual publication date of the final pages, never backdated); confirmation of the wording by a legal adviser; the safeguard for each transfer outside Morocco and whether the processing has been declared to or authorised by the CNDP. No company registration, telephone number or legal registration has been supplied, and none is shown.
+Not claimed anywhere on the pages: a review by a legal adviser, a declaration to or authorisation by the CNDP, or a specific safeguard for each transfer outside Morocco. No company registration or telephone number is shown.
 
-Policy version: `2026-12-11.2` (a second revision on the same day). It is in the repository only: production keeps the version it runs until the Gateway and dashboard are redeployed together.
+Policy version: `2026-12-28.1`. Customers accept it again at their next purchase. Production keeps the version it runs until the Gateway and dashboard are redeployed together.
 
 ## Supplying the details
 

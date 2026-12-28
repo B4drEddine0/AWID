@@ -110,7 +110,7 @@ function Footer() {
           </nav>
         </div>
         <div className="nx-footer-base">
-          <p>© 2026 {legalDetails.projectOwner}. The code is open source under the {legalDetails.codeLicence}.</p>
+          <p>© 2026 {legalDetails.ownerDisplayName}. The code is open source under the {legalDetails.codeLicence}.</p>
           <p>The demos on this page are simulations: they do not open a tunnel, build, push or deploy anything, or connect to your computer.</p>
         </div>
       </div>

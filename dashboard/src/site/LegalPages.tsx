@@ -92,7 +92,7 @@ export function TermsPage({ details = legalDetails }: Props) {
     <Frame page="terms" {...legalPageText.terms} details={details}>
       <Section id="who" title="Who provides the service">
         <p>
-          AWID is an open-source project owned and maintained by {details.projectOwner}; its source code is at <a href={details.repositoryUrl}>{details.repositoryUrl.replace("https://", "")}</a> under
+          AWID is an open-source project owned and maintained by {details.ownerDisplayName}; its source code is at <a href={details.repositoryUrl}>{details.repositoryUrl.replace("https://", "")}</a> under
           the {details.codeLicence}. These terms are about the hosted service, not the licence of the code.
         </p>
         {details.operatorName && (
@@ -294,7 +294,7 @@ export function ContactPage({ details = legalDetails }: Props) {
 
       <Section id="project" title="The project">
         <p>
-          AWID is owned and maintained by {details.projectOwner}. Source code: <a href={details.repositoryUrl}>{details.repositoryUrl.replace("https://", "")}</a>, under the {details.codeLicence}.
+          AWID is owned and maintained by {details.ownerDisplayName}. Source code: <a href={details.repositoryUrl}>{details.repositoryUrl.replace("https://", "")}</a>, under the {details.codeLicence}.
         </p>
       </Section>
     </Frame>

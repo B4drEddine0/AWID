@@ -173,19 +173,22 @@ describe("Paddle's Merchant of Record statement and the policy version", () => {
     expect(pages[1].render().container.textContent).toMatch(/Acceptance of the Terms:.*the version you accepted, the plan and the time/);
   });
 
-  it("publishes the operator's details as drafts: the address and the effective date stay pending, and every page says NOT FINAL", () => {
-    expect(missingLegalDetails().sort()).toEqual(["effectiveDate", "registeredAddress"]);
-    expect(legalDetails.legalWordingConfirmed).toBe(false);   // only after legal confirmation
-    expect(legalDetails.effectiveDate).toBeNull();            // the real publication date, set when the final pages are published
+  it("publishes the operator's details as final: nothing missing, no NOT FINAL notice or draft labels, and the effective date shown", () => {
+    expect(missingLegalDetails()).toEqual([]);
+    expect(legalDetails.legalWordingConfirmed).toBe(true);
+    expect(legalDetails.effectiveDate).toBe("2026-12-28");
     for (const page of pages) {
       const { container } = page.render();
-      expect(screen.getByTestId("legal-incomplete").textContent).toContain("NOT FINAL");
-      expect(container.textContent).not.toMatch(/Effective \d/);
+      expect(screen.queryByTestId("legal-incomplete")).toBeNull();
+      expect(screen.queryByTestId("legal-draft")).toBeNull();
+      expect(container.textContent).not.toMatch(/NOT FINAL/);
+      expect(container.textContent).toContain("Effective 2026-12-28");
+      expect(container.textContent).not.toContain("Massaalkhayr");   // the website names the owner by the name the operator chose to publish
       cleanup();
     }
     const contact = pages[3].render().container;
-    expect(contact.textContent).toContain("BadrEddine (Rabat, Morocco)");
-    expect(contact.querySelector("a[href='mailto:badrdine03@gmail.com']")).not.toBeNull();
+    expect(contact.textContent).toContain("Badreddine (an individual, trading as AWID), Avenue Bouregrag, Sala Al Jadida, Morocco");
+    expect(contact.querySelector("a[href='mailto:support@awid.dev']")).not.toBeNull();
     cleanup();
     const terms = pages[0].render().container.textContent ?? "";
     expect(terms).toMatch(/governed by the law of the Kingdom of Morocco/);
